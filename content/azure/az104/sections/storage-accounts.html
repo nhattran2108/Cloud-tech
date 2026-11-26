@@ -1,0 +1,127 @@
+<details class="topic" data-track="Loại storage account và cấu hình khi tạo">
+<summary><span class="t-title">Loại storage account và cấu hình khi tạo</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Dịch vụ</th><th scope="col">Redundancy</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Standard general-purpose v2</strong></td><td>Blob (kể cả Data Lake Storage), Files, Queue, Table</td><td>LRS, ZRS, GRS, RA-GRS, GZRS, RA-GZRS</td><td>Mặc định cho hầu hết trường hợp</td></tr>
+<tr><td>Premium block blobs</td><td>Block/append blob trên SSD</td><td>LRS, ZRS</td><td>Latency thấp, nhiều transaction nhỏ</td></tr>
+<tr><td>Premium file shares</td><td>Azure Files SSD (SMB và NFS)</td><td>LRS, ZRS</td><td>File share hiệu năng cao, NFS</td></tr>
+<tr><td>Premium page blobs</td><td>Page blob</td><td>LRS, ZRS</td><td>Unmanaged disk/ứng dụng page blob</td></tr></tbody></table></div>
+<ul><li>Legacy (general-purpose v1, Blob Storage) — nâng cấp lên GPv2 (một chiều, không quay lại).</li>
+<li>Tên account: 3–24 ký tự, <strong>chữ thường và số</strong>, duy nhất toàn cầu (thành endpoint <code>https://&lt;name&gt;.blob.core.windows.net</code>, <code>.file.</code>, <code>.queue.</code>, <code>.table.</code>, <code>.dfs.</code>).</li>
+<li>Không đổi được sau khi tạo: tên, loại performance (Standard ↔ Premium), region. Bật <strong>hierarchical namespace</strong> (Data Lake Storage) nên quyết định khi tạo (có thể nâng cấp một chiều).</li>
+<li>Cấu hình quan trọng khi tạo: <em>Require secure transfer</em> (mặc định bật), <em>Minimum TLS version</em> (1.2), <em>Allow Blob anonymous access</em> (mặc định tắt), <em>Allow storage account key access</em>, <em>Default to Microsoft Entra authorization in the Azure portal</em>, <em>Access tier</em> mặc định Hot/Cool/Cold, network access, data protection (soft delete, versioning), encryption.</li></ul>
+<pre><code class="language-bash">az storage account create -n stcontoso01 -g rg-data -l southeastasia \
+  --kind StorageV2 --sku Standard_ZRS --access-tier Hot \
+  --min-tls-version TLS1_2 --allow-blob-public-access false --https-only true
+az storage account show -n stcontoso01 --query "{sku:sku.name, kind:kind, tier:accessTier}"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Redundancy: LRS, ZRS, GRS, GZRS">
+<summary><span class="t-title">Redundancy: LRS, ZRS, GRS, GZRS</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Bản sao</th><th scope="col">Chịu được</th><th scope="col">Đọc secondary</th></tr></thead><tbody><tr><td><strong>LRS</strong></td><td>3 bản trong 1 datacenter của region chính</td><td>Hỏng ổ/rack</td><td>—</td></tr>
+<tr><td><strong>ZRS</strong></td><td>3 bản đồng bộ trên 3 availability zone</td><td>Mất 1 zone</td><td>—</td></tr>
+<tr><td><strong>GRS</strong></td><td>LRS ở primary + LRS ở region paired (async)</td><td>Mất cả region (sau failover)</td><td>Không (trừ khi failover)</td></tr>
+<tr><td><strong>RA-GRS</strong></td><td>Như GRS</td><td>Như GRS</td><td>Có, endpoint <code>&lt;name&gt;-secondary</code></td></tr>
+<tr><td><strong>GZRS</strong></td><td>ZRS ở primary + LRS ở secondary</td><td>Mất zone và mất region</td><td>Không</td></tr>
+<tr><td><strong>RA-GZRS</strong></td><td>Như GZRS</td><td>Như GZRS</td><td>Có</td></tr></tbody></table></div>
+<ul><li>Sao chép sang secondary là <strong>bất đồng bộ</strong> → có thể mất dữ liệu gần nhất khi failover; xem thuộc tính <strong>Last Sync Time</strong>.</li>
+<li><strong>Customer-managed failover</strong>: bạn chủ động failover sang secondary khi primary gặp sự cố; sau failover account thành LRS (hoặc tương đương) ở region mới — cần cấu hình lại geo-redundancy. Có <em>planned failover</em> để diễn tập/di chuyển.</li>
+<li>Archive tier chỉ hỗ trợ LRS, GRS, RA-GRS (không ZRS/GZRS).</li>
+<li>Đổi redundancy: LRS ↔ GRS/RA-GRS đổi trực tiếp; sang/rời ZRS/GZRS dùng <strong>conversion</strong> (customer-initiated, trong portal <em>Redundancy</em>) hoặc migration thủ công. Không chuyển trực tiếp từ GRS có blob archive sang ZRS.</li></ul>
+<pre><code class="language-bash">az storage account update -n stcontoso01 -g rg-data --sku Standard_RAGRS
+az storage account show -n stcontoso01 --expand geoReplicationStats --query geoReplicationStats
+az storage account failover -n stcontoso01 -g rg-data   # customer-managed failover</code></pre>
+<h3>Chọn nhanh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>Rẻ nhất, dữ liệu tái tạo được</td><td>LRS</td></tr>
+<tr><td>Sống sót mất zone, dữ liệu phải ở trong region (data residency)</td><td>ZRS</td></tr>
+<tr><td>Sống sót mất region, cần đọc từ secondary bất cứ lúc nào</td><td>RA-GRS (hoặc RA-GZRS nếu cần cả zone)</td></tr>
+<tr><td>Độ bền và khả dụng cao nhất</td><td>RA-GZRS</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Encryption của storage account">
+<summary><span class="t-title">Encryption của storage account</span></summary>
+<div class="body">
+<ul><li><strong>Storage Service Encryption (SSE)</strong> luôn bật, AES-256, không tắt được, không tốn phí.</li>
+<li>Key quản lý bởi:
+<ul><li><strong>Microsoft-managed keys</strong> (mặc định).</li>
+<li><strong>Customer-managed keys (CMK)</strong> trong Azure Key Vault hoặc Key Vault Managed HSM: Key Vault phải bật <strong>soft delete</strong> và <strong>purge protection</strong>; storage account dùng <strong>managed identity</strong> (system hoặc user-assigned) có quyền key (vd. role <em>Key Vault Crypto Service Encryption User</em>). Có thể bật tự động dùng key version mới (auto-rotation).</li>
+<li><strong>Customer-provided keys</strong>: client gửi key theo từng request Blob (không lưu ở Azure).</li></ul></li>
+<li><strong>Infrastructure encryption</strong> (double encryption): lớp mã hóa thứ hai ở hạ tầng — chỉ bật được <strong>khi tạo account</strong>.</li>
+<li><strong>Encryption scopes</strong>: dùng key khác nhau cho từng container/blob trong cùng account.</li>
+<li>CMK cho Queue/Table: phải chọn khi tạo account (key type Account cho queue/table).</li>
+<li>Thu hồi quyền key hoặc disable key → dữ liệu không truy cập được (đọc/ghi lỗi).</li></ul>
+<pre><code class="language-bash">az storage account update -n stcontoso01 -g rg-data --assign-identity
+az role assignment create --assignee &lt;principalId&gt; \
+  --role "Key Vault Crypto Service Encryption User" --scope &lt;key-vault-id&gt;
+az storage account update -n stcontoso01 -g rg-data \
+  --encryption-key-source Microsoft.Keyvault \
+  --encryption-key-vault https://kv-contoso.vault.azure.net \
+  --encryption-key-name key-storage          # bỏ version → tự dùng version mới nhất
+az storage account create -n stdouble01 -g rg-data --require-infrastructure-encryption</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Object replication">
+<summary><span class="t-title">Object replication</span></summary>
+<div class="body">
+<ul><li>Sao chép <strong>bất đồng bộ block blob</strong> từ container nguồn sang container đích ở <strong>account khác</strong> (cùng hoặc khác region/subscription/tenant nếu cho phép).</li>
+<li>Điều kiện: <strong>blob versioning bật trên cả nguồn và đích</strong>; <strong>change feed bật trên nguồn</strong>. Account GPv2 hoặc premium block blob; không hỗ trợ account bật hierarchical namespace.</li>
+<li>Policy gồm các rule (container nguồn → đích, prefix filter, có copy blob tạo trước khi tạo policy hay không). Container đích trở thành <strong>read-only</strong> với blob được replicate.</li>
+<li>Giới hạn: mỗi account nguồn replicate tới tối đa 2 account đích (và ngược lại); snapshot, append/page blob, blob ở archive không được replicate.</li>
+<li>Cross-tenant replication mặc định bị tắt trên account mới (thuộc tính <code>allowCrossTenantReplication</code>).</li>
+<li>Dùng cho: giảm latency đọc ở region khác, phân phối dữ liệu đã xử lý, tối ưu chi phí (đích ở tier khác). Khác GRS: bạn chọn account/region đích, đích đọc được mà không cần failover.</li></ul>
+<pre><code class="language-bash">az storage account blob-service-properties update -n stsrc -g rg-data --enable-versioning --enable-change-feed
+az storage account blob-service-properties update -n stdst -g rg-data --enable-versioning
+az storage account or-policy create --account-name stdst -g rg-data \
+  --source-account stsrc --destination-account stdst \
+  --source-container images --destination-container images-replica --min-creation-time '2026-01-01T00:00:00Z'</code></pre>
+<div class="flow flow-h"><div class="node">stsrc/images<br>versioning + change feed</div><div class="arrow">→</div><div class="node">Policy (rule, prefix)</div><div class="arrow">→</div><div class="node">stdst/images-replica<br>versioning, read-only</div></div>
+</div>
+</details>
+<details class="topic" data-track="Azure Storage Explorer và AzCopy">
+<summary><span class="t-title">Azure Storage Explorer và AzCopy</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Azure Storage Explorer</strong></td><td>App desktop (Windows/macOS/Linux); duyệt blob, file, queue, table, ADLS; quản lý SAS, access policy, snapshot, soft delete; dùng AzCopy bên dưới để truyền dữ liệu</td><td>Thao tác GUI, quản trị ad hoc</td></tr>
+<tr><td><strong>AzCopy</strong> v10</td><td>CLI tốc độ cao; copy local ↔ blob/file, account ↔ account (server-to-server), từ S3/GCS; <code>sync</code>; resume job</td><td>Script, di chuyển dữ liệu lớn</td></tr>
+<tr><td>Azure Data Box / Import-Export</td><td>Thiết bị vật lý</td><td>Hàng chục TB+ với băng thông thấp</td></tr>
+<tr><td>Azure File Sync</td><td>Đồng bộ file server Windows với Azure Files, cloud tiering</td><td>Hybrid file server</td></tr></tbody></table></div>
+<h3>Xác thực</h3>
+<ul><li>Storage Explorer: đăng nhập Entra ID (cần RBAC data role), account name + key, SAS URL, connection string.</li>
+<li>AzCopy: <code>azcopy login</code> (Entra ID — user cần <em>Storage Blob Data Contributor</em>/<em>Owner</em>; managed identity <code>--identity</code>) hoặc nối SAS token vào URL. AzCopy <strong>không</strong> nhận account key trực tiếp cho Blob.</li></ul>
+<pre><code class="language-bash">azcopy login --tenant-id &lt;tenant-id&gt;
+azcopy copy "./reports" "https://stcontoso01.blob.core.windows.net/reports" --recursive
+azcopy copy "https://stsrc.blob.core.windows.net/data?&lt;SAS&gt;" \
+  "https://stdst.blob.core.windows.net/data?&lt;SAS&gt;" --recursive      # server-to-server
+azcopy sync "./site" "https://stcontoso01.blob.core.windows.net/\$web" --delete-destination=true
+azcopy copy "./share-data" "https://stcontoso01.file.core.windows.net/share1?&lt;SAS&gt;" --recursive
+azcopy jobs list
+azcopy jobs resume &lt;job-id&gt;</code></pre>
+<p>Bẫy: lỗi 403 khi <code>azcopy login</code> thành công nhưng user chỉ có Owner/Contributor (control plane) → cần thêm Storage Blob Data role.</p>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Storage account (Blob, Files, Queue, Table)</td><td>S3 + EFS/FSx + SQS + DynamoDB (tách dịch vụ)</td><td>Cloud Storage + Filestore + Pub/Sub...</td></tr>
+<tr><td>LRS/ZRS/GRS/GZRS</td><td>S3 tự đa AZ; CRR cho region khác</td><td>Bucket region / dual-region / multi-region</td></tr>
+<tr><td>Object replication</td><td>S3 Replication (CRR/SRR)</td><td>Storage Transfer Service / dual-region turbo replication</td></tr>
+<tr><td>AzCopy</td><td>aws s3 cp/sync, DataSync</td><td>gcloud storage cp/rsync</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Dữ liệu phải sống sót khi mất một zone, không được rời region</td><td>ZRS</td><td>GRS/GZRS sao chép sang region khác; LRS chỉ trong một datacenter</td></tr>
+<tr><td>Ứng dụng cần đọc dữ liệu ở region thứ hai khi primary down mà không chờ failover</td><td>RA-GRS hoặc RA-GZRS (endpoint -secondary)</td><td>GRS không cho đọc secondary trước failover</td></tr>
+<tr><td>Cần archive tier cho account đang ZRS</td><td>Chuyển sang LRS/GRS/RA-GRS (hoặc account khác)</td><td>Archive không hỗ trợ ZRS/GZRS</td></tr>
+<tr><td>Dùng key riêng trong Key Vault để mã hóa storage</td><td>CMK + managed identity + Key Vault bật soft delete và purge protection</td><td>Infrastructure encryption vẫn dùng key Microsoft; customer-provided key là theo request</td></tr>
+<tr><td>Bật double encryption cho account đang dùng</td><td>Tạo account mới với infrastructure encryption rồi copy dữ liệu</td><td>Chỉ bật được khi tạo</td></tr>
+<tr><td>Cấu hình object replication báo lỗi</td><td>Bật versioning ở cả hai account và change feed ở nguồn</td><td>Không cần GRS hay soft delete</td></tr>
+<tr><td>Copy 5 TB giữa hai storage account nhanh nhất, không qua máy local</td><td>AzCopy copy server-to-server (SAS hoặc Entra)</td><td>Storage Explorer tải về máy chậm; Data Box cho offline</td></tr>
+<tr><td>Admin dùng azcopy login nhưng copy lên container lỗi 403</td><td>Gán Storage Blob Data Contributor</td><td>Owner trên account không có data action</td></tr>
+<tr><td>Muốn dùng NFS file share</td><td>Account kind FileStorage (premium file shares / provisioned v2), truy cập qua private endpoint hoặc service endpoint</td><td>Standard GPv2 chỉ hỗ trợ SMB cho Azure Files</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-storage-accounts" class="exam-tips"><h3 id="exam-tips-storage-accounts">Tóm tắt</h3><div class="body">
+<ul><li>GPv2 là mặc định; Premium (block blob, file share, page blob) chỉ LRS/ZRS; tên 3–24 chữ thường + số, duy nhất toàn cầu.</li>
+<li>LRS (1 DC) → ZRS (3 zone) → GRS/GZRS (thêm region paired, async); RA- cho phép đọc secondary.</li>
+<li>Customer-managed failover; Last Sync Time; archive chỉ LRS/GRS/RA-GRS.</li>
+<li>SSE luôn bật; CMK cần Key Vault soft delete + purge protection + managed identity; infrastructure encryption chỉ khi tạo.</li>
+<li>Object replication: versioning hai đầu + change feed nguồn; chỉ block blob; đích read-only.</li>
+<li>AzCopy (login Entra cần data role, hoặc SAS), Storage Explorer GUI.</li></ul>
+</div></aside>

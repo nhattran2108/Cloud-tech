@@ -1,0 +1,118 @@
+<details class="topic" data-track="Triển khai Key Vault và cài đặt bảo vệ">
+<summary><span class="t-title">Triển khai Key Vault và cài đặt bảo vệ</span></summary>
+<div class="body">
+<h3>Chọn loại</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Khi nào</th></tr></thead><tbody>
+<tr><td>Key Vault Standard</td><td>Key software-protected, secret, certificate</td><td>Đa số ứng dụng</td></tr>
+<tr><td>Key Vault Premium</td><td>Thêm key HSM-protected (multitenant HSM)</td><td>Yêu cầu key trong HSM nhưng không cần HSM riêng</td></tr>
+<tr><td>Managed HSM</td><td>HSM single-tenant, chỉ key, local RBAC riêng, security domain do khách giữ</td><td>Yêu cầu kiểm soát HSM riêng, compliance cao, CMK cho dịch vụ quan trọng</td></tr></tbody></table></div>
+<h3>Cài đặt bắt buộc biết</h3>
+<ul><li><strong>Soft delete</strong>: luôn bật, giữ 7–90 ngày (mặc định 90) — vault/object bị xóa có thể recover.</li>
+<li><strong>Purge protection</strong>: cấm purge trước khi hết retention; <em>bật rồi không tắt được</em>. Bắt buộc khi dùng làm CMK cho Storage, SQL TDE, Disk Encryption Set…</li>
+<li>Khuyến nghị: một vault cho mỗi ứng dụng mỗi môi trường (dev/test/prod).</li>
+<li>Diagnostic settings: gửi <code>AuditEvent</code> tới Log Analytics/Sentinel.</li></ul>
+<pre><code class="language-bash">az keyvault create -g rg-sec -n kv-orders-prod -l eastus \
+  --enable-rbac-authorization true \
+  --enable-purge-protection true \
+  --retention-days 90 \
+  --public-network-access Disabled</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Truy cập: Azure RBAC vs access policy">
+<summary><span class="t-title">Truy cập: Azure RBAC vs access policy</span></summary>
+<div class="body">
+<ul><li><strong>Control plane</strong> (management.azure.com): tạo/xóa vault, network, tag — luôn Azure RBAC.</li>
+<li><strong>Data plane</strong> (<code>&lt;vault&gt;.vault.azure.net</code>): key/secret/certificate — Azure RBAC (khuyến nghị) hoặc vault access policy (legacy).</li>
+<li>Từ API version 2026-02-01, Azure RBAC là mô hình mặc định cho vault mới.</li>
+<li>Bẫy: người có <code>Contributor</code> trên vault dùng access policy model có thể tự thêm access policy cho mình → kiểm soát chặt Contributor, chuyển sang RBAC.</li>
+<li>Chuyển permission model sang RBAC vô hiệu toàn bộ access policy → gán role tương đương trước để tránh outage. Cần Owner hoặc User Access Administrator (+ Key Vault Contributor).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Built-in role (data plane)</th><th scope="col">Quyền</th></tr></thead><tbody>
+<tr><td>Key Vault Administrator</td><td>Mọi thao tác data plane, không quản lý role assignment</td></tr>
+<tr><td>Key Vault Secrets Officer / Secrets User</td><td>Quản lý secret / chỉ đọc giá trị secret (cho app)</td></tr>
+<tr><td>Key Vault Crypto Officer / Crypto User</td><td>Quản lý key / dùng key encrypt, sign…</td></tr>
+<tr><td>Key Vault Crypto Service Encryption User</td><td>Đọc metadata + wrap/unwrap — dùng cho identity của Storage/SQL/Disk khi làm CMK</td></tr>
+<tr><td>Key Vault Certificates Officer / Certificate User</td><td>Quản lý certificate / đọc toàn bộ certificate (gồm private key)</td></tr>
+<tr><td>Key Vault Reader</td><td>Đọc metadata, không đọc giá trị</td></tr>
+<tr><td>Key Vault Data Access Administrator</td><td>Gán/gỡ các role Key Vault ở trên (có ABAC condition)</td></tr>
+<tr><td>Key Vault Contributor</td><td>Chỉ control plane, không đọc dữ liệu</td></tr></tbody></table></div>
+<p>Gán ở scope vault; chỉ gán ở scope từng secret khi thật sự cần (ví dụ SSH key riêng cho user dùng Bastion).</p>
+</div>
+</details>
+<details class="topic" data-track="Firewall và network">
+<summary><span class="t-title">Firewall và network</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn</th><th scope="col">Hiệu ứng</th></tr></thead><tbody>
+<tr><td>Public network access: All networks</td><td>Mặc định cũ, chỉ dựa vào Entra auth</td></tr>
+<tr><td>Selected networks</td><td>Cho phép VNet/subnet (service endpoint <code>Microsoft.KeyVault</code>) và IP/CIDR public</td></tr>
+<tr><td>Allow trusted Microsoft services to bypass this firewall</td><td>Cho Azure Backup, Disk Encryption, Storage/SQL CMK… vào dù có firewall</td></tr>
+<tr><td>Disabled + Private Endpoint</td><td>Chỉ truy cập qua IP private; dùng private DNS zone <code>privatelink.vaultcore.azure.net</code></td></tr>
+<tr><td>Network Security Perimeter</td><td>Biên giới logic cho nhiều PaaS (Key Vault, Storage, SQL…) với rule inbound/outbound chung</td></tr></tbody></table></div>
+<pre><code class="language-bash">az keyvault update -g rg-sec -n kv-orders-prod --default-action Deny --bypass AzureServices
+az keyvault network-rule add -g rg-sec -n kv-orders-prod \
+  --vnet-name vnet-app --subnet snet-app</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Key, secret, certificate: rotation và backup">
+<summary><span class="t-title">Key, secret, certificate: rotation và backup</span></summary>
+<div class="body">
+<h3>Key</h3>
+<ul><li>Loại: RSA, EC (software hoặc HSM); thao tác: encrypt/decrypt, wrap/unwrap, sign/verify.</li>
+<li><strong>Rotation policy</strong>: tự xoay sau thời gian kể từ khi tạo hoặc trước khi hết hạn; notify trước khi hết hạn qua Event Grid. Dịch vụ dùng CMK với key URI không version sẽ tự lấy version mới.</li>
+<li>BYOK: import key từ HSM on-prem qua Key Exchange Key (KEK); <strong>Secure key release</strong> cho Confidential Computing.</li></ul>
+<pre><code class="language-json">{
+  "lifetimeActions": [
+    { "trigger": { "timeAfterCreate": "P90D" }, "action": { "type": "Rotate" } },
+    { "trigger": { "timeBeforeExpiry": "P30D" }, "action": { "type": "Notify" } }
+  ],
+  "attributes": { "expiryTime": "P1Y" }
+}</code></pre>
+<pre><code class="language-bash">az keyvault key rotation-policy update --vault-name kv-orders-prod -n cmk-storage --value policy.json</code></pre>
+<h3>Secret</h3>
+<ul><li>Đặt expiration/activation date; secret không tự xoay — dùng Event Grid <code>SecretNearExpiry</code> + Function để xoay; hoặc thay bằng managed identity.</li>
+<li>App Service/Functions dùng <strong>Key Vault references</strong>: <code>@Microsoft.KeyVault(SecretUri=…)</code>.</li></ul>
+<h3>Certificate</h3>
+<ul><li>Tạo self-signed, từ CA tích hợp (DigiCert, GlobalSign) có tự gia hạn, hoặc CA khác qua CSR (merge thủ công); import PFX/PEM.</li>
+<li>Lifetime action: auto-renew ở X% thời hạn hoặc email contacts.</li></ul>
+<h3>Backup và recovery</h3>
+<ul><li><code>az keyvault secret/key/certificate backup</code> tạo blob mã hóa, chỉ restore được vào vault trong <strong>cùng subscription và cùng Azure geography</strong>.</li>
+<li>Xóa nhầm: recover từ soft delete (<code>az keyvault secret recover</code>) — nhanh hơn restore.</li>
+<li>Managed HSM có full backup/restore và cần security domain để khôi phục.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Defender for Key Vault và quét secret bằng Defender CSPM">
+<summary><span class="t-title">Defender for Key Vault và quét secret bằng Defender CSPM</span></summary>
+<div class="body">
+<h3>Microsoft Defender for Key Vault</h3>
+<ul><li>Bật ở subscription (Defender for Cloud → Environment settings → Key Vault) hoặc từng vault; không cần agent.</li>
+<li>Alert điển hình: truy cập từ IP đáng ngờ hoặc TOR exit node, mẫu truy cập bất thường (nhiều secret bị đọc), user/app lạ truy cập vault, thay đổi access policy bất thường.</li>
+<li>Alert vào Defender for Cloud, Defender XDR; xử lý: kiểm tra identity, revoke quyền, xoay secret bị lộ.</li></ul>
+<h3>Agentless secrets scanning (Defender CSPM)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phạm vi</th><th scope="col">Phát hiện</th></tr></thead><tbody>
+<tr><td>VM (snapshot đĩa, agentless) Azure/AWS/GCP</td><td>Plaintext secret, SSH private key, connection string, cloud credential trên đĩa</td></tr>
+<tr><td>Cloud deployment (ARM/CloudFormation…)</td><td>Secret trong cấu hình triển khai</td></tr>
+<tr><td>Code repo (Defender CSPM + DevOps security)</td><td>Secret trong source code Azure DevOps/GitHub/GitLab</td></tr></tbody></table></div>
+<ul><li>Kết quả: recommendation ("Machines should have secrets findings resolved"), attack path (VM lộ Internet chứa key truy cập storage nhạy cảm), cloud security explorer query.</li>
+<li>Khắc phục: xoay secret, chuyển sang Key Vault/managed identity, xóa khỏi lịch sử code.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Storage account dùng CMK từ Key Vault, cần cấu hình tối thiểu</td><td>Bật soft delete + purge protection; managed identity của storage có Key Vault Crypto Service Encryption User</td><td>Key Vault Administrator dư quyền; thiếu purge protection thì không cấu hình CMK được.</td></tr>
+<tr><td>App đọc secret, không được sửa</td><td>Key Vault Secrets User ở scope vault cho managed identity</td><td>Key Vault Reader không đọc giá trị secret; Secrets Officer dư quyền.</td></tr>
+<tr><td>Kỹ sư có Contributor tự cấp quyền đọc secret</td><td>Chuyển vault sang Azure RBAC; Contributor không còn chỉnh access policy để lấy data</td><td>Thêm resource lock không ngăn sửa access policy.</td></tr>
+<tr><td>Chỉ cho truy cập vault từ VNet ứng dụng, Azure Backup vẫn phải backup VM mã hóa</td><td>Firewall Selected networks/Private Endpoint + Allow trusted Microsoft services</td><td>Chặn hết public mà không bypass sẽ làm hỏng Backup/ADE.</td></tr>
+<tr><td>Key phải xoay mỗi 90 ngày tự động</td><td>Key rotation policy (timeAfterCreate P90D)</td><td>Secret không có rotation policy tự động; script thủ công dễ quên.</td></tr>
+<tr><td>Restore secret sang vault ở subscription khác geography</td><td>Không hỗ trợ — chỉ cùng subscription và cùng geography; tạo lại secret</td><td>Backup blob không thể giải mã ở geography khác.</td></tr>
+<tr><td>Phát hiện connection string lưu plaintext trên đĩa VM</td><td>Agentless secrets scanning của Defender CSPM</td><td>Defender for Key Vault chỉ giám sát truy cập vào vault.</td></tr>
+<tr><td>Yêu cầu HSM single-tenant, khách hàng giữ security domain</td><td>Managed HSM</td><td>Key Vault Premium là HSM multitenant.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Standard/Premium/Managed HSM; soft delete luôn bật, purge protection không tắt được và cần cho CMK.</li>
+<li>RBAC là mặc định cho vault mới (API 2026-02-01); access policy là legacy; Contributor + access policy = leo thang quyền.</li>
+<li>Firewall: selected networks, trusted services bypass, Private Endpoint với privatelink.vaultcore.azure.net.</li>
+<li>Key có rotation policy; secret cần Event Grid/automation; certificate auto-renew với CA tích hợp.</li>
+<li>Backup chỉ restore cùng subscription + geography.</li>
+<li>Defender for Key Vault = cảnh báo truy cập; Defender CSPM = quét secret trên VM/code/deployment.</li></ul></aside>

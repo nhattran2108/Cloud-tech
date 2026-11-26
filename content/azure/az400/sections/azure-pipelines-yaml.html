@@ -1,0 +1,189 @@
+<details class="topic">
+<summary><span class="t-title">Cấu trúc YAML &amp; trigger</span></summary>
+<div class="body">
+<h3>Phân cấp</h3>
+<div class="flow"><div class="node">Pipeline (trigger, pr, schedules, resources, variables)</div><div class="arrow">↓</div><div class="node">Stage (dependsOn, condition) — mặc định tuần tự</div><div class="arrow">↓</div><div class="node">Job / deployment job (pool, strategy) — mặc định song song trong stage</div><div class="arrow">↓</div><div class="node">Step: task / script / bash / pwsh / checkout / download / template</div></div>
+<pre><code class="language-yaml">trigger:
+  batch: true                     # gom commit khi đang có run, chạy một lần
+  branches:
+    include: [main, release/*]
+  paths:
+    include: [src/api/*]
+    exclude: [docs/*]
+  tags:
+    include: [v*]
+pr:                               # chỉ áp cho GitHub/Bitbucket; Azure Repos dùng build validation policy
+  branches:
+    include: [main]
+schedules:
+- cron: "0 2 * * 1-5"             # UTC
+  displayName: Nightly
+  branches:
+    include: [main]
+  always: false                   # chỉ chạy nếu có thay đổi kể từ lần chạy trước
+resources:
+  pipelines:
+  - pipeline: core                # pipeline resource trigger
+    source: core-lib-ci
+    trigger:
+      branches:
+        include: [main]
+  repositories:
+  - repository: templates
+    type: git
+    name: Platform/pipeline-templates
+    ref: refs/tags/v3</code></pre>
+<ul><li><code>trigger: none</code> tắt CI; <code>pr: none</code> tắt PR trigger.</li>
+<li><strong>Azure Repos</strong>: bỏ qua khối <code>pr</code> — PR build cấu hình bằng <em>branch policy → Build validation</em>.</li>
+<li>Schedule YAML dùng <strong>UTC</strong> (classic dùng múi giờ org) — bẫy khi migrate.</li>
+<li>Trigger theo pipeline khác: <code>resources.pipelines</code> (thay cho "build completion trigger" của classic); trigger theo container image mới: <code>resources.containers</code> với ACR.</li>
+<li>Bỏ qua CI cho một commit: thêm <code>[skip ci]</code> hoặc <code>***NO_CI***</code> vào message.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Thứ tự thực thi: dependsOn, condition, matrix, output variable</span></summary>
+<div class="body">
+<pre><code class="language-yaml">stages:
+- stage: build
+  jobs:
+  - job: compile
+    strategy:
+      matrix:
+        linux:   { imageName: ubuntu-latest }
+        windows: { imageName: windows-latest }
+      maxParallel: 2
+    pool:
+      vmImage: $(imageName)
+    steps:
+    - script: ./build.sh
+  - job: version
+    steps:
+    - bash: echo "##vso[task.setvariable variable=ver;isOutput=true]2.4.$(Build.BuildId)"
+      name: setver
+- stage: test
+  dependsOn: build
+  variables:
+    ver: $[ stageDependencies.build.version.outputs['setver.ver'] ]
+  jobs:
+  - job: unit
+  - job: integration
+    dependsOn: unit             # tuần tự trong stage
+- stage: security
+  dependsOn: build              # song song với test (fan-out)
+- stage: deploy_prod
+  dependsOn: [test, security]   # fan-in
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))</code></pre>
+<ul><li>Stage tuần tự theo thứ tự khai báo nếu không có <code>dependsOn</code>; <code>dependsOn: []</code> = chạy ngay song song.</li>
+<li>Condition: <code>succeeded()</code> (mặc định), <code>failed()</code>, <code>succeededOrFailed()</code>, <code>always()</code>, <code>canceled()</code>; kết hợp <code>and/or/eq/ne/startsWith</code>.</li>
+<li>Output variable: cùng job <code>$(setver.ver)</code>; job khác cùng stage <code>dependencies.job.outputs['step.var']</code>; stage khác <code>stageDependencies.stage.job.outputs['step.var']</code>.</li>
+<li>Song song: <code>strategy.matrix</code>, <code>strategy.parallel</code> (slicing), nhiều job trong stage; giới hạn bởi số parallel job.</li>
+<li>Job agentless: <code>pool: server</code> (ví dụ <code>ManualValidation@1</code>, <code>Delay@1</code>, InvokeRESTAPI) — không chiếm agent.</li></ul>
+<h3>Ba loại cú pháp biến</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cú pháp</th><th scope="col">Xử lý lúc</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td><code>${{ variables.x }}</code> template expression</td><td>Compile time (khi YAML được mở rộng)</td><td>Template parameter, if/each, chọn stage/job; không thấy biến runtime</td></tr>
+<tr><td><code>$(x)</code> macro</td><td>Runtime, trước khi task chạy</td><td>Input của task, script</td></tr>
+<tr><td><code>$[ variables.x ]</code> runtime expression</td><td>Runtime</td><td>Condition, gán biến từ dependencies, <code>counter()</code></td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Template, variable group &amp; task group</span></summary>
+<div class="body">
+<pre><code class="language-yaml"># templates/build-dotnet.yml (job template có parameter)
+parameters:
+- name: project
+  type: string
+- name: runTests
+  type: boolean
+  default: true
+jobs:
+- job: build_${{ replace(parameters.project, '.', '_') }}
+  steps:
+  - script: dotnet build ${{ parameters.project }}
+  - ${{ if eq(parameters.runTests, true) }}:
+    - script: dotnet test ${{ parameters.project }}</code></pre>
+<pre><code class="language-yaml"># azure-pipelines.yml dùng template từ repo khác
+resources:
+  repositories:
+  - repository: templates
+    type: git
+    name: Platform/pipeline-templates
+    ref: refs/tags/v3
+variables:
+- group: web-common              # variable group (Library)
+- template: vars/prod.yml@templates
+stages:
+- stage: build
+  jobs:
+  - template: build-dotnet.yml@templates
+    parameters:
+      project: src/Web.csproj</code></pre>
+<ul><li>Loại template: <strong>stage, job, step, variable</strong>; lồng tối đa nhiều cấp; <code>each</code> để lặp; tham chiếu repo khác bằng <code>@alias</code>, ghim theo tag/commit.</li>
+<li><strong><code>extends</code> template</strong>: pipeline phải "kế thừa" template chuẩn của tổ chức (bắt buộc step quét bảo mật, cấm script tùy ý) → kết hợp check <strong>Required template</strong> trên environment/service connection để thực thi.</li>
+<li><strong>Variable group</strong> (Pipelines → Library): biến dùng chung nhiều pipeline; có thể <strong>liên kết Azure Key Vault</strong>; cấp quyền pipeline; có approval/check như resource.</li>
+<li><strong>Task group</strong>: chỉ cho classic pipeline — gom chuỗi task tái sử dụng; khi migrate lên YAML thay bằng step template.</li>
+<li>Biến bí mật (secret variable) không tự xuất thành biến môi trường — phải map qua <code>env:</code>.</li>
+<li>Runtime parameter (<code>parameters</code> ở pipeline gốc) hiện form khi chạy tay; kiểu boolean/number/string/object, có <code>values</code> giới hạn lựa chọn.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Environment, deployment job, check &amp; approval</span></summary>
+<div class="body">
+<pre><code class="language-yaml">- stage: deploy_prod
+  dependsOn: test
+  jobs:
+  - deployment: web
+    environment: prod.web-aks        # environment + resource (Kubernetes namespace / VM)
+    pool: { vmImage: ubuntu-latest }
+    strategy:
+      canary:
+        increments: [10, 50]
+        preDeploy:
+          steps: [ script: echo kiểm tra trước ]
+        deploy:
+          steps:
+          - task: KubernetesManifest@1
+            inputs:
+              action: deploy
+              strategy: canary
+              percentage: $(strategy.increment)
+              manifests: k8s/*.yml
+        on:
+          failure:
+            steps: [ script: echo rollback ]
+          success:
+            steps: [ script: echo promote ]</code></pre>
+<ul><li><strong>Environment</strong>: tập resource đích (Kubernetes, VM) + lịch sử deployment (commit, work item) + nơi gắn <strong>check</strong>. Được tạo tự động khi pipeline tham chiếu lần đầu (nếu có quyền).</li>
+<li><strong>Deployment job</strong> strategy: <code>runOnce</code> (một lần), <code>rolling</code> (chỉ VM resource, <code>maxParallel</code>), <code>canary</code> (increments). Lifecycle hook: preDeploy, deploy, routeTraffic, postRouteTraffic, on.failure/on.success.</li>
+<li>Deployment job tự download pipeline artifact, không tự checkout source (thêm <code>- checkout: self</code> nếu cần).</li></ul>
+<h3>Check trên resource được bảo vệ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Check</th><th scope="col">Công dụng</th></tr></thead><tbody><tr><td>Approvals</td><td>Người/nhóm duyệt, timeout, cấm người kích hoạt tự duyệt, thứ tự duyệt</td></tr>
+<tr><td>Branch control</td><td>Chỉ cho run từ branch cho phép (ví dụ <code>refs/heads/main</code>), có thể yêu cầu branch được bảo vệ</td></tr>
+<tr><td>Business hours</td><td>Chỉ deploy trong khung giờ</td></tr>
+<tr><td>Invoke Azure Function / Invoke REST API</td><td>Gọi hệ thống ngoài (ITSM, change ticket), chờ kết quả</td></tr>
+<tr><td>Query Azure Monitor alerts</td><td>Không có alert đang kích hoạt</td></tr>
+<tr><td>Required template</td><td>Pipeline phải <code>extends</code> từ template chỉ định</td></tr>
+<tr><td>Exclusive lock</td><td>Chỉ một run dùng resource tại một thời điểm (chống deploy chồng)</td></tr>
+<tr><td>Evaluate artifact</td><td>Kiểm tra metadata image (ví dụ đã scan) bằng policy</td></tr></tbody></table></div>
+<ul><li>Check gắn được trên: environment, service connection, agent pool, variable group, secure file, repository.</li>
+<li>Check được đánh giá khi stage bắt đầu; stage chờ check <strong>không</strong> chiếm parallel job. <code>ManualValidation@1</code> (server job) là bước dừng giữa pipeline, khác approval của environment.</li>
+<li>Pipeline permission: resource được bảo vệ phải được <em>authorize</em> cho từng pipeline (không nên "grant access to all pipelines").</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Khối <code>pr:</code> trong YAML không kích hoạt build với Azure Repos</td><td>Cấu hình Build validation trong branch policy</td><td><code>pr</code> trigger chỉ dùng cho GitHub/Bitbucket</td></tr>
+<tr><td>Pipeline B chạy khi pipeline A (thư viện) build xong trên main</td><td><code>resources.pipelines</code> với trigger</td><td>Schedule chạy dù không có bản mới</td></tr>
+<tr><td>Stage test và security chạy song song sau build, deploy chờ cả hai</td><td><code>dependsOn: build</code> cho hai stage, deploy <code>dependsOn: [test, security]</code></td><td>Không khai báo dependsOn thì chạy tuần tự</td></tr>
+<tr><td>Dùng biến tạo ở job trước trong stage khác</td><td>Output variable <code>isOutput=true</code> + <code>stageDependencies</code></td><td><code>$(var)</code> chỉ thấy trong cùng job</td></tr>
+<tr><td>Mọi pipeline deploy prod phải chạy bước quét bảo mật chuẩn</td><td><code>extends</code> template + check Required template trên environment prod</td><td>Task group/khuyến cáo không ép được</td></tr>
+<tr><td>Deploy prod chỉ từ main và cần phê duyệt của nhóm Release</td><td>Environment prod: check Branch control + Approvals</td><td>Condition trong YAML có thể bị sửa bởi người viết pipeline</td></tr>
+<tr><td>Hai run đồng thời deploy chồng lên nhau</td><td>Exclusive lock check (hoặc <code>lockBehavior: sequential</code>)</td><td>Giảm parallel job ảnh hưởng mọi pipeline</td></tr>
+<tr><td>Chọn stage theo parameter lúc compile</td><td><code>${{ if }}</code> template expression</td><td><code>$[ ]</code> runtime không thêm/bớt stage</td></tr>
+<tr><td>Rolling deploy 2 VM một lúc</td><td>Deployment job <code>strategy: rolling</code>, <code>maxParallel: 2</code> với environment VM resource</td><td>Rolling không dùng cho Kubernetes resource</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Pipeline → stage (tuần tự) → job (song song) → step; trigger CI/pr/schedules (UTC)/resources.</li>
+<li>Azure Repos PR build = branch policy; <code>dependsOn</code>/<code>condition</code> cho fan-out/fan-in; output variable qua dependencies.</li>
+<li><code>${{ }}</code> compile time, <code>$( )</code> macro, <code>$[ ]</code> runtime.</li>
+<li>Template stage/job/step/variable, <code>extends</code> + Required template; variable group liên kết Key Vault; task group chỉ classic.</li>
+<li>Environment + deployment job (runOnce/rolling/canary) + check (approval, branch control, business hours, REST/Function, Azure Monitor, exclusive lock).</li></ul></aside>

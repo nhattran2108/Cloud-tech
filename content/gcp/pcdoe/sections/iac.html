@@ -1,0 +1,141 @@
+<details class="topic" data-track="Terraform trên Google Cloud">
+<summary><span class="t-title">Terraform trên Google Cloud</span></summary>
+<div class="body">
+<h3>Cấu trúc khuyến nghị</h3>
+<pre class="flow-diagram"><code class="language-text">infra/
+├── modules/                 # module tái sử dụng (network, gke, cloud-run-service)
+├── envs/
+│   ├── dev/  main.tf  backend.tf  terraform.tfvars
+│   ├── stg/  ...
+│   └── prod/ ...
+└── policies/                # policy-as-code kiểm tra plan (ví dụ gcloud terraform vet)</code></pre>
+<ul><li><strong>Remote state</strong> trong Cloud Storage bucket (backend <code>gcs</code>): hỗ trợ state locking, bật Object Versioning để khôi phục state, hạn chế IAM trên bucket.</li>
+<li>Tách state theo môi trường/thành phần để giảm blast radius và thời gian plan.</li>
+<li>Dùng module và blueprint có sẵn (Terraform modules cho Google Cloud, foundation blueprint) thay vì tự viết từ đầu — đây là "Google-recommended practices and blueprints" trong guide.</li>
+<li>Chạy Terraform bằng <strong>service account riêng</strong> qua impersonation hoặc trong pipeline, không dùng key của người.</li></ul>
+<pre><code class="language-text"># backend.tf (HCL)
+terraform {
+  backend "gcs" {
+    bucket = "acme-tfstate-prod"
+    prefix = "env/prod/network"
+  }
+}</code></pre>
+<h3>Pipeline Terraform với Cloud Build</h3>
+<pre><code class="language-yaml"># cloudbuild-tf.yaml
+steps:
+- id: init
+  name: hashicorp/terraform:1.9
+  dir: envs/${_ENV}
+  args: ['init', '-input=false']
+- id: plan
+  name: hashicorp/terraform:1.9
+  dir: envs/${_ENV}
+  args: ['plan', '-input=false', '-out=tfplan']
+- id: apply
+  name: hashicorp/terraform:1.9
+  dir: envs/${_ENV}
+  entrypoint: sh
+  args: ['-c', 'if [ "$BRANCH_NAME" = "main" ]; then terraform apply -input=false tfplan; fi']
+serviceAccount: projects/prj-cicd/serviceAccounts/sa-terraform-${_ENV}@prj-cicd.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY</code></pre>
+<p>Mô hình phổ biến: pull request → trigger chạy <code>plan</code> và comment kết quả; merge vào <code>main</code> → <code>apply</code>. Prod thêm approval trên trigger.</p>
+</div>
+</details>
+<details class="topic" data-track="Infrastructure Manager &amp; Application Design Center">
+<summary><span class="t-title">Infrastructure Manager &amp; Application Design Center</span></summary>
+<div class="body">
+<h3>Infrastructure Manager (Infra Manager)</h3>
+<ul><li>Dịch vụ managed chạy Terraform: mỗi lần deploy chạy như một <strong>Cloud Build job</strong> trong môi trường tạm do Google quản lý (<code>init</code> → <code>validate</code> → <code>apply</code>, hoặc <code>destroy</code> khi xóa deployment).</li>
+<li><strong>Deployment</strong> = một bộ cấu hình Terraform được quản lý; mỗi lần cập nhật tạo một <strong>revision</strong> (lưu log, config đã dùng, danh sách resource, state).</li>
+<li><strong>Preview</strong>: xem trước thay đổi (tương tự <code>terraform plan</code>) trước khi apply.</li>
+<li>Nguồn cấu hình: Cloud Storage, Git repository, hoặc thư mục local; chọn phiên bản Terraform theo deployment; truyền input values.</li>
+<li>State do dịch vụ lưu, không phải tự quản lý backend; chạy bằng service account bạn chỉ định.</li>
+<li>Chỉ quản lý hạ tầng — deploy ứng dụng lên hạ tầng thì dùng Cloud Build / Cloud Deploy.</li></ul>
+<pre><code class="language-bash">gcloud infra-manager deployments apply \
+  projects/prj-cicd/locations/us-central1/deployments/web-prod-infra \
+  --service-account=projects/prj-cicd/serviceAccounts/sa-infra@prj-cicd.iam.gserviceaccount.com \
+  --git-source-repo=https://github.com/acme/infra.git \
+  --git-source-directory=envs/prod \
+  --git-source-ref=main \
+  --input-values=project_id=prj-web-prod,region=us-central1</code></pre>
+<h3>Application Design Center</h3>
+<ul><li>Platform team tạo <strong>application template</strong> chuẩn (component + connection; template có thể lồng template khác) và chia sẻ qua <strong>catalog</strong>.</li>
+<li>Developer tạo bản nháp từ template, tùy chỉnh, rồi deploy (có bước preview thay đổi Terraform) hoặc <strong>xuất mã Terraform</strong> ra local/GitHub để đưa vào pipeline riêng.</li>
+<li>Ứng dụng deploy được đăng ký vào App Hub → quan sát theo ứng dụng.</li>
+<li>Khi đề nhấn mạnh "golden path / self-service theo template đã duyệt cho dev" → Application Design Center.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Phù hợp</th></tr></thead><tbody><tr><td>Terraform tự vận hành</td><td>Toàn quyền kiểm soát backend, CI tùy chọn (Cloud Build, GitHub Actions)</td></tr>
+<tr><td>Infrastructure Manager</td><td>Muốn Terraform managed, có revision/preview, không tự quản lý state và runner</td></tr>
+<tr><td>Application Design Center</td><td>Template ứng dụng chuẩn hóa, self-service cho developer, gắn App Hub</td></tr>
+<tr><td>Config Connector</td><td>Team quen Kubernetes, muốn quản lý resource Google Cloud bằng manifest + GitOps</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Config Connector, Config Sync &amp; GitOps">
+<summary><span class="t-title">Config Connector, Config Sync &amp; GitOps</span></summary>
+<div class="body">
+<h3>Config Connector</h3>
+<ul><li>Add-on Kubernetes (open source) cung cấp CRD + controller để tạo/quản lý resource Google Cloud (Pub/Sub, Cloud SQL, IAM...) bằng YAML.</li>
+<li>Controller liên tục <strong>reconcile</strong>: resource bị sửa tay sẽ được đưa về trạng thái khai báo.</li>
+<li>Gọi Google Cloud API bằng <strong>service account của Config Connector</strong>, không phải danh tính người apply → ai tạo được object trong namespace là gián tiếp sửa được cloud resource; kiểm soát qua repo + review.</li>
+<li>Namespace ánh xạ project qua annotation <code>cnrm.cloud.google.com/project-id</code>.</li>
+<li><strong>Config Controller</strong>: dịch vụ hosted gồm Config Connector + Config Sync + Policy Controller, không cần tự quản lý cluster.</li></ul>
+<pre><code class="language-yaml">apiVersion: pubsub.cnrm.cloud.google.com/v1beta1
+kind: PubSubTopic
+metadata:
+  name: orders
+  namespace: prj-web-prod
+  annotations:
+    cnrm.cloud.google.com/project-id: prj-web-prod
+spec:
+  messageRetentionDuration: 86400s</code></pre>
+<h3>Config Sync (GitOps)</h3>
+<ul><li>Đồng bộ cấu hình từ <strong>Git repository, OCI image, hoặc Helm chart</strong> vào nhiều cluster; liên tục reconcile để ngăn drift.</li>
+<li><code>RootSync</code>: cấu hình cấp cluster do platform team quản lý; <code>RepoSync</code>: cấu hình cấp namespace để app team tự quản lý.</li>
+<li>Cài theo fleet → mọi cluster thành viên nhận cùng baseline (RBAC, NetworkPolicy, namespace, constraint của Policy Controller).</li></ul>
+<h3>GitOps bên thứ ba &amp; công cụ khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Vai trò</th></tr></thead><tbody><tr><td>Argo CD, Flux</td><td>GitOps pull-based cho Kubernetes; agent trong cluster kéo manifest từ Git</td></tr>
+<tr><td>Helm</td><td>Đóng gói chart có template + values; chart lưu ở Artifact Registry dạng OCI</td></tr>
+<tr><td>Kustomize</td><td>Base + overlay theo môi trường, không template; Skaffold/Cloud Deploy dùng được trực tiếp</td></tr>
+<tr><td>kpt</td><td>Quản lý package cấu hình KRM, chỉnh bằng function</td></tr></tbody></table></div>
+<p>Push-based (pipeline gọi <code>kubectl apply</code>/Cloud Deploy) vs pull-based (Config Sync/Argo CD/Flux kéo từ Git): pull-based không cần cấp quyền cluster cho CI và tự sửa drift.</p>
+</div>
+</details>
+<details class="topic" data-track="Automation scripting &amp; Provisioned Throughput cho agent">
+<summary><span class="t-title">Automation scripting &amp; Provisioned Throughput cho agent</span></summary>
+<div class="body">
+<h3>Scripting (Python, Go)</h3>
+<ul><li>Dùng Cloud Client Libraries với <strong>Application Default Credentials (ADC)</strong>: trên Google Cloud tự lấy attached service account; local dùng <code>gcloud auth application-default login</code> hoặc impersonation. Không nhúng key vào script.</li>
+<li>Tác vụ định kỳ: Cloud Scheduler → Cloud Run job / Cloud Run functions / Workflows.</li>
+<li>Phản ứng theo sự kiện: Eventarc (audit log, Pub/Sub) → Cloud Run.</li>
+<li>Script chỉ dùng cho việc mà IaC không phù hợp (vận hành, dọn dẹp); thay đổi hạ tầng lâu dài nên nằm trong Terraform.</li></ul>
+<pre><code class="language-bash"># Dọn VM dev bị bỏ quên có label ttl hết hạn (ví dụ gọi trong Cloud Run job)
+gcloud compute instances list --filter="labels.env=dev AND labels.ttl&lt;2026-11-23" \
+  --format="value(name,zone)"</code></pre>
+<h3>Provisioned Throughput (độ tin cậy cho agent)</h3>
+<ul><li>Gói thuê bao cố định theo kỳ hạn để <strong>đặt trước throughput</strong> cho model generative AI trên Gemini Enterprise Agent Platform (tên mới của Vertex AI); đơn vị là GSU (generative AI scale unit).</li>
+<li>Mặc định, request vượt lượng đặt trước được xử lý kiểu pay-as-you-go (<em>spillover</em>).</li>
+<li>Header <code>X-Vertex-AI-LLM-Request-Type</code>: <code>dedicated</code> = chỉ dùng Provisioned Throughput (vượt → lỗi 429); <code>shared</code> = bỏ qua PT, dùng pay-as-you-go (thích hợp môi trường dev/thử nghiệm).</li>
+<li>Theo dõi mức dùng qua metric của PublisherModel (<code>request_type</code>: dedicated, spillover, shared); nên alert khi utilization vượt ~80–90%.</li>
+<li>Khi đề nói "agent production bị 429 do hết quota dùng chung giờ cao điểm, cần throughput đảm bảo" → Provisioned Throughput.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Nhiều kỹ sư chạy Terraform cùng lúc làm hỏng state</td><td>Backend GCS (có locking) + Object Versioning, chạy apply qua pipeline</td><td>State local / commit state vào Git gây xung đột và lộ secret</td></tr>
+<tr><td>Muốn chạy Terraform managed, có preview và lịch sử revision, không tự quản lý runner/state</td><td>Infrastructure Manager</td><td>Config Connector không phải Terraform; tự dựng Jenkins tăng gánh vận hành</td></tr>
+<tr><td>Platform team muốn developer tự tạo ứng dụng từ template đã duyệt</td><td>Application Design Center (template + catalog)</td><td>Gửi file Terraform qua wiki khó kiểm soát phiên bản</td></tr>
+<tr><td>Team Kubernetes muốn quản lý Cloud SQL, Pub/Sub bằng manifest trong Git, tự sửa drift</td><td>Config Connector + Config Sync (hoặc Config Controller)</td><td>Terraform không tự sửa drift liên tục; phải chạy plan/apply định kỳ</td></tr>
+<tr><td>Áp cùng baseline RBAC/NetworkPolicy cho 30 cluster trong fleet</td><td>Config Sync ở cấp fleet với RootSync từ một repo</td><td><code>kubectl apply</code> từ pipeline cho từng cluster dễ lệch</td></tr>
+<tr><td>CI không được giữ credential của cluster production</td><td>GitOps pull-based (Config Sync / Argo CD / Flux)</td><td>Push-based cần cấp quyền cluster cho CI</td></tr>
+<tr><td>Agent production thỉnh thoảng nhận 429 vào giờ cao điểm, cần throughput ổn định và chi phí cố định</td><td>Mua Provisioned Throughput, theo dõi spillover</td><td>Retry vô hạn không giải quyết capacity; header <code>shared</code> lại bỏ qua PT</td></tr>
+<tr><td>Script Python vận hành cần quyền gọi API trong Cloud Run job</td><td>ADC + attached service account least privilege</td><td>Đặt JSON key vào image là anti-pattern</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iac" class="exam-tips"><h3 id="exam-tips-iac">Tóm tắt</h3><div class="body">
+<ul><li>Terraform: state ở GCS (locking + versioning), module/blueprint, tách state theo môi trường, apply qua pipeline với SA riêng.</li>
+<li>Infrastructure Manager = Terraform managed chạy trên Cloud Build, có deployment/revision/preview.</li>
+<li>Application Design Center = template + catalog self-service, xuất được Terraform, gắn App Hub.</li>
+<li>Config Connector = resource Google Cloud dưới dạng CRD; Config Sync = GitOps từ Git/OCI/Helm; Config Controller = bản hosted.</li>
+<li>Provisioned Throughput: đặt trước GSU; <code>dedicated</code> chỉ dùng PT (vượt → 429), <code>shared</code> bỏ qua PT, mặc định spillover.</li></ul>
+</div></aside>

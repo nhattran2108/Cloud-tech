@@ -1,0 +1,153 @@
+<details class="topic" data-track="Network security group (NSG)">
+<summary><span class="t-title">Network security group (NSG)</span></summary>
+<div class="body">
+<h3>Thuộc tính của security rule</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Giá trị</th></tr></thead><tbody><tr><td>Priority</td><td><strong>100–4096</strong>; số nhỏ xử lý trước; khớp rule đầu tiên thì dừng</td></tr>
+<tr><td>Source / Destination</td><td>IP/CIDR, <strong>service tag</strong> (Internet, VirtualNetwork, AzureLoadBalancer, Storage.SoutheastAsia, Sql, AzureCloud...), <strong>application security group</strong>, Any</td></tr>
+<tr><td>Protocol</td><td>TCP, UDP, ICMP, ESP, AH, Any</td></tr>
+<tr><td>Port range</td><td>Một port, dải (1024-65535), danh sách, *</td></tr>
+<tr><td>Action</td><td>Allow / Deny</td></tr>
+<tr><td>Direction</td><td>Inbound / Outbound</td></tr></tbody></table></div>
+<ul><li>NSG <strong>stateful</strong>: cho phép chiều đi thì chiều về tự được phép.</li>
+<li>Gắn vào <strong>subnet</strong> và/hoặc <strong>NIC</strong>; một NSG gắn nhiều subnet/NIC; NSG phải cùng region (và subscription) với subnet/NIC được gắn.</li>
+<li>Không thể xóa default rule, chỉ ghi đè bằng rule priority thấp hơn số 65000.</li></ul>
+<h3>Default rules</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hướng</th><th scope="col">Priority</th><th scope="col">Tên</th><th scope="col">Hành vi</th></tr></thead><tbody><tr><td>Inbound</td><td>65000</td><td>AllowVnetInBound</td><td>Allow VirtualNetwork → VirtualNetwork (gồm peered VNet, on-prem qua gateway)</td></tr>
+<tr><td>Inbound</td><td>65001</td><td>AllowAzureLoadBalancerInBound</td><td>Allow AzureLoadBalancer (health probe 168.63.129.16)</td></tr>
+<tr><td>Inbound</td><td>65500</td><td>DenyAllInBound</td><td>Deny mọi thứ còn lại (kể cả Internet)</td></tr>
+<tr><td>Outbound</td><td>65000</td><td>AllowVnetOutBound</td><td>Allow tới VirtualNetwork</td></tr>
+<tr><td>Outbound</td><td>65001</td><td>AllowInternetOutBound</td><td>Allow ra Internet</td></tr>
+<tr><td>Outbound</td><td>65500</td><td>DenyAllOutBound</td><td>Deny còn lại</td></tr></tbody></table></div>
+<pre><code class="language-bash">az network nsg create -g rg-net -n nsg-web
+az network nsg rule create -g rg-net --nsg-name nsg-web -n allow-https --priority 100 \
+  --direction Inbound --access Allow --protocol Tcp --source-address-prefixes Internet \
+  --destination-port-ranges 443 80
+az network nsg rule create -g rg-net --nsg-name nsg-web -n deny-rdp-internet --priority 200 \
+  --direction Inbound --access Deny --protocol Tcp --source-address-prefixes Internet --destination-port-ranges 3389
+az network vnet subnet update -g rg-net --vnet-name vnet-hub -n snet-web --network-security-group nsg-web
+az network nic update -g rg-web -n vm-web01-nic --network-security-group nsg-vm-web01</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>NSG (stateful, gắn subnet/NIC, có Deny)</td><td>Security group (stateful, chỉ Allow) + NACL (stateless, subnet)</td><td>VPC firewall rule/policy (stateful, allow/deny)</td></tr>
+<tr><td>Application security group</td><td>Security group tham chiếu SG khác</td><td>Network tag / service account target</td></tr>
+<tr><td>Azure Bastion</td><td>Session Manager / EC2 Instance Connect Endpoint</td><td>IAP TCP forwarding</td></tr>
+<tr><td>Service endpoint / private endpoint</td><td>Gateway endpoint / interface endpoint (PrivateLink)</td><td>Private Google Access / Private Service Connect</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Thứ tự xử lý và effective security rules">
+<summary><span class="t-title">Thứ tự xử lý và effective security rules</span></summary>
+<div class="body">
+<div class="flow"><div class="node">Inbound: Internet → NSG của <strong>subnet</strong> → NSG của <strong>NIC</strong> → VM</div><div class="arrow">↓</div><div class="node">Outbound: VM → NSG của <strong>NIC</strong> → NSG của <strong>subnet</strong> → đích</div></div>
+<ul><li>Traffic phải được <strong>cả hai</strong> NSG (nếu có) cho phép. Một bên Deny (hoặc không có Allow, rơi vào DenyAll) → bị chặn.</li>
+<li>Không gắn NSG ở một cấp = cấp đó cho qua tất cả.</li>
+<li>Traffic giữa VM trong <strong>cùng subnet</strong> cũng bị NSG subnet đánh giá.</li>
+<li>NSG không chặn traffic tới 168.63.129.16 (DNS, health, metadata) theo cách thông thường; dùng service tag AzureLoadBalancer.</li></ul>
+<h3>Ví dụ đọc rule (đề hay hỏi)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">NSG subnet (inbound)</th><th scope="col">NSG NIC (inbound)</th><th scope="col">RDP 3389 từ Internet?</th></tr></thead><tbody><tr><td>100 Allow 3389 từ Internet</td><td>Không có NSG</td><td><strong>Được</strong></td></tr>
+<tr><td>100 Allow 3389 từ Internet</td><td>Chỉ default rules</td><td><strong>Không</strong> (NIC DenyAllInBound)</td></tr>
+<tr><td>100 Deny 3389 Any; 200 Allow 3389 Internet</td><td>100 Allow 3389</td><td><strong>Không</strong> (subnet Deny priority 100 khớp trước)</td></tr>
+<tr><td>100 Allow 3389 Internet</td><td>100 Allow 3389 Internet</td><td><strong>Được</strong></td></tr></tbody></table></div>
+<h3>Effective security rules</h3>
+<ul><li>Xem tại NIC (portal <em>Network settings &gt; Effective security rules</em>) hoặc Network Watcher: gộp rule của NSG subnet + NIC, mở rộng service tag/ASG ra dải IP. VM phải đang chạy.</li>
+<li><strong>IP flow verify</strong>: cho một 5-tuple cụ thể, trả Allow/Deny và tên rule quyết định.</li>
+<li><strong>NSG diagnostics</strong>: đánh giá traffic qua mọi NSG trên đường đi (VM, VMSS, App Gateway...).</li></ul>
+<pre><code class="language-bash">az network nic list-effective-nsg -g rg-web -n vm-web01-nic
+az network watcher test-ip-flow -g rg-web --vm vm-web01 --direction Inbound --protocol TCP \
+  --local 10.10.1.4:3389 --remote 198.51.100.7:51000</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Application security group (ASG)">
+<summary><span class="t-title">Application security group (ASG)</span></summary>
+<div class="body">
+<ul><li>Nhóm logic các <strong>NIC</strong> theo vai trò ứng dụng (web, app, db) để viết rule NSG theo nhóm thay vì IP. Thêm VM mới vào ASG → tự áp rule, không sửa NSG.</li>
+<li>Mọi NIC trong một ASG và các ASG dùng trong một rule phải thuộc <strong>cùng VNet</strong>. ASG dùng làm source/destination trong NSG; một NIC có thể thuộc nhiều ASG.</li></ul>
+<pre class="flow-diagram"><code class="language-text">NSG (gắn subnet snet-app):
+ 100 Allow  Internet        → asg-web : 443
+ 110 Allow  asg-web         → asg-app : 8080
+ 120 Allow  asg-app         → asg-db  : 1433
+ 4000 Deny  VirtualNetwork  → VirtualNetwork : *   (chặn mọi luồng ngang khác)</code></pre>
+<pre><code class="language-bash">az network asg create -g rg-net -n asg-web
+az network asg create -g rg-net -n asg-db
+az network nic ip-config update -g rg-web --nic-name vm-web01-nic -n ipconfig1 --application-security-groups asg-web
+az network nsg rule create -g rg-net --nsg-name nsg-app -n web-to-db --priority 120 --access Allow \
+  --protocol Tcp --source-asgs asg-web --destination-asgs asg-db --destination-port-ranges 1433</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Bastion">
+<summary><span class="t-title">Azure Bastion</span></summary>
+<div class="body">
+<ul><li>PaaS cho RDP/SSH tới VM qua <strong>TLS 443</strong> từ portal (hoặc native client), VM <strong>không cần public IP</strong>, không mở 3389/22 ra internet.</li>
+<li>Kết nối tới VM trong VNet của Bastion và <strong>VNet đã peer</strong> (một Bastion phục vụ hub-spoke).</li>
+<li>Yêu cầu (trừ Developer): subnet tên chính xác <code>AzureBastionSubnet</code>, <strong>/26 trở lên</strong>, không chứa resource khác, cùng VNet và RG với Bastion; public IP <strong>Standard, Static</strong> (trừ Developer và private-only).</li>
+<li>Người dùng cần Reader trên VM, NIC (IP private) và Bastion resource để kết nối.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td><strong>Developer</strong></td><td>Miễn phí, hạ tầng dùng chung, không cần AzureBastionSubnet/public IP; kết nối một VM mỗi lúc qua portal; giới hạn region; dev/test</td></tr>
+<tr><td><strong>Basic</strong></td><td>2 instance cố định; RDP/SSH qua portal</td></tr>
+<tr><td><strong>Standard</strong></td><td>Thêm <strong>host scaling</strong> (số instance), <strong>native client</strong> (az network bastion rdp/ssh, upload/download file), <strong>IP-based connection</strong> (VM on-prem/peered qua IP), <strong>custom port</strong>, <strong>shareable link</strong>, Kerberos</td></tr>
+<tr><td><strong>Premium</strong></td><td>Standard + <strong>session recording</strong>, <strong>private-only deployment</strong> (không public IP), tính năng audit nâng cao</td></tr></tbody></table></div>
+<ul><li>Nâng SKU được (Basic → Standard → Premium); <strong>không hạ SKU</strong> — phải xóa và tạo lại.</li>
+<li>NSG trên AzureBastionSubnet (nếu gắn) phải có các rule bắt buộc: inbound 443 từ Internet và GatewayManager, AzureLoadBalancer 443, giao tiếp nội bộ Bastion (8080, 5701 VirtualNetwork); outbound 3389/22 tới VirtualNetwork, 443 tới AzureCloud...</li>
+<li>NSG của VM đích chỉ cần cho phép 3389/22 từ dải AzureBastionSubnet (hoặc VirtualNetwork).</li></ul>
+<pre><code class="language-bash">az network public-ip create -g rg-net -n pip-bastion --sku Standard --allocation-method Static
+az network bastion create -g rg-net -n bas-hub --vnet-name vnet-hub --public-ip-address pip-bastion \
+  --sku Standard --enable-tunneling true --scale-units 3 -l southeastasia
+az network bastion ssh -g rg-net -n bas-hub --target-resource-id &lt;vm-id&gt; --auth-type AAD
+az network bastion rdp -g rg-net -n bas-hub --target-resource-id &lt;vm-id&gt;
+az network bastion update -g rg-net -n bas-hub --sku Premium</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Service endpoint vs private endpoint">
+<summary><span class="t-title">Service endpoint vs private endpoint</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Service endpoint</th><th scope="col">Private endpoint (Private Link)</th></tr></thead><tbody><tr><td>Cách hoạt động</td><td>Mở rộng identity của subnet tới dịch vụ; traffic đi backbone với IP nguồn private</td><td>NIC với <strong>IP private trong subnet của bạn</strong> trỏ tới một resource cụ thể (sub-resource: blob, file, sqlServer, vault, sites...)</td></tr>
+<tr><td>Endpoint dịch vụ</td><td>Vẫn là IP public của dịch vụ</td><td>IP private; có thể tắt public network access</td></tr>
+<tr><td>Phạm vi</td><td>Cả dịch vụ trong region (lọc account bằng firewall/service endpoint policy)</td><td>Một resource cụ thể → chống data exfiltration</td></tr>
+<tr><td>Từ on-prem / VNet peer</td><td>Không (chỉ subnet đã bật)</td><td><strong>Có</strong> (qua VPN/ExpressRoute/peering)</td></tr>
+<tr><td>DNS</td><td>Không đổi</td><td>Cần <strong>private DNS zone</strong> (vd. <code>privatelink.blob.core.windows.net</code>) link vào VNet hoặc DNS forwarder/Private Resolver</td></tr>
+<tr><td>Chi phí</td><td>Miễn phí</td><td>Tính theo giờ + GB xử lý</td></tr>
+<tr><td>Cấu hình</td><td>Bật trên subnet (Microsoft.Storage, Microsoft.Sql, Microsoft.KeyVault, Microsoft.Web...) + rule ở firewall resource</td><td>Tạo private endpoint + phê duyệt connection (auto nếu cùng quyền) + DNS</td></tr></tbody></table></div>
+<ul><li><strong>Service endpoint policy</strong>: giới hạn subnet chỉ được tới storage account chỉ định qua service endpoint.</li>
+<li>Private endpoint hỗ trợ NSG/UDR khi bật <em>network policies for private endpoints</em> trên subnet.</li>
+<li><strong>Private Link service</strong>: tự công bố dịch vụ của bạn (sau Standard LB) cho khách hàng dùng private endpoint.</li>
+<li>Lỗi hay gặp với private endpoint: DNS vẫn trả IP public (thiếu VNet link vào private DNS zone, hoặc on-prem DNS không forward tới Azure).</li></ul>
+<pre><code class="language-bash"># Service endpoint
+az network vnet subnet update -g rg-net --vnet-name vnet-hub -n snet-app --service-endpoints Microsoft.Storage Microsoft.KeyVault
+az storage account network-rule add -g rg-data -n stcontoso01 --vnet-name vnet-hub --subnet snet-app
+
+# Private endpoint cho blob + DNS
+az network private-endpoint create -g rg-net -n pe-st-blob --vnet-name vnet-hub --subnet snet-pe \
+  --private-connection-resource-id $(az storage account show -g rg-data -n stcontoso01 --query id -o tsv) \
+  --group-id blob --connection-name pe-st-blob-conn
+az network private-dns zone create -g rg-net -n privatelink.blob.core.windows.net
+az network private-dns link vnet create -g rg-net -z privatelink.blob.core.windows.net -n link-hub \
+  --virtual-network vnet-hub --registration-enabled false
+az network private-endpoint dns-zone-group create -g rg-net --endpoint-name pe-st-blob -n default \
+  --private-dns-zone privatelink.blob.core.windows.net --zone-name blob
+az storage account update -g rg-data -n stcontoso01 --public-network-access Disabled</code></pre>
+<pre class="flow-diagram"><code class="language-text">VM 10.10.2.4 → nslookup stcontoso01.blob.core.windows.net
+  CNAME stcontoso01.privatelink.blob.core.windows.net
+  A     10.10.5.6   (từ private DNS zone)  → đi private endpoint
+Client internet → cùng tên → IP public → bị chặn (public access Disabled)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Cho phép HTTPS từ internet vào VM web, NSG ở cả subnet và NIC</td><td>Thêm rule Allow 443 ở <strong>cả hai</strong> NSG</td><td>Chỉ subnet NSG thì NIC NSG vẫn DenyAllInBound</td></tr>
+<tr><td>Rule Allow priority 200 không có tác dụng</td><td>Có rule Deny priority nhỏ hơn (vd. 150) khớp trước — đổi priority</td><td>Priority số lớn hơn xử lý sau</td></tr>
+<tr><td>Chỉ VM web được gọi SQL VM port 1433, thêm VM web mới tự áp dụng</td><td>ASG cho web và db + rule NSG theo ASG</td><td>Rule theo IP phải sửa mỗi khi thêm VM</td></tr>
+<tr><td>Admin RDP vào VM không public IP, không mở 3389 ra internet</td><td>Azure Bastion</td><td>Public IP + NSG mở 3389 tăng bề mặt tấn công</td></tr>
+<tr><td>RDP qua native client (mstsc) và upload file qua Bastion</td><td>Bastion Standard (native client/tunneling)</td><td>Basic chỉ qua portal</td></tr>
+<tr><td>Ghi lại phiên RDP/SSH để audit</td><td>Bastion Premium (session recording)</td><td>Standard không có recording</td></tr>
+<tr><td>Triển khai Bastion báo lỗi subnet</td><td>Subnet tên AzureBastionSubnet, /26 trở lên</td><td>/27 không còn hợp lệ cho deployment mới; tên khác không được</td></tr>
+<tr><td>Ứng dụng on-prem qua ExpressRoute truy cập storage bằng IP private</td><td>Private endpoint + DNS (forwarder/Private Resolver)</td><td>Service endpoint chỉ áp dụng cho subnet Azure</td></tr>
+<tr><td>Chặn VM truy cập storage account ngoài danh sách cho phép (chống exfiltration)</td><td>Private endpoint (hoặc service endpoint policy)</td><td>Service endpoint thường cho phép mọi account của dịch vụ</td></tr>
+<tr><td>Private endpoint tạo xong nhưng VM vẫn phân giải ra IP public</td><td>Link private DNS zone privatelink.* vào VNet (DNS zone group)</td><td>Không phải lỗi NSG</td></tr>
+<tr><td>Health probe của Load Balancer fail sau khi thêm rule Deny All inbound priority 100</td><td>Thêm rule Allow AzureLoadBalancer priority nhỏ hơn</td><td>Rule deny ghi đè default AllowAzureLoadBalancerInBound</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-security" class="exam-tips"><h3 id="exam-tips-network-security">Tóm tắt</h3><div class="body">
+<ul><li>NSG stateful, priority 100–4096 (nhỏ trước), default rules 65000/65001/65500; gắn subnet và/hoặc NIC.</li>
+<li>Inbound: subnet → NIC; outbound: NIC → subnet; cả hai phải Allow; effective rules, IP flow verify.</li>
+<li>ASG nhóm NIC theo vai trò, cùng VNet; dùng làm source/destination trong rule.</li>
+<li>Bastion: AzureBastionSubnet /26+, public IP Standard static; SKU Developer/Basic/Standard (native client, scaling, shareable link)/Premium (recording, private-only); chỉ nâng SKU.</li>
+<li>Service endpoint: miễn phí, IP public dịch vụ, chỉ subnet Azure; private endpoint: IP private, một resource, on-prem dùng được, cần private DNS zone.</li></ul>
+</div></aside>

@@ -1,0 +1,181 @@
+<details class="topic" data-track="Dữ liệu trong Azure Monitor và metrics">
+<summary><span class="t-title">Dữ liệu trong Azure Monitor và metrics</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Loại dữ liệu</th><th scope="col">Thu thập</th><th scope="col">Lưu</th></tr></thead><tbody><tr><td><strong>Platform metrics</strong></td><td>Số đo theo thời gian (CPU %, Transactions, Bytes)</td><td>Tự động, thường mỗi phút</td><td>Azure Monitor Metrics, <strong>93 ngày</strong></td></tr>
+<tr><td><strong>Activity log</strong></td><td>Thao tác control plane (ai tạo/xóa/sửa, service health)</td><td>Tự động ở cấp subscription</td><td>90 ngày; gửi Log Analytics để giữ lâu hơn và query</td></tr>
+<tr><td><strong>Resource logs</strong></td><td>Log data plane của resource (storage read/write, Key Vault audit, NSG...)</td><td><strong>Cần diagnostic setting</strong></td><td>Theo đích chọn</td></tr>
+<tr><td>Guest OS (VM)</td><td>Perf counter, Windows Event, Syslog, file log</td><td><strong>Azure Monitor Agent (AMA)</strong> + <strong>data collection rule (DCR)</strong></td><td>Log Analytics / Metrics</td></tr>
+<tr><td>Microsoft Entra logs</td><td>Sign-in, audit</td><td>Diagnostic setting của Entra</td><td>Log Analytics...</td></tr>
+<tr><td>Application Insights</td><td>Request, dependency, exception, trace</td><td>SDK/OpenTelemetry, auto-instrumentation</td><td>Workspace-based</td></tr></tbody></table></div>
+<ul><li>Log Analytics agent (MMA/OMS) <strong>đã ngừng hỗ trợ từ 31/08/2024</strong> — dùng AMA + DCR (cài qua extension, Azure Policy hoặc VM insights).</li></ul>
+<h3>Metrics explorer</h3>
+<ul><li>Chọn scope (resource), <strong>metric namespace</strong>, metric, <strong>aggregation</strong>: Avg, Min, Max, Sum, Count. Mỗi metric có aggregation mặc định phù hợp (vd. Transactions → Sum, Percentage CPU → Avg).</li>
+<li><strong>Splitting</strong> theo dimension (vd. ResponseType, API name, instance) và <strong>filter</strong>; time granularity; nhiều metric trên một chart; pin vào dashboard/workbook; tạo alert từ chart.</li>
+<li>Đọc biểu đồ: Max cao nhưng Avg thấp = spike ngắn hoặc một instance nóng; Count đếm số mẫu, không phải tổng giá trị.</li>
+<li>Metric multi-dimension giữ 93 ngày; xem tối đa 30 ngày mỗi chart (kéo khoảng thời gian để xem cũ hơn).</li></ul>
+<pre><code class="language-bash">az monitor metrics list-definitions --resource &lt;vm-id&gt; -o table
+az monitor metrics list --resource &lt;vm-id&gt; --metric "Percentage CPU" --interval PT5M --aggregation Average Maximum
+az monitor metrics list --resource &lt;storage-id&gt;/blobServices/default --metric Transactions \
+  --dimension ResponseType --aggregation Total</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cấu hình log: diagnostic setting, workspace, DCR">
+<summary><span class="t-title">Cấu hình log: diagnostic setting, workspace, DCR</span></summary>
+<div class="body">
+<h3>Diagnostic setting</h3>
+<ul><li>Cấu hình trên từng resource (hoặc subscription cho activity log, tenant cho Entra): chọn category log/metric và đích. Tối đa <strong>5 diagnostic setting</strong> mỗi resource.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đích</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Log Analytics workspace</strong></td><td>Query KQL, alert log, workbook, Insights, Sentinel</td></tr>
+<tr><td><strong>Storage account</strong></td><td>Lưu trữ rẻ, lâu dài, audit (immutable)</td></tr>
+<tr><td><strong>Event Hubs</strong></td><td>Stream sang SIEM bên ngoài (Splunk...)</td></tr>
+<tr><td>Partner solution</td><td>Datadog, Elastic... tích hợp sẵn</td></tr></tbody></table></div>
+<ul><li>Muốn tự động bật diagnostic setting cho mọi resource → Azure Policy DeployIfNotExists (initiative có sẵn).</li>
+<li>Log Analytics nhận resource log theo bảng <strong>resource-specific</strong> (khuyến nghị, vd. <code>StorageBlobLogs</code>) hoặc <code>AzureDiagnostics</code> (legacy).</li></ul>
+<h3>Log Analytics workspace</h3>
+<ul><li><strong>Table plan</strong>: <em>Analytics</em> (query đầy đủ, alert), <em>Basic</em> (rẻ, query giới hạn), <em>Auxiliary</em> (rẻ nhất, log dung lượng lớn ít query).</li>
+<li><strong>Retention</strong>: interactive retention mặc định 30 ngày (có thể tới 2 năm), long-term retention (archive) tổng tới 12 năm; đặt theo workspace hoặc từng bảng.</li>
+<li><strong>Access control mode</strong>: <em>resource-context</em> (user thấy log của resource mình có quyền) hoặc <em>workspace-context</em> (cần quyền trên workspace). Role: Log Analytics Reader/Contributor, Monitoring Reader.</li>
+<li>Pricing: pay-as-you-go theo GB ingest hoặc <strong>commitment tier</strong>; daily cap để chặn chi phí.</li></ul>
+<h3>Data collection rule (DCR) cho VM</h3>
+<pre><code class="language-bash">az monitor log-analytics workspace create -g rg-mon -n law-contoso --retention-time 90
+az monitor diagnostic-settings create --name diag-kv --resource &lt;keyvault-id&gt; \
+  --workspace law-contoso --logs '[{"category":"AuditEvent","enabled":true}]' --metrics '[{"category":"AllMetrics","enabled":true}]'
+az monitor diagnostic-settings subscription create --name diag-activity --location southeastasia \
+  --workspace &lt;law-id&gt; --logs '[{"category":"Administrative","enabled":true},{"category":"Security","enabled":true}]'
+# Cài AMA và gắn DCR
+az vm extension set -g rg-web --vm-name vm-web01 --name AzureMonitorLinuxAgent --publisher Microsoft.Azure.Monitor --enable-auto-upgrade true
+az monitor data-collection rule association create --name dcra-web01 --resource &lt;vm-id&gt; --rule-id &lt;dcr-id&gt;</code></pre>
+<div class="flow flow-h"><div class="node">VM + AMA</div><div class="arrow">→</div><div class="node">DCR (Perf, Syslog, Event, filter XPath)</div><div class="arrow">→</div><div class="node">Log Analytics workspace / Metrics</div></div>
+</div>
+</details>
+<details class="topic" data-track="Query log bằng KQL">
+<summary><span class="t-title">Query log bằng KQL</span></summary>
+<div class="body">
+<pre><code class="language-text">// VM không gửi heartbeat trong 15 phút (dấu hiệu agent/VM down)
+Heartbeat
+| summarize LastBeat = max(TimeGenerated) by Computer
+| where LastBeat &lt; ago(15m)
+
+// CPU trung bình theo VM mỗi 5 phút
+Perf
+| where TimeGenerated &gt; ago(1h)
+| where ObjectName == "Processor" and CounterName == "% Processor Time" and InstanceName == "_Total"
+| summarize AvgCPU = avg(CounterValue) by bin(TimeGenerated, 5m), Computer
+| render timechart
+
+// Ai đã xóa resource trong 24 giờ
+AzureActivity
+| where TimeGenerated &gt; ago(24h)
+| where OperationNameValue endswith "DELETE" and ActivityStatusValue == "Success"
+| project TimeGenerated, Caller, OperationNameValue, ResourceGroup, _ResourceId
+
+// Lỗi 403 trên blob
+StorageBlobLogs
+| where StatusCode == 403
+| summarize Count = count() by CallerIpAddress, AuthenticationType
+| top 10 by Count
+
+// Windows Event lỗi
+Event
+| where EventLevelName == "Error"
+| summarize count() by Source, Computer</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Toán tử</th><th scope="col">Tác dụng</th></tr></thead><tbody><tr><td><code>where</code></td><td>Lọc hàng</td></tr>
+<tr><td><code>project</code> / <code>extend</code></td><td>Chọn cột / thêm cột tính toán</td></tr>
+<tr><td><code>summarize ... by</code></td><td>Gộp (count, avg, max, dcount, percentile) theo nhóm; <code>bin()</code> chia khoảng thời gian</td></tr>
+<tr><td><code>top</code> / <code>sort by</code> / <code>take</code></td><td>Lấy N hàng đầu / sắp xếp / lấy mẫu</td></tr>
+<tr><td><code>join</code>, <code>union</code></td><td>Kết hợp bảng</td></tr>
+<tr><td><code>render</code></td><td>Vẽ biểu đồ (timechart, barchart)</td></tr>
+<tr><td><code>ago()</code>, <code>now()</code></td><td>Thời gian tương đối</td></tr></tbody></table></div>
+<ul><li>Bảng hay gặp: <code>Heartbeat</code>, <code>Perf</code>, <code>Event</code>, <code>Syslog</code>, <code>InsightsMetrics</code> (VM insights), <code>AzureActivity</code>, <code>AzureDiagnostics</code>, <code>AzureMetrics</code>, <code>StorageBlobLogs</code>, <code>SigninLogs</code>, <code>AuditLogs</code>.</li>
+<li>Query chạy trong Log Analytics (portal <em>Logs</em>), lưu thành saved query, function; dùng trong workbook, log search alert.</li></ul>
+<pre><code class="language-bash">az monitor log-analytics query -w &lt;workspace-guid&gt; \
+  --analytics-query "Heartbeat | summarize max(TimeGenerated) by Computer" -o table</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Alert rule, action group, alert processing rule">
+<summary><span class="t-title">Alert rule, action group, alert processing rule</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại alert rule</th><th scope="col">Tín hiệu</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td><strong>Metric alert</strong></td><td>Metric; ngưỡng <strong>static</strong> hoặc <strong>dynamic</strong> (ML học baseline); đa resource cùng loại/region</td><td>CPU &gt; 85% trong 15 phút</td></tr>
+<tr><td><strong>Log search alert</strong></td><td>Kết quả KQL theo chu kỳ (số hàng hoặc giá trị đo)</td><td>Heartbeat thiếu, lỗi 500 &gt; 50</td></tr>
+<tr><td><strong>Activity log alert</strong></td><td>Sự kiện activity log: administrative, <strong>Service Health</strong>, <strong>Resource Health</strong></td><td>Ai xóa VM; sự cố Azure tại region</td></tr>
+<tr><td>Smart detection / Prometheus</td><td>Application Insights / Managed Prometheus</td><td>Tỷ lệ lỗi bất thường; rule PromQL</td></tr></tbody></table></div>
+<ul><li>Alert rule = <strong>scope</strong> + <strong>condition</strong> + <strong>action</strong> (action group) + <strong>details</strong> (tên, <strong>severity 0–4</strong>: 0 Critical … 4 Verbose, auto-resolve).</li>
+<li>Metric alert stateful (fired → resolved); trạng thái người dùng: New, Acknowledged, Closed.</li>
+<li>Gợi ý: <em>recommended alert rules</em> cho VM, AKS bật nhanh từ portal.</li></ul>
+<h3>Action group</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Notification</th><th scope="col">Action</th></tr></thead><tbody><tr><td>Email, SMS, Azure mobile app push, voice; email theo <strong>Azure Resource Manager role</strong> (vd. mọi Owner)</td><td>Automation runbook, Azure Function, Logic App, Webhook / Secure webhook, ITSM, Event Hubs</td></tr></tbody></table></div>
+<ul><li>Action group tái sử dụng cho nhiều alert, budget, Service Health; có rate limit (vd. SMS, email).</li></ul>
+<h3>Alert processing rule</h3>
+<ul><li>Áp lên alert <strong>đã fired</strong> trong scope (subscription/RG/resource) với filter (severity, alert rule, resource type, monitor service...):
+<ul><li><strong>Suppress notifications</strong> — vd. cửa sổ bảo trì Chủ nhật 01:00–05:00 (alert vẫn tạo nhưng không gửi action).</li>
+<li><strong>Apply action group</strong> — gắn action group cho mọi alert ở scope mà không sửa từng rule.</li></ul></li>
+<li>Lịch: always, một lần (khoảng thời gian), lặp (hằng ngày/tuần).</li></ul>
+<pre><code class="language-bash">az monitor action-group create -g rg-mon -n ag-ops --short-name ops \
+  --action email ops ops@contoso.com --action sms oncall 84 912345678
+az monitor metrics alert create -g rg-mon -n alert-cpu-high --scopes &lt;vm-id&gt; \
+  --condition "avg Percentage CPU &gt; 85" --window-size 15m --evaluation-frequency 5m \
+  --severity 2 --action ag-ops
+az monitor scheduled-query create -g rg-mon -n alert-no-heartbeat --scopes &lt;law-id&gt; \
+  --condition "count 'HB' &lt; 1" --condition-query HB="Heartbeat | where Computer == 'vm-web01'" \
+  --evaluation-frequency 5m --window-size 10m --severity 1 --action-groups &lt;ag-id&gt;
+az monitor activity-log alert create -g rg-mon -n alert-vm-delete --scope /subscriptions/&lt;sub&gt; \
+  --condition category=Administrative and operationName=Microsoft.Compute/virtualMachines/delete --action-group &lt;ag-id&gt;
+az monitor alert-processing-rule create -g rg-mon -n apr-maintenance --scopes /subscriptions/&lt;sub&gt;/resourceGroups/rg-web \
+  --rule-type RemoveAllActionGroups --schedule-recurrence-type Weekly --schedule-recurrence Sunday \
+  --schedule-recurrence-start-time 01:00:00 --schedule-recurrence-end-time 05:00:00</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Monitor Insights">
+<summary><span class="t-title">Azure Monitor Insights</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Insights</th><th scope="col">Cần gì</th><th scope="col">Cho thấy</th></tr></thead><tbody><tr><td><strong>VM insights</strong></td><td>AMA + DCR VM insights (Log Analytics); Dependency agent cho <strong>Map</strong></td><td>Performance (CPU, memory, disk, network theo VM, top N), Map (process, kết nối, port), health</td></tr>
+<tr><td><strong>Storage insights</strong></td><td>Không cần cấu hình (dùng platform metrics); thêm resource logs nếu muốn chi tiết</td><td>Transactions, latency E2E/server, availability, capacity, lỗi theo loại; nhiều account</td></tr>
+<tr><td><strong>Network insights</strong></td><td>Không cần agent</td><td>Topology, health và metric của mọi resource mạng, connectivity (Connection monitor), traffic (flow logs + traffic analytics)</td></tr>
+<tr><td>Container/Application/Key Vault insights...</td><td>Tùy dịch vụ</td><td>Workbook dựng sẵn</td></tr></tbody></table></div>
+<ul><li>Insights được xây trên <strong>workbook</strong> — có thể sao chép và tùy chỉnh.</li>
+<li>Đọc storage insights: <em>Success E2E latency</em> cao nhưng <em>Server latency</em> thấp → vấn đề mạng/client; nhiều lỗi <em>ClientThrottlingError</em> → vượt scalability target.</li>
+<li>VM insights cũng giúp right-size (memory chỉ có khi có agent).</li></ul>
+<h3>Network Watcher và Connection monitor</h3>
+<ul><li>Network Watcher tự bật theo region khi tạo VNet (RG <code>NetworkWatcherRG</code>). Công cụ: topology, IP flow verify, NSG diagnostics, next hop, effective security rules, connection troubleshoot, packet capture, VPN troubleshoot, <strong>VNet flow logs</strong>, traffic analytics.</li>
+<li><strong>Connection monitor</strong>: giám sát kết nối <em>liên tục</em> giữa <strong>source</strong> (Azure VM/VMSS có Network Watcher extension hoặc AMA, máy on-prem qua Azure Arc + AMA) và <strong>destination</strong> (VM, IP, FQDN/URL, Microsoft 365...).</li>
+<li>Cấu trúc: connection monitor → <strong>test group</strong> (sources, destinations, test configuration) → test configuration (TCP/HTTP/ICMP, tần suất, ngưỡng <em>checks failed %</em> và <em>round-trip time</em>).</li>
+<li>Kết quả lưu Log Analytics; tạo alert khi vượt ngưỡng; hiển thị hop-by-hop topology khi lỗi.</li>
+<li>Khác <em>connection troubleshoot</em>: kiểm tra một lần, theo yêu cầu.</li></ul>
+<pre><code class="language-bash">az vm extension set -g rg-web --vm-name vm-web01 --name NetworkWatcherAgentLinux --publisher Microsoft.Azure.NetworkWatcher
+az network watcher connection-monitor create -n cm-web-to-sql -l southeastasia \
+  --endpoint-source-name vm-web01 --endpoint-source-resource-id &lt;vm-web01-id&gt; \
+  --endpoint-dest-name sql01 --endpoint-dest-address 10.10.4.10 \
+  --test-config-name tcp1433 --protocol Tcp --tcp-port 1433 --frequency 60 \
+  --workspace-ids &lt;law-id&gt;
+az network watcher flow-log create -g rg-net -n fl-vnet-hub --vnet vnet-hub -l southeastasia \
+  --storage-account stflowlogs --traffic-analytics true --workspace &lt;law-id&gt;</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Azure Monitor Metrics / Log Analytics (KQL)</td><td>CloudWatch Metrics / Logs Insights</td><td>Cloud Monitoring / Log Analytics (SQL)</td></tr>
+<tr><td>Activity log</td><td>CloudTrail</td><td>Admin Activity audit log</td></tr>
+<tr><td>Azure Monitor Agent + DCR</td><td>CloudWatch agent</td><td>Ops Agent</td></tr>
+<tr><td>Network Watcher / Connection monitor</td><td>Reachability Analyzer / Network Monitor</td><td>Network Intelligence Center (Connectivity Tests)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Thu thập Windows Event và perf counter từ 200 VM vào workspace</td><td>Azure Monitor Agent + data collection rule (cài hàng loạt bằng Policy)</td><td>Log Analytics agent (MMA) đã retire; diagnostic setting không lấy guest log</td></tr>
+<tr><td>Query log đọc/ghi blob của storage account</td><td>Diagnostic setting cho blobServices → Log Analytics (StorageBlobLogs)</td><td>Platform metrics không có chi tiết từng request</td></tr>
+<tr><td>Giữ activity log 2 năm và query được</td><td>Diagnostic setting subscription → Log Analytics (retention 2 năm) hoặc storage</td><td>Activity log mặc định chỉ 90 ngày</td></tr>
+<tr><td>Gửi log sang Splunk real-time</td><td>Diagnostic setting → Event Hubs</td><td>Storage account không stream</td></tr>
+<tr><td>Cảnh báo khi ai đó xóa VM bất kỳ trong subscription</td><td>Activity log alert (Administrative, operation delete VM)</td><td>Metric alert không theo dõi thao tác quản trị</td></tr>
+<tr><td>Cảnh báo CPU bất thường so với thói quen, không biết ngưỡng cố định</td><td>Metric alert dynamic threshold</td><td>Static threshold gây nhiều false positive</td></tr>
+<tr><td>Không gửi thông báo trong cửa sổ bảo trì hàng tuần</td><td>Alert processing rule suppress (lịch Weekly)</td><td>Disable từng alert rule rồi bật lại dễ quên</td></tr>
+<tr><td>Gửi SMS và gọi runbook khi alert</td><td>Action group (SMS + Automation runbook)</td><td>Alert rule không tự gửi nếu không có action group</td></tr>
+<tr><td>Xem process nào trên VM kết nối tới DB nào</td><td>VM insights Map (Dependency agent)</td><td>Metrics explorer không có dependency</td></tr>
+<tr><td>Liên tục đo latency và tỷ lệ lỗi từ VM tới endpoint on-prem, có alert</td><td>Connection monitor</td><td>Connection troubleshoot chỉ chạy một lần</td></tr>
+<tr><td>Biết VM không có heartbeat 10 phút</td><td>Log search alert trên bảng Heartbeat</td><td>Resource Health không phản ánh agent</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-azure-monitor" class="exam-tips"><h3 id="exam-tips-azure-monitor">Tóm tắt</h3><div class="body">
+<ul><li>Platform metrics tự động (93 ngày); activity log 90 ngày; resource logs cần diagnostic setting (Log Analytics, Storage, Event Hubs, partner; tối đa 5).</li>
+<li>Guest OS: Azure Monitor Agent + DCR (MMA đã retire 31/08/2024).</li>
+<li>Log Analytics: table plan Analytics/Basic/Auxiliary, retention interactive + long-term; KQL where/summarize/bin/project/render.</li>
+<li>Alert: metric (static/dynamic), log search, activity log (Service/Resource Health); severity 0–4; action group (notification + action); alert processing rule suppress/apply action group.</li>
+<li>Insights: VM (AMA, Map cần Dependency agent), Storage, Network.</li>
+<li>Network Watcher: IP flow verify, next hop, connection troubleshoot (một lần), Connection monitor (liên tục), VNet flow logs + traffic analytics.</li></ul>
+</div></aside>

@@ -1,0 +1,141 @@
+<details class="topic" data-track="Cloud Storage: storage class và location">
+<summary><span class="t-title">Cloud Storage: storage class và location</span></summary>
+<div class="body">
+<h3>Storage class</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Minimum storage duration</th><th scope="col">Retrieval fee</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Standard</td><td>Không</td><td>Không</td><td>Dữ liệu truy cập thường xuyên, web, analytics</td></tr>
+<tr><td>Nearline</td><td>30 ngày</td><td>Có</td><td>Truy cập khoảng ≤ 1 lần/tháng (backup gần)</td></tr>
+<tr><td>Coldline</td><td>90 ngày</td><td>Có</td><td>Khoảng ≤ 1 lần/quý (DR)</td></tr>
+<tr><td>Archive</td><td>365 ngày</td><td>Có</td><td>Lưu trữ dài hạn, tuân thủ, ≤ 1 lần/năm</td></tr></tbody></table></div>
+<ul><li>Mọi class có cùng độ trễ truy cập (mili giây) và cùng API — khác AWS Glacier, <strong>Archive không cần "restore"</strong>.</li>
+<li>Xóa/ghi đè object trước minimum duration vẫn bị tính phí đủ thời gian tối thiểu (early deletion).</li>
+<li><strong>Autoclass</strong>: bucket tự chuyển object giữa các class theo mức truy cập — chọn khi không đoán được pattern.</li>
+<li>Còn có Rapid storage cho zonal bucket (hiệu năng cao, dùng cho tải AI/analytics cần độ trễ thấp).</li></ul>
+<h3>Location type</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Region</td><td>Một region; rẻ nhất, gần compute</td><td>Dữ liệu xử lý bởi VM/GKE cùng region, yêu cầu residency</td></tr>
+<tr><td>Dual-region</td><td>Hai region cụ thể; có thể bật <strong>turbo replication</strong> (RPO 15 phút)</td><td>HA/DR với RPO xác định, vẫn biết dữ liệu ở đâu</td></tr>
+<tr><td>Multi-region (US, EU, ASIA)</td><td>Nhiều region trong vùng địa lý lớn</td><td>Phục vụ người dùng toàn vùng, sẵn sàng cao</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud storage buckets create gs://media-4821 --location=asia-southeast1 \
+    --default-storage-class=STANDARD --uniform-bucket-level-access \
+    --public-access-prevention
+gcloud storage buckets create gs://backup-4821 --location=ASIA --default-storage-class=NEARLINE
+gcloud storage buckets create gs://dr-4821 --location=ASIA1 --rpo=ASYNC_TURBO   # dual-region có sẵn
+gcloud storage buckets update gs://media-4821 --enable-autoclass</code></pre>
+<p>Tên bucket là duy nhất toàn cầu; location của bucket không đổi được (muốn đổi phải tạo bucket mới và chuyển dữ liệu).</p>
+</div>
+</details>
+<details class="topic" data-track="File storage: Filestore, NetApp Volumes, Managed Lustre">
+<summary><span class="t-title">File storage: Filestore, NetApp Volumes, Managed Lustre</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Giao thức / đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Cloud Storage</td><td>Object storage qua API/HTTP (có Cloud Storage FUSE để mount)</td><td>File tĩnh, data lake, backup, dữ liệu phi cấu trúc</td></tr>
+<tr><td>Filestore</td><td>NFS managed; nhiều tier (zonal, regional, enterprise)</td><td>App cần shared file system POSIX: CMS, home dir, GKE ReadWriteMany</td></tr>
+<tr><td>Google Cloud NetApp Volumes</td><td>NFS và SMB, tính năng ONTAP (snapshot, clone, replication)</td><td>Di chuyển workload doanh nghiệp đang dùng NetApp, cần SMB cho Windows</td></tr>
+<tr><td>Google Cloud Managed Lustre</td><td>Parallel file system throughput rất cao</td><td>HPC, training AI/ML cần đọc dữ liệu song song tốc độ lớn</td></tr>
+<tr><td>Persistent Disk / Hyperdisk</td><td>Block storage gắn VM</td><td>Boot disk, DB tự quản trên VM</td></tr></tbody></table></div>
+<p>Mẹo: đề nói "NFS share cho nhiều VM" → Filestore; "SMB/Windows file share" hoặc "đang dùng NetApp on-prem" → NetApp Volumes; "HPC/AI training cần hàng trăm GB/s" → Managed Lustre.</p>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Cloud Storage (Standard/Nearline/Coldline/Archive)</td><td>S3 (Standard/IA/Glacier tiers)</td></tr>
+<tr><td>Filestore</td><td>EFS</td></tr>
+<tr><td>NetApp Volumes</td><td>FSx for NetApp ONTAP</td></tr>
+<tr><td>Managed Lustre</td><td>FSx for Lustre</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Chọn database và data product">
+<summary><span class="t-title">Chọn database và data product</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Mô hình</th><th scope="col">Từ khóa trong đề</th></tr></thead><tbody><tr><td>Cloud SQL</td><td>MySQL, PostgreSQL, SQL Server managed; regional (HA primary/standby)</td><td>Lift-and-shift OLTP quan hệ, quy mô vừa, ứng dụng web</td></tr>
+<tr><td>AlloyDB for PostgreSQL</td><td>PostgreSQL-compatible hiệu năng cao, columnar engine cho analytics</td><td>PostgreSQL tải nặng, OLTP + phân tích trên cùng dữ liệu</td></tr>
+<tr><td>Spanner</td><td>Quan hệ, SQL, scale ngang, nhất quán mạnh, cấu hình multi-region</td><td>Toàn cầu, quy mô rất lớn, cần strong consistency và HA cao nhất</td></tr>
+<tr><td>Firestore</td><td>Document NoSQL serverless, realtime, offline cho mobile/web</td><td>App mobile/web, dữ liệu dạng document, đồng bộ realtime</td></tr>
+<tr><td>Bigtable</td><td>Wide-column NoSQL, độ trễ thấp, throughput rất lớn, HBase API</td><td>Time-series, IoT, ad-tech, hàng TB–PB, key-based lookup</td></tr>
+<tr><td>BigQuery</td><td>Data warehouse serverless, SQL, tách storage/compute</td><td>Analytics, BI, truy vấn TB/PB, OLAP</td></tr>
+<tr><td>Memorystore</td><td>Redis, Redis Cluster, Valkey, Memcached managed</td><td>Cache, session store, leaderboard, độ trễ dưới mili giây</td></tr></tbody></table></div>
+<h3>Cây quyết định nhanh</h3>
+<pre class="flow-diagram"><code class="language-text">Dữ liệu cần phân tích (OLAP)?            → BigQuery
+Cache in-memory?                          → Memorystore
+Quan hệ / SQL giao dịch?
+  ├─ toàn cầu, scale ngang, 99.999%      → Spanner
+  ├─ PostgreSQL hiệu năng cao/HTAP       → AlloyDB
+  └─ MySQL/PostgreSQL/SQL Server thường  → Cloud SQL
+NoSQL?
+  ├─ document, mobile/web, realtime      → Firestore
+  └─ wide-column, throughput lớn, IoT    → Bigtable</code></pre>
+<pre><code class="language-bash">gcloud sql instances create orders-db --database-version=POSTGRES_16 \
+    --edition=ENTERPRISE --tier=db-custom-2-8192 --region=asia-southeast1 \
+    --availability-type=REGIONAL --network=prod-vpc --no-assign-ip
+gcloud spanner instances create inv --config=regional-asia-southeast1 \
+    --description="Inventory" --processing-units=100
+gcloud firestore databases create --location=asia-southeast1
+bq --location=asia-southeast1 mk --dataset a-prod-4821:sales</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Messaging và xử lý dữ liệu: Pub/Sub, Kafka, Dataflow">
+<summary><span class="t-title">Messaging và xử lý dữ liệu: Pub/Sub, Kafka, Dataflow</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Pub/Sub</td><td>Messaging serverless toàn cầu; topic → subscription (pull, push, BigQuery, Cloud Storage); at-least-once; dead-letter topic; ordering key</td><td>Tách hệ thống, ingest sự kiện, fan-out, không muốn quản lý broker</td></tr>
+<tr><td>Google Cloud Managed Service for Apache Kafka</td><td>Cluster Kafka do Google vận hành, tương thích API Kafka</td><td>Đã có ứng dụng/ecosystem Kafka, muốn chuyển lên mà không viết lại</td></tr>
+<tr><td>Dataflow</td><td>Chạy pipeline Apache Beam batch và streaming, autoscaling</td><td>ETL streaming từ Pub/Sub vào BigQuery, xử lý batch lớn</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud pubsub topics create orders
+gcloud pubsub subscriptions create orders-pull --topic=orders --ack-deadline=60 \
+    --dead-letter-topic=orders-dlq --max-delivery-attempts=5
+gcloud pubsub subscriptions create orders-push --topic=orders \
+    --push-endpoint=https://order-svc-xxxx.a.run.app/ \
+    --push-auth-service-account=push-sa@a-prod-4821.iam.gserviceaccount.com
+gcloud pubsub topics publish orders --message='{"id":1}'
+gcloud pubsub subscriptions pull orders-pull --auto-ack --limit=5
+
+# Theo dõi job Dataflow (pipeline thường tạo từ Google-provided template, ví dụ Pub/Sub → BigQuery)
+gcloud dataflow jobs list --region=asia-southeast1 --status=active</code></pre>
+<p>So với AWS: Pub/Sub ≈ SNS + SQS gộp lại; Managed Kafka ≈ Amazon MSK; Dataflow ≈ Kinesis Data Analytics/Glue streaming (dựa trên Apache Beam).</p>
+</div>
+</details>
+<details class="topic" data-track="Nạp dữ liệu và multi-region redundancy">
+<summary><span class="t-title">Nạp dữ liệu và multi-region redundancy</span></summary>
+<div class="body">
+<h3>Nạp dữ liệu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><code>gcloud storage cp</code> / <code>rsync</code></td><td>Upload từ máy/VM; file lớn tự chia song song</td></tr>
+<tr><td><code>bq load</code> từ Cloud Storage</td><td>Nạp CSV, JSON, Avro, Parquet, ORC vào BigQuery (load job không tính phí slot on-demand)</td></tr>
+<tr><td>Storage Transfer Service</td><td>Chuyển lượng lớn/định kỳ từ S3, Azure, HTTP, bucket khác, file system on-prem (qua agent)</td></tr>
+<tr><td>Transfer Appliance</td><td>Hàng trăm TB–PB, băng thông mạng không đủ — gửi thiết bị vật lý</td></tr>
+<tr><td>BigQuery Data Transfer Service</td><td>Nạp định kỳ từ SaaS, Cloud Storage, S3, data warehouse khác vào BigQuery</td></tr>
+<tr><td>Database Migration Service</td><td>Di chuyển MySQL/PostgreSQL/SQL Server/Oracle sang Cloud SQL/AlloyDB</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud storage cp ./logs/*.gz gs://media-4821/logs/
+gcloud storage rsync ./site gs://media-4821/site --recursive --delete-unmatched-destination-objects
+bq load --source_format=CSV --skip_leading_rows=1 --autodetect \
+    sales.orders "gs://media-4821/exports/orders-*.csv"
+gcloud transfer jobs create s3://legacy-bucket gs://media-4821 \
+    --source-creds-file=aws-creds.json --schedule-repeats-every=1d</code></pre>
+<h3>Redundancy đa region</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Cách đạt redundancy</th></tr></thead><tbody><tr><td>Cloud Storage</td><td>Dual-region (turbo replication) hoặc multi-region</td></tr>
+<tr><td>Cloud SQL</td><td>HA regional (2 zone) + cross-region read replica, promote khi DR</td></tr>
+<tr><td>AlloyDB</td><td>Cross-region secondary cluster</td></tr>
+<tr><td>Spanner</td><td>Instance configuration multi-region (đồng bộ, tự failover)</td></tr>
+<tr><td>Firestore</td><td>Chọn location multi-region khi tạo database</td></tr>
+<tr><td>Bigtable</td><td>Replication: thêm cluster ở region khác + app profile định tuyến</td></tr>
+<tr><td>BigQuery</td><td>Dataset ở multi-region US/EU hoặc cross-region dataset replication</td></tr>
+<tr><td>Memorystore</td><td>Replica/HA trong region; cross-region replication tùy sản phẩm</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Backup lưu 7 năm để tuân thủ, hầu như không đọc</td><td>Archive class (+ retention policy nếu cần khóa)</td><td>Coldline đắt hơn cho lưu trữ năm; Archive vẫn đọc ngay khi cần</td></tr>
+<tr><td>Không biết dữ liệu nào sẽ được đọc lại, muốn tối ưu chi phí tự động</td><td>Autoclass</td><td>Lifecycle rule cần đoán trước pattern</td></tr>
+<tr><td>Ứng dụng giao dịch toàn cầu, strong consistency, scale ngang</td><td>Spanner multi-region</td><td>Cloud SQL scale dọc, read replica không nhận ghi</td></tr>
+<tr><td>Hàng tỉ điểm dữ liệu cảm biến/giờ, truy vấn theo key và thời gian</td><td>Bigtable</td><td>BigQuery dành cho phân tích, không phải lookup độ trễ thấp</td></tr>
+<tr><td>Ứng dụng mobile cần đồng bộ realtime và offline</td><td>Firestore</td><td>Cloud SQL không có realtime listener cho client</td></tr>
+<tr><td>Phân tích SQL trên nhiều TB log, không quản lý hạ tầng</td><td>BigQuery</td><td>Cloud SQL không phù hợp OLAP quy mô lớn</td></tr>
+<tr><td>Chuyển 500 TB từ trung tâm dữ liệu, đường truyền chậm</td><td>Transfer Appliance</td><td>Storage Transfer Service qua mạng sẽ mất quá lâu</td></tr>
+<tr><td>Đồng bộ hằng ngày dữ liệu từ S3 sang Cloud Storage</td><td>Storage Transfer Service có lịch</td><td>Script <code>gcloud storage</code> trên VM khó giám sát, retry</td></tr>
+<tr><td>Nhiều VM cần chung một thư mục NFS</td><td>Filestore</td><td>Cloud Storage không phải file system POSIX đầy đủ</td></tr>
+<tr><td>Đã có hệ thống Kafka, muốn bỏ việc vận hành broker</td><td>Managed Service for Apache Kafka</td><td>Pub/Sub cần sửa code client</td></tr>
+<tr><td>Cần RPO cố định 15 phút cho bucket ở hai region</td><td>Dual-region + turbo replication</td><td>Multi-region mặc định không cam kết RPO đó</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-storage-data" class="exam-tips"><h3 id="exam-tips-storage-data">Tóm tắt</h3><div class="body">
+<ul><li>Storage class: Standard / Nearline 30 / Coldline 90 / Archive 365 ngày tối thiểu; mọi class truy cập tức thì.</li>
+<li>Region rẻ và gần compute; dual-region (turbo replication RPO 15 phút); multi-region cho phạm vi rộng.</li>
+<li>NFS → Filestore; SMB/NetApp → NetApp Volumes; HPC/AI → Managed Lustre.</li>
+<li>Cloud SQL (OLTP thường), AlloyDB (PostgreSQL mạnh), Spanner (toàn cầu), Firestore (document), Bigtable (wide-column), BigQuery (OLAP), Memorystore (cache).</li>
+<li>Pub/Sub cho event/decoupling; Managed Kafka khi đã dùng Kafka; Dataflow cho ETL batch/stream.</li>
+<li>Nạp: gcloud storage, bq load, Storage Transfer Service, Transfer Appliance.</li></ul>
+</div></aside>

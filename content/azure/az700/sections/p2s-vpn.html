@@ -1,0 +1,128 @@
+<details class="topic">
+<summary><span class="t-title">Tunnel type, SKU &amp; client address pool</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tunnel type</th><th scope="col">Nền tảng</th><th scope="col">Cổng</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td>OpenVPN (TLS 1.2/1.3)</td><td>Windows, macOS 13+, Linux, iOS 11+, Android</td><td>TCP 443</td><td>Xuyên firewall tốt; <strong>bắt buộc</strong> cho Microsoft Entra ID auth; IPv6.</td></tr>
+<tr><td>IKEv2 (IPsec)</td><td>Windows, macOS (native client)</td><td>UDP 500/4500</td><td>Chuẩn mở, kết nối lại nhanh; dùng cho Always On device tunnel; IPv6.</td></tr>
+<tr><td>SSTP</td><td>Chỉ Windows</td><td>TCP 443</td><td>Độc quyền Microsoft; giới hạn 128 kết nối; không IPv6; nên migrate sang IKEv2/OpenVPN.</td></tr>
+</tbody></table></div>
+<ul>
+<li>P2S yêu cầu gateway <strong>route-based</strong>. Chọn SKU theo số kết nối đồng thời (VpnGw1AZ 250 … VpnGw5AZ 10.000 IKEv2/OpenVPN; SSTP tối đa 128 mọi SKU).</li>
+<li><strong>Basic SKU</strong>: chỉ IKEv2/SSTP, không OpenVPN (→ không Entra ID), không RADIUS, không IPv6.</li>
+<li><strong>Client address pool</strong>: dải private <strong>không trùng</strong> VNet, peered VNet, on-prem. Cấp IP cho client; với active-active cần dải đủ chia cho hai instance.</li>
+<li>Có thể chọn kết hợp tunnel type (IKEv2 + OpenVPN, IKEv2 + SSTP); client phải hỗ trợ ít nhất một tổ hợp tunnel/auth.</li>
+<li>Thay đổi tunnel type hoặc auth → <strong>tải lại</strong> profile VPN client và cài lại cho người dùng.</li>
+</ul>
+<h3>Routing cho P2S client</h3>
+<ul>
+<li>Client nhận route tới VNet gateway và VNet peer (khi bật gateway transit).</li>
+<li>Route tới site S2S/on-prem chỉ được quảng bá cho client khi S2S dùng <strong>BGP</strong> (hoặc dùng custom routes).</li>
+<li><strong>Custom routes</strong> trên P2S config để đẩy thêm prefix; quảng bá 0.0.0.0/0 để forced tunneling client (Azure VPN Client).</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Phương thức xác thực: Certificate, RADIUS, Microsoft Entra ID</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Auth</th><th scope="col">Tunnel hỗ trợ</th><th scope="col">Cách hoạt động</th><th scope="col">Chọn khi</th></tr></thead><tbody>
+<tr><td>Azure certificate</td><td>OpenVPN, IKEv2, SSTP</td><td>Upload public key root CA (Base64 .cer) lên gateway; mỗi client cài client cert (kèm private key) do root ký</td><td>Không có hạ tầng identity; thiết bị quản lý tập trung; Always On device tunnel</td></tr>
+<tr><td>RADIUS (AD DS)</td><td>OpenVPN, IKEv2, SSTP</td><td>Gateway chuyển tiếp yêu cầu tới RADIUS (ví dụ NPS) – gateway phải tới được RADIUS (on-prem cần S2S)</td><td>Dùng tài khoản AD, MFA qua NPS extension, CA doanh nghiệp (EAP-TLS); không cần upload root cert lên Azure</td></tr>
+<tr><td>Microsoft Entra ID</td><td>Chỉ OpenVPN</td><td>Azure VPN Client (Windows/macOS) đăng nhập Entra; hỗ trợ Conditional Access, MFA</td><td>Người dùng cloud-first, cần CA/MFA, không muốn quản lý cert</td></tr>
+</tbody></table></div>
+<h3>Certificate</h3>
+<ul>
+<li>Có thể upload nhiều root cert (tối đa 20); thu hồi client cert bằng <strong>revoked certificate</strong> (thumbprint). Xóa root cert vô hiệu mọi client cert từ root đó.</li>
+<li>Lỗi thường gặp: client cert thiếu private key hoặc không nằm trong store Personal, chuỗi CA không tin cậy, root cert upload sai định dạng (phải Base64 không có private key).</li>
+</ul>
+<h3>Microsoft Entra ID</h3>
+<ul>
+<li>Cấu hình: Tenant <code>https://login.microsoftonline.com/{TenantID}/</code>, Issuer <code>https://sts.windows.net/{TenantID}/</code>, Audience.</li>
+<li>Dùng <strong>Microsoft-registered App ID</strong> (audience <code>c632b3df-fb67-4d84-bdcf-b95ad541b5c8</code>) – không cần đăng ký app thủ công/consent. Azure VPN Client đăng ký thủ công (audience cũ) sẽ retire 31/3/2028 ở Azure public → migrate.</li>
+<li>Một gateway chỉ một audience. Giới hạn truy cập theo user/group bằng custom audience app + assignment.</li>
+<li>Azure VPN Client for Linux (preview) đã retire 31/8/2026 – Linux dùng certificate + OpenVPN client.</li>
+</ul>
+<pre><code class="language-bash">az network vnet-gateway update -g rg-net -n vpngw-hub \
+  --address-prefixes 172.31.200.0/24 --client-protocol OpenVPN IkeV2 \
+  --vpn-auth-type AAD Certificate \
+  --aad-tenant "https://login.microsoftonline.com/&lt;tenant-id&gt;/" \
+  --aad-issuer "https://sts.windows.net/&lt;tenant-id&gt;/" \
+  --aad-audience c632b3df-fb67-4d84-bdcf-b95ad541b5c8
+az network vnet-gateway root-cert create -g rg-net --gateway-name vpngw-hub \
+  -n P2SRootCert --public-cert-data "&lt;Base64 public key của root CA&gt;"</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">VPN client configuration file</span></summary>
+<div class="body">
+<div class="flow flow-h"><div class="node">Cấu hình P2S trên gateway</div><div class="arrow">→</div><div class="node">Generate VPN client profile (.zip)</div><div class="arrow">→</div><div class="node">Phân phối (Intune / thủ công)</div><div class="arrow">→</div><div class="node">Import vào client &amp; connect</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thư mục trong gói</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td><code>AzureVPN/azurevpnconfig.xml</code></td><td>Azure VPN Client (OpenVPN, Entra ID hoặc certificate)</td></tr>
+<tr><td><code>OpenVPN/vpnconfig.ovpn</code></td><td>Client OpenVPN chuẩn (Linux, v.v.) – điền client cert/key</td></tr>
+<tr><td><code>WindowsAmd64</code>, <code>WindowsX86</code></td><td>Gói cài native VPN client Windows (IKEv2/SSTP)</td></tr>
+<tr><td><code>Generic/VpnSettings.xml</code>, <code>VpnServerRoot.cer</code></td><td>Cấu hình thủ công (macOS IKEv2, thiết bị khác)</td></tr>
+</tbody></table></div>
+<ul>
+<li>Profile chứa FQDN gateway, tunnel type, route, thông tin xác thực server – <strong>phải tạo lại</strong> sau khi đổi tunnel type, auth, thêm custom route/DNS hoặc khi gateway root certificate xoay vòng.</li>
+<li>Có thể sửa <code>azurevpnconfig.xml</code> để thêm custom DNS server, DNS suffix, route include/exclude rồi import.</li>
+<li>Phân phối Azure VPN Client hàng loạt bằng Intune (profile XML).</li>
+</ul>
+<pre><code class="language-bash">az network vnet-gateway vpn-client generate -g rg-net -n vpngw-hub \
+  --processor-architecture Amd64 --authentication-method EAPTLS
+# Kết quả trả về URL tải gói profile (zip)</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Always On VPN &amp; Azure Network Adapter</span></summary>
+<div class="body">
+<h3>Always On VPN (Windows)</h3>
+<ul>
+<li>Tính năng của Windows 10/11 kết nối VPN tự động, kế nhiệm DirectAccess. Hai loại tunnel: <strong>device tunnel</strong> (kết nối trước khi user đăng nhập, dùng machine certificate, IKEv2, cần Windows Enterprise/Education và máy domain-joined) và <strong>user tunnel</strong> (sau khi đăng nhập, user certificate).</li>
+<li>Yêu cầu phía Azure: VPN gateway <strong>route-based</strong> (không phải Basic cho production), P2S bật <strong>IKEv2</strong>, xác thực <strong>certificate</strong> (root cert upload lên gateway) hoặc RADIUS cho user tunnel, client address pool.</li>
+<li>Cấu hình phía client qua ProfileXML (VPNv2 CSP) bằng Intune/PowerShell; không dùng Azure VPN Client. Entra ID auth không áp dụng (cần OpenVPN).</li>
+</ul>
+<h3>Azure Network Adapter</h3>
+<ul>
+<li>Tính năng của <strong>Windows Admin Center</strong>: kết nối một Windows Server (on-prem hoặc cloud khác) vào Azure VNet bằng P2S chỉ vài bước.</li>
+<li>Yêu cầu: Windows Admin Center đã đăng ký với Azure (quyền tạo tài nguyên), VNet có GatewaySubnet; Windows Admin Center có thể tạo VPN gateway mới hoặc dùng gateway route-based sẵn có; tự tạo chứng chỉ self-signed và cấu hình P2S (IKEv2/SSTP, certificate auth).</li>
+<li>Phù hợp khi chỉ vài server cần truy cập VNet, không đủ để dựng S2S.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Chẩn đoán sự cố client &amp; xác thực</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lỗi</th><th scope="col">Nguyên nhân</th><th scope="col">Khắc phục</th></tr></thead><tbody>
+<tr><td>"A certificate could not be found…" / lỗi 798</td><td>Client cert chưa cài, thiếu private key, sai store</td><td>Cài .pfx vào Current User\Personal, kèm chuỗi CA</td></tr>
+<tr><td>Lỗi 809 / timeout IKEv2</td><td>Firewall/NAT chặn UDP 500/4500</td><td>Mở port hoặc dùng OpenVPN/SSTP (TCP 443)</td></tr>
+<tr><td>Kết nối được nhưng không tới on-prem</td><td>S2S không BGP nên route không quảng bá cho client</td><td>Bật BGP hoặc thêm custom route, tải lại profile</td></tr>
+<tr><td>Entra ID: AADSTS lỗi audience/tenant</td><td>Sai Tenant/Issuer/Audience; user không được assign app</td><td>Sửa cấu hình gateway, cấp quyền user/group</td></tr>
+<tr><td>Không phân giải tên private</td><td>Client không dùng DNS Azure</td><td>Thêm custom DNS (IP inbound endpoint Private Resolver) vào profile/VNet DNS</td></tr>
+<tr><td>Client bị từ chối sau khi nghỉ việc</td><td>—</td><td>Thêm thumbprint vào revoked certificates hoặc chặn ở Entra</td></tr>
+<tr><td>RADIUS timeout</td><td>Gateway không tới được NPS, sai shared secret</td><td>Kiểm tra S2S/route tới RADIUS, NSG, secret; log <code>P2SDiagnosticLog</code></td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Người dùng P2S phải MFA + Conditional Access</td><td>Microsoft Entra ID auth, tunnel OpenVPN, Azure VPN Client</td><td>Entra ID không hỗ trợ IKEv2/SSTP; certificate không có MFA.</td></tr>
+<tr><td>Người dùng macOS và Windows, gateway Basic, muốn Entra ID</td><td>Nâng SKU (VpnGw1AZ+) rồi bật OpenVPN + Entra</td><td>Basic không hỗ trợ OpenVPN.</td></tr>
+<tr><td>Dùng tài khoản AD on-prem, không upload cert lên Azure</td><td>RADIUS (NPS) + S2S để gateway tới RADIUS</td><td>Entra ID cần user đồng bộ lên Entra; certificate cần root cert trên gateway.</td></tr>
+<tr><td>Thiết bị Windows phải kết nối VPN trước khi user đăng nhập</td><td>Always On VPN device tunnel, IKEv2 + machine cert</td><td>Azure VPN Client/Entra chỉ sau khi đăng nhập.</td></tr>
+<tr><td>Firewall khách sạn chỉ cho TCP 443</td><td>OpenVPN (hoặc SSTP)</td><td>IKEv2 cần UDP 500/4500.</td></tr>
+<tr><td>Sau khi thêm custom DNS và route, người dùng không thấy thay đổi</td><td>Generate lại profile và import lại</td><td>Không cần reset gateway.</td></tr>
+<tr><td>Kết nối 1 Windows Server on-prem vào VNet nhanh từ Windows Admin Center</td><td>Azure Network Adapter</td><td>S2S cần thiết bị VPN và LNG.</td></tr>
+<tr><td>Client address pool 10.0.0.0/24 trùng VNet</td><td>Đổi sang dải không trùng (ví dụ 172.31.200.0/24)</td><td>Trùng dải làm định tuyến sai.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-p2s-vpn" class="exam-tips"><h3 id="exam-tips-p2s-vpn">Tóm tắt</h3><div class="body">
+<ul>
+<li>OpenVPN (TCP 443, mọi OS, bắt buộc cho Entra) – IKEv2 (UDP 500/4500, Windows/macOS) – SSTP (Windows, 128 kết nối).</li>
+<li>Auth: certificate (root cert Base64 lên gateway), RADIUS (NPS, cần đường tới server), Entra ID (OpenVPN + Azure VPN Client, audience Microsoft-registered).</li>
+<li>Basic: không OpenVPN, không RADIUS, không IPv6.</li>
+<li>Profile client phải tạo lại sau mỗi thay đổi P2S; route on-prem cho client cần BGP hoặc custom route.</li>
+<li>Always On: route-based + IKEv2 + certificate (device tunnel). Azure Network Adapter: Windows Admin Center tạo P2S cho Windows Server.</li>
+</ul>
+</div></aside>

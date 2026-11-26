@@ -1,0 +1,229 @@
+<details class="topic" data-track="AWS Organizations: cấu trúc OU &amp; chiến lược account">
+<summary><span class="t-title">AWS Organizations: cấu trúc OU &amp; chiến lược account</span></summary>
+<div class="body">
+<h3>Vì sao đa account</h3>
+<p>Account là ranh giới cô lập mạnh nhất của AWS: cô lập quyền (IAM), quota, blast radius khi bị xâm nhập, và chi phí. Ở mức Professional, câu hỏi không còn là "có nên tách account" mà là "tách theo trục nào và quản trị tập trung ra sao".</p>
+<ul><li>Tách theo môi trường (Prod / Non-prod / Sandbox) và theo workload hoặc team; không tách theo cơ cấu phòng ban vì cơ cấu tổ chức thay đổi thường xuyên hơn workload.</li>
+<li>Management account chỉ dùng cho billing, Organizations, Control Tower; không chạy workload, hạn chế tối đa người có quyền.</li>
+<li>Policy (SCP/RCP) gắn vào OU, không gắn từng account, để account mới kế thừa guardrail ngay khi được tạo.</li></ul>
+<h3>Cấu trúc OU tham khảo (theo hướng dẫn multi-account của AWS)</h3>
+<pre class="flow-diagram"><code class="language-text">Root
+├── Management account (billing, Organizations, Control Tower)
+├── Security OU
+│   ├── Log Archive        (CloudTrail/Config log tập trung, bất biến)
+│   └── Security Tooling   (delegated admin: GuardDuty, Security Hub, Config...)
+├── Infrastructure OU
+│   ├── Network            (Transit Gateway, DX, egress/inspection VPC, DNS)
+│   └── Shared Services    (CI/CD, AD, golden AMI, artifact)
+├── Workloads OU
+│   ├── Prod OU
+│   └── Non-prod OU
+├── Sandbox OU             (thử nghiệm, budget chặt, không kết nối mạng nội bộ)
+├── Policy Staging OU      (thử SCP/RCP trước khi áp toàn tổ chức)
+├── Suspended OU           (account chờ đóng, SCP deny-all)
+└── Exceptions OU          (workload cần ngoại lệ guardrail, có phê duyệt)</code></pre>
+<h3>Thông số cần nhớ khi thiết kế</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hạng mục</th><th scope="col">Giá trị mặc định</th><th scope="col">Ý nghĩa thiết kế</th></tr></thead><tbody><tr><td>Số account trong Organization</td><td>10 (adjustable, chỉ management account được yêu cầu tăng)</td><td>Kế hoạch account vending cần xin tăng quota sớm.</td></tr>
+<tr><td>Độ sâu OU</td><td>Tối đa 5 cấp dưới Root</td><td>Giữ cây OU nông; phân nhánh bằng policy thay vì lồng sâu.</td></tr>
+<tr><td>Số OU</td><td>2.000</td><td>Hiếm khi là giới hạn thực tế.</td></tr>
+<tr><td>Tạo account đồng thời</td><td>5</td><td>Pipeline vending phải xếp hàng.</td></tr>
+<tr><td>Đóng account</td><td>Có hạn mức theo 30 ngày, account đóng vẫn tính vào quota tới khi đóng vĩnh viễn</td><td>Dọn dẹp sandbox hàng loạt cần lên lịch.</td></tr></tbody></table></div>
+<h3>All features vs Consolidated billing only</h3>
+<p>Chỉ chế độ <strong>All features</strong> mới dùng được SCP, RCP, declarative policy, tag policy, backup policy, trusted access với các service và delegated administrator. Tổ chức cũ đang ở chế độ consolidated billing phải gửi yêu cầu bật all features và mọi member account được mời phải chấp thuận.</p>
+<h3>Các loại policy của Organizations</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Loại</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Service Control Policy (SCP)</td><td>Authorization</td><td>Giới hạn quyền tối đa của principal (IAM user/role, kể cả root) trong member account.</td></tr>
+<tr><td>Resource Control Policy (RCP)</td><td>Authorization</td><td>Giới hạn quyền tối đa trên resource của member account, áp cả với principal bên ngoài tổ chức.</td></tr>
+<tr><td>Declarative policy</td><td>Management</td><td>Ép cấu hình baseline của service (ví dụ EC2: IMDSv2, chặn public AMI/snapshot, VPC Block Public Access) ở tầng service, không phụ thuộc API được gọi.</td></tr>
+<tr><td>Tag policy</td><td>Management</td><td>Chuẩn hóa key/value tag; có thể enforce trên một số resource type.</td></tr>
+<tr><td>Backup policy</td><td>Management</td><td>Áp backup plan của AWS Backup cho toàn bộ account trong OU.</td></tr>
+<tr><td>AI services opt-out, Chat applications, Security Hub policy</td><td>Management</td><td>Opt-out dùng dữ liệu cho AI service; kiểm soát kênh chat; cấu hình Security Hub tập trung.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="SCP, RCP &amp; data perimeter">
+<summary><span class="t-title">SCP, RCP &amp; data perimeter</span></summary>
+<div class="body">
+<h3>Logic đánh giá quyền nhiều lớp</h3>
+<pre class="flow-diagram"><code class="language-text">Request được phép khi TẤT CẢ các lớp áp dụng đều cho phép và không có explicit Deny:
+  SCP (mọi cấp: Root → OU → account)       ← giới hạn principal
+  RCP (mọi cấp: Root → OU → account)       ← giới hạn resource
+  Permissions boundary (nếu có)
+  Session policy (nếu có)
+  Identity-based policy  HOẶC/VÀ  Resource-based policy (tùy same/cross-account)</code></pre>
+<p>SCP và RCP <strong>không cấp quyền</strong>; chúng chỉ đặt trần. Một permission bị chặn ở bất kỳ cấp nào phía trên account thì account đó không có permission ấy.</p>
+<h3>SCP vs RCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">SCP</th><th scope="col">RCP</th></tr></thead><tbody><tr><td>Đối tượng bị giới hạn</td><td>Principal thuộc member account</td><td>Resource thuộc member account (bất kể principal ở đâu)</td></tr>
+<tr><td>Management account</td><td>Không bị ảnh hưởng</td><td>Không bị ảnh hưởng</td></tr>
+<tr><td>Service-linked role</td><td>Không bị ảnh hưởng</td><td>Không bị ảnh hưởng</td></tr>
+<tr><td>Phạm vi service</td><td>Mọi service</td><td>Danh sách service hỗ trợ (S3, KMS, STS, SQS, Secrets Manager, DynamoDB, ECR...)</td></tr>
+<tr><td>Số policy gắn trực tiếp / entity</td><td>Tối đa 10</td><td>Tối đa 5 (gồm RCPFullAWSAccess bắt buộc)</td></tr>
+<tr><td>Kích thước tối đa</td><td>10.240 ký tự</td><td>5.120 ký tự</td></tr>
+<tr><td>Bài toán điển hình</td><td>Chặn Region, chặn tắt CloudTrail/GuardDuty, chặn rời Organization</td><td>Chặn principal ngoài tổ chức truy cập S3/KMS, ép TLS trên resource</td></tr></tbody></table></div>
+<p>Từ 09/2025, SCP hỗ trợ đầy đủ IAM policy language (Condition, ARN cụ thể, NotAction trong Allow, NotResource). Tuy vậy, Allow kèm NotAction có thể vô tình mở quyền cho action AWS bổ sung sau này; ưu tiên chiến lược <strong>deny-list</strong> (giữ FullAWSAccess + các Deny có điều kiện).</p>
+<h3>Deny-list vs Allow-list</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách làm</th><th scope="col">Ưu / nhược</th></tr></thead><tbody><tr><td>Deny-list</td><td>Giữ FullAWSAccess, thêm SCP Deny cụ thể</td><td>Ít bảo trì, service mới dùng được ngay; phù hợp đa số tổ chức.</td></tr>
+<tr><td>Allow-list</td><td>Gỡ FullAWSAccess, chỉ Allow danh sách service</td><td>Kiểm soát chặt (regulated); phải cập nhật mỗi khi cần service mới; chú ý Allow phải tồn tại ở mọi cấp Root/OU/account.</td></tr></tbody></table></div>
+<h3>Ví dụ: chặn Region nhưng giữ global service và role quản trị</h3>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "DenyOutsideApprovedRegions",
+    "Effect": "Deny",
+    "NotAction": ["iam:*", "organizations:*", "route53:*", "cloudfront:*",
+                  "sts:*", "support:*", "budgets:*", "waf:*", "globalaccelerator:*"],
+    "Resource": "*",
+    "Condition": {
+      "StringNotEquals": { "aws:RequestedRegion": ["ap-southeast-1", "ap-northeast-1"] },
+      "ArnNotLike": { "aws:PrincipalARN": "arn:aws:iam::*:role/OrgAdminBreakGlass" }
+    }
+  }]
+}</code></pre>
+<p>Global service có endpoint ở us-east-1 nên phải được loại trừ, nếu không sẽ chặn nhầm IAM, CloudFront, Route 53. Control Tower có sẵn control Region deny tương đương.</p>
+<h3>Data perimeter</h3>
+<p>Data perimeter là tập guardrail đảm bảo: chỉ <em>trusted identity</em> truy cập <em>trusted resource</em> từ <em>expected network</em>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Perimeter</th><th scope="col">Mục tiêu</th><th scope="col">Công cụ / condition key</th></tr></thead><tbody><tr><td>Identity perimeter</td><td>Resource của tôi chỉ cho principal trong tổ chức</td><td>RCP / resource policy với <code>aws:PrincipalOrgID</code>, ngoại lệ <code>aws:PrincipalIsAWSService</code></td></tr>
+<tr><td>Resource perimeter</td><td>Principal của tôi chỉ được truy cập resource trong tổ chức</td><td>SCP / VPC endpoint policy với <code>aws:ResourceOrgID</code></td></tr>
+<tr><td>Network perimeter</td><td>Chỉ truy cập từ VPC/IP dự kiến</td><td>RCP / resource policy với <code>aws:SourceVpc</code>, <code>aws:SourceVpce</code>, <code>aws:SourceIp</code>, <code>aws:ViaAWSService</code></td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Sid": "EnforceOrgIdentitiesOnS3",
+  "Effect": "Deny",
+  "Principal": "*",
+  "Action": "s3:*",
+  "Resource": "*",
+  "Condition": {
+    "StringNotEqualsIfExists": { "aws:PrincipalOrgID": "o-exampleorgid" },
+    "BoolIfExists": { "aws:PrincipalIsAWSService": "false" }
+  }
+}</code></pre>
+<p>RCP trên không áp dụng cho AWS managed KMS key và service-linked role. Luôn thử RCP/SCP ở Policy Staging OU, theo dõi AccessDenied trong CloudTrail trước khi gắn lên Root.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Control Tower: landing zone, controls &amp; account vending">
+<summary><span class="t-title">AWS Control Tower: landing zone, controls &amp; account vending</span></summary>
+<div class="body">
+<h3>Control Tower làm gì</h3>
+<p>Control Tower dựng và vận hành <strong>landing zone</strong> theo best practice trên nền Organizations: tạo OU Security với Log Archive và Audit account, organization CloudTrail, AWS Config, tích hợp IAM Identity Center, và một catalog control có thể bật theo OU.</p>
+<h3>Ba loại control</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Cơ chế triển khai</th><th scope="col">Thời điểm tác động</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Preventive</td><td>SCP, RCP, declarative policy</td><td>Chặn API trước khi thực thi</td><td>Không cho xóa log archive, không cho tắt CloudTrail</td></tr>
+<tr><td>Detective</td><td>AWS Config rule</td><td>Phát hiện sau khi resource tồn tại</td><td>Phát hiện S3 bucket public, EBS không mã hóa</td></tr>
+<tr><td>Proactive</td><td>CloudFormation Hooks</td><td>Kiểm tra template trước khi provision</td><td>Từ chối stack tạo RDS không bật encryption</td></tr></tbody></table></div>
+<p>Mức hướng dẫn: mandatory (luôn bật), strongly recommended, elective. Thay đổi trực tiếp SCP do Control Tower quản lý hoặc di chuyển account ra ngoài sẽ gây <strong>drift</strong>, cần repair landing zone.</p>
+<h3>Account vending: chọn công cụ nào</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Bản chất</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>Account Factory (console / Service Catalog)</td><td>Product trong Service Catalog để tạo account vào OU đăng ký</td><td>Số lượng ít, thao tác thủ công hoặc bán tự động.</td></tr>
+<tr><td>Account Factory for Terraform (AFT)</td><td>Pipeline GitOps: request account bằng Terraform, áp customization toàn cục và theo account</td><td>Tổ chức chuẩn hóa Terraform, cần vending hàng loạt qua Git.</td></tr>
+<tr><td>Customizations for Control Tower (CfCT)</td><td>Pipeline triển khai CloudFormation StackSets và SCP khi có lifecycle event</td><td>Baseline bằng CloudFormation, tự động áp cho account mới.</td></tr>
+<tr><td>Account Factory Customization (AFC)</td><td>Blueprint (Service Catalog product) áp vào lúc tạo/cập nhật account</td><td>Muốn account sinh ra kèm sẵn tài nguyên chuẩn.</td></tr></tbody></table></div>
+<h3>Control Tower vs tự dựng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Control Tower</th><th scope="col">Organizations + StackSets tự dựng</th></tr></thead><tbody><tr><td>Thời gian triển khai</td><td>Nhanh, có sẵn best practice</td><td>Lâu, tự thiết kế</td></tr>
+<tr><td>Tính linh hoạt</td><td>Theo khuôn của Control Tower; customization qua AFT/CfCT</td><td>Tùy biến hoàn toàn</td></tr>
+<tr><td>Dashboard tuân thủ</td><td>Có sẵn theo OU/account</td><td>Tự xây bằng Config aggregator/Security Hub</td></tr>
+<tr><td>Đề thi thường chọn khi</td><td>"ít công vận hành", "nhanh", "governance chuẩn" cho môi trường mới</td><td>Yêu cầu đặc thù mà Control Tower không đáp ứng</td></tr></tbody></table></div>
+<p>Có thể bật Control Tower trên Organization đã tồn tại: đăng ký (register) OU có sẵn, enroll account; account cần có role cho phép Control Tower quản lý.</p>
+<h3>Luồng tạo account chuẩn hóa</h3>
+<div class="flow"><div class="node">Yêu cầu account (Git PR / form)</div>
+<div class="arrow">↓</div>
+<div class="node">AFT / Account Factory tạo account trong OU đích</div>
+<div class="arrow">↓ kế thừa SCP/RCP, control của OU</div>
+<div class="node">Baseline: VPC từ IPAM, Identity Center assignment, budget, security services auto-enable</div>
+<div class="arrow">↓</div>
+<div class="node">Bàn giao cho team workload</div></div>
+</div>
+</details>
+<details class="topic" data-track="Chia sẻ tài nguyên &amp; sự kiện đa account">
+<summary><span class="t-title">Chia sẻ tài nguyên &amp; sự kiện đa account</span></summary>
+<div class="body">
+<h3>AWS Resource Access Manager (RAM)</h3>
+<p>RAM chia sẻ resource cho account, OU hoặc cả Organization mà không cần sao chép. Khi bật sharing với Organizations, chia sẻ nội bộ không cần chấp nhận lời mời.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Resource hay chia sẻ</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>VPC subnet (VPC sharing)</td><td>Nhiều account dùng chung một VPC do team Network quản lý</td></tr>
+<tr><td>Transit Gateway</td><td>Spoke account tự attach VPC vào hub trung tâm</td></tr>
+<tr><td>Route 53 Resolver rule, Route 53 Profile</td><td>DNS hybrid và PHZ thống nhất cho mọi VPC</td></tr>
+<tr><td>Prefix list, IPAM pool</td><td>Quản lý CIDR và rule mạng tập trung</td></tr>
+<tr><td>Network Firewall policy, DNS Firewall rule group</td><td>Chính sách bảo mật mạng dùng chung</td></tr>
+<tr><td>License Manager configuration</td><td>Theo dõi license tập trung</td></tr>
+<tr><td>Aurora DB cluster</td><td>Account khác tạo clone (copy-on-write) cho test/analytics</td></tr>
+<tr><td>EC2 Capacity Reservation, Dedicated Host</td><td>Dùng chung capacity đã đặt</td></tr></tbody></table></div>
+<h3>VPC sharing vs mỗi account một VPC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VPC sharing</th><th scope="col">VPC riêng + Transit Gateway</th></tr></thead><tbody><tr><td>Số VPC / attachment</td><td>Ít, giảm chi phí TGW attachment và data processing</td><td>Nhiều, mỗi VPC một attachment</td></tr>
+<tr><td>Quyền</td><td>Owner quản lý VPC, subnet, route, NACL; participant chỉ tạo resource trong subnet được chia sẻ</td><td>Mỗi account toàn quyền mạng của mình</td></tr>
+<tr><td>Cô lập</td><td>Dựa vào Security Group, cùng mạng phẳng</td><td>Cô lập mạng bằng TGW route table</td></tr>
+<tr><td>Billing</td><td>Participant trả tiền resource của mình (EC2, RDS...)</td><td>Tách theo account</td></tr>
+<tr><td>Quota</td><td>Chú ý quota cấp VPC (ENI, route) dùng chung</td><td>Quota tách riêng</td></tr></tbody></table></div>
+<p>Participant không sửa/xóa được resource của participant khác hay của owner; owner cũng không sửa được EC2 của participant.</p>
+<h3>Triển khai hạ tầng đa account</h3>
+<ul><li><strong>CloudFormation StackSets service-managed permissions</strong>: target là OU, bật automatic deployment để account mới vào OU tự nhận stack; có thể đăng ký delegated administrator thay vì dùng management account.</li>
+<li><strong>Service Catalog portfolio</strong> chia sẻ cho cả Organization: team tự phục vụ sản phẩm đã được duyệt, dùng launch constraint (role) để không cần cấp quyền rộng cho người dùng (Service Catalog không còn trong danh sách service SAP-C03, nhưng mô hình self-service này vẫn hữu ích).</li>
+<li>Chi tiết IaC/CI-CD: xem nhóm IaC, CI/CD &amp; DevSecOps.</li></ul>
+<h3>Sự kiện và thông báo đa account</h3>
+<pre class="flow-diagram"><code class="language-text">Member account A ─┐  EventBridge rule (PutEvents cross-account)
+Member account B ─┼──────────────────────────────→ Central event bus (Security/Ops account)
+Member account C ─┘                                  │ resource policy: aws:PrincipalOrgID
+                                                     ├── SNS / Amazon Q Developer in chat (Slack, Teams)
+                                                     ├── Step Functions / Lambda (auto-remediation)
+                                                     └── SQS → ticket system</code></pre>
+<ul><li>EventBridge hỗ trợ gửi sự kiện sang event bus ở account khác và Region khác; bus đích dùng resource policy điều kiện theo Organization ID.</li>
+<li>AWS Health organizational view: xem sự kiện Health của toàn tổ chức từ management account hoặc delegated admin; kết hợp EventBridge để cảnh báo.</li>
+<li>AWS User Notifications: cấu hình thông báo tập trung cho nhiều account/Region.</li>
+<li>Log và finding bảo mật tập trung: xem nhóm Identity &amp; bảo mật đa account.</li></ul>
+<h3>Delegated administrator</h3>
+<p>Nhiều service (GuardDuty, Security Hub, Config, Firewall Manager, IAM Access Analyzer, CloudFormation StackSets, AWS Backup, IPAM...) cho phép đăng ký một member account làm admin thay cho management account. Nguyên tắc: <strong>đẩy vận hành ra khỏi management account</strong>, vì management account không chịu SCP/RCP.</p>
+</div>
+</details>
+<details class="topic" data-track="Tuân thủ, data residency &amp; đánh giá rủi ro">
+<summary><span class="t-title">Tuân thủ, data residency &amp; đánh giá rủi ro</span></summary>
+<div class="body">
+<h3>Kiểm soát data residency và chủ quyền dữ liệu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Kiểm soát</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Chỉ được dùng một số Region</td><td>Control Tower Region deny (cài đặt landing zone) hoặc SCP Deny với <code>aws:RequestedRegion</code></td><td>Phải miễn trừ service toàn cầu (IAM, Organizations, Route 53, CloudFront...); Control Tower không cho chặn home Region.</td></tr>
+<tr><td>Ngăn tạo, chia sẻ, sao chép dữ liệu ra ngoài Region đã chọn</td><td>Nhóm control data residency (elective) của Control Tower, áp ở cấp OU, gồm preventive và detective</td><td>Bổ sung SCP chặn API sao chép cross-Region (cấu hình replication, copy snapshot) khi không được phép.</td></tr>
+<tr><td>Khóa mã hóa không rời khu vực</td><td>KMS key là tài nguyên theo Region; chỉ dùng multi-Region key khi chính sách cho phép</td><td>CloudHSM/external key store khi luật yêu cầu kiểm soát phần cứng hoặc key ngoài AWS.</td></tr>
+<tr><td>Dữ liệu phải nằm tại quốc gia/cơ sở không có Region</td><td>AWS Outposts, Local Zones (kể cả Dedicated Local Zones)</td><td>Xử lý cục bộ, vẫn dùng API AWS.</td></tr>
+<tr><td>Workload AI không được xử lý ngoài vùng</td><td>Bedrock geographic cross-Region inference profile thay vì global; SCP liệt kê đúng Region đích</td><td>Xem nhóm Tích hợp AI/ML.</td></tr>
+<tr><td>Chặn truy cập theo vị trí người dùng</td><td>CloudFront geo restriction, WAF geo match</td><td>Kiểm soát truy cập, không phải nơi lưu dữ liệu.</td></tr></tbody></table></div>
+<h3>Audit trail cho workload được quản lý</h3>
+<ul><li>Organization trail (bật log file validation) → S3 ở Log Archive với Object Lock compliance và retention theo quy định; SCP chặn tắt/sửa trail.</li>
+<li>AWS Config ghi lịch sử cấu hình và mức tuân thủ theo thời gian; conformance pack theo framework (CIS, PCI DSS, NIST...).</li>
+<li>Log truy cập dữ liệu: S3 data event, server access log, VPC Flow Logs; với dịch vụ AI: model invocation logging (nội dung prompt/response) bên cạnh CloudTrail.</li>
+<li>Tách quyền: người điều tra đọc log ở Security/Log Archive account nhưng không xóa được; workload account không sửa được log của chính mình.</li></ul>
+<h3>Thu thập bằng chứng tuân thủ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Báo cáo tuân thủ của chính AWS (SOC, ISO, PCI...) để nộp cho kiểm toán</td><td><strong>AWS Artifact</strong>: tải báo cáo; xem và chấp nhận agreement (ví dụ BAA) cho một account hoặc cả Organization</td></tr>
+<tr><td>Bằng chứng cấu hình tài nguyên của mình tuân thủ</td><td>AWS Config conformance pack, Config aggregator; Security Hub CSPM standards (điểm tuân thủ theo control)</td></tr>
+<tr><td>Báo cáo backup đúng chính sách</td><td>AWS Backup Audit Manager</td></tr>
+<tr><td>Bằng chứng truy cập/thay đổi</td><td>CloudTrail + Athena/Security Lake, IAM Access Analyzer</td></tr></tbody></table></div>
+<p>AWS Audit Manager không nhận khách hàng mới từ 30/04/2026 (maintenance); AWS khuyến nghị dùng Config conformance pack cho quản lý tuân thủ. Mô hình shared responsibility: Artifact chứng minh phần của AWS, Config/Security Hub chứng minh phần của khách hàng.</p>
+<h3>Threat modeling và đánh giá rủi ro</h3>
+<p>Thực hiện khi thiết kế (trước khi xây) và lặp lại khi kiến trúc thay đổi: vẽ luồng dữ liệu, xác định ranh giới tin cậy, liệt kê mối đe dọa (thường theo STRIDE), chọn biện pháp giảm thiểu, ghi rủi ro còn lại. AWS có công cụ mã nguồn mở Threat Composer hỗ trợ ghi lại threat model; Well-Architected security pillar dùng để review định kỳ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">STRIDE</th><th scope="col">Ví dụ mối đe dọa</th><th scope="col">Biện pháp trên AWS</th></tr></thead><tbody><tr><td>Spoofing (giả mạo danh tính)</td><td>Dùng credential bị lộ</td><td>Identity Center + MFA, credential tạm thời, mTLS, IAM Roles Anywhere thay access key</td></tr>
+<tr><td>Tampering (sửa dữ liệu)</td><td>Sửa log, sửa object</td><td>Object Lock, log file validation, ký artifact, KMS</td></tr>
+<tr><td>Repudiation (chối bỏ)</td><td>Không chứng minh được ai đã làm gì</td><td>CloudTrail organization trail bất biến, source identity</td></tr>
+<tr><td>Information disclosure (lộ dữ liệu)</td><td>Bucket public, dữ liệu ra ngoài tổ chức</td><td>Block Public Access, data perimeter (SCP/RCP/endpoint policy), Macie, mã hóa</td></tr>
+<tr><td>Denial of service</td><td>DDoS, cạn quota</td><td>Shield, WAF rate-based rule, throttling, Service Quotas</td></tr>
+<tr><td>Elevation of privilege</td><td>Role tự cấp thêm quyền</td><td>Permissions boundary, SCP, least privilege, Access Analyzer</td></tr></tbody></table></div>
+<p>Rủi ro cần được ưu tiên theo khả năng xảy ra và tác động; finding liên tục từ Security Hub, Inspector, GuardDuty bổ sung cho threat model tĩnh.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Hàng trăm account mới, cần guardrail và log tập trung, "least operational overhead"</td><td>AWS Control Tower + Account Factory (hoặc AFT nếu dùng Terraform)</td><td>Có sẵn landing zone, controls, log archive. Bẫy: tự viết script Organizations + CloudFormation tốn công hơn.</td></tr>
+<tr><td>Ngăn mọi người (kể cả admin của member account) tắt CloudTrail hoặc GuardDuty</td><td>SCP Deny tại OU, ngoại lệ role quản trị bằng <code>aws:PrincipalARN</code></td><td>IAM policy trong account có thể bị admin sửa; SCP thì không. Bẫy: SCP không áp dụng cho management account.</td></tr>
+<tr><td>Chặn principal ngoài tổ chức đọc S3/KMS dù bucket policy lỡ cho phép</td><td>RCP với <code>aws:PrincipalOrgID</code></td><td>RCP giới hạn trên resource, áp cả principal bên ngoài. Bẫy: SCP chỉ giới hạn principal trong tổ chức, không chặn được người ngoài.</td></tr>
+<tr><td>Ngăn nhân viên copy dữ liệu sang bucket của account ngoài tổ chức</td><td>SCP hoặc VPC endpoint policy với <code>aws:ResourceOrgID</code></td><td>Đây là resource perimeter (giới hạn nơi principal được ghi). Bẫy: chọn RCP, vốn bảo vệ resource của mình chứ không ngăn ghi ra ngoài.</td></tr>
+<tr><td>Bắt buộc IMDSv2 và chặn public AMI trên toàn tổ chức, kể cả khi có API mới</td><td>Declarative policy cho EC2</td><td>Enforce ở tầng cấu hình service. Bẫy: SCP phải liệt kê từng API/condition và dễ bỏ sót.</td></tr>
+<tr><td>Nhiều team cần chung một VPC, team Network giữ quyền routing, giảm chi phí TGW</td><td>VPC sharing qua RAM</td><td>Participant chỉ tạo resource trong subnet; giảm attachment. Bẫy: Peering mesh khó quản lý; mỗi team một VPC tăng chi phí TGW.</td></tr>
+<tr><td>Account mới vào OU phải tự có IAM role, Config rule chuẩn</td><td>StackSets service-managed với automatic deployment (hoặc CfCT/AFT)</td><td>Tự triển khai theo OU. Bẫy: self-managed StackSets cần tạo sẵn role thủ công ở từng account.</td></tr>
+<tr><td>Cần tập trung sự kiện vận hành của mọi account về một nơi và gửi Slack</td><td>EventBridge cross-account tới central bus + Amazon Q Developer in chat applications / SNS</td><td>Bus đích dùng resource policy theo Org ID. Bẫy: poll API từng account bằng Lambda.</td></tr>
+<tr><td>Muốn thử SCP mới mà không làm gián đoạn production</td><td>Gắn vào Policy Staging OU / account test, xem AccessDenied trong CloudTrail, rồi mới nâng lên OU cao hơn</td><td>Thay đổi SCP có hiệu lực ngay. Bẫy: gắn thẳng lên Root.</td></tr>
+<tr><td>Hợp nhất công ty mua lại: account đang thuộc Organization khác</td><td>Account rời Organization cũ (cần đủ thông tin thanh toán độc lập) rồi chấp nhận lời mời vào Organization mới; enroll vào Control Tower</td><td>Một account chỉ thuộc một Organization. Bẫy: nghĩ có thể "lồng" hai Organization.</td></tr>
+<tr><td>Ngân hàng EU: dữ liệu chỉ được lưu và xử lý ở hai Region EU, kể cả khi admin account cố tạo tài nguyên nơi khác</td><td>Control Tower Region deny + data residency controls (hoặc SCP <code>aws:RequestedRegion</code> có miễn trừ service toàn cầu)</td><td>Chặn ở cấp tổ chức. Bẫy: chỉ dùng IAM policy trong account (admin sửa được) hoặc quên miễn trừ IAM/Route 53.</td></tr>
+<tr><td>Kiểm toán viên cần báo cáo SOC 2 và PCI của AWS</td><td>AWS Artifact</td><td>Báo cáo tuân thủ của AWS. Bẫy: Config/Security Hub (bằng chứng phần của khách hàng, không phải của AWS).</td></tr>
+<tr><td>Cần bằng chứng liên tục rằng mọi account tuân thủ CIS và PCI DSS</td><td>Config conformance pack + aggregator, Security Hub CSPM standards</td><td>Đánh giá tự động, lưu lịch sử. Bẫy: AWS Audit Manager cho khách hàng mới (không còn nhận từ 04/2026).</td></tr>
+<tr><td>Team thiết kế workload mới xử lý dữ liệu y tế, muốn xác định rủi ro trước khi xây</td><td>Threat modeling (STRIDE theo luồng dữ liệu) + Well-Architected review, ánh xạ biện pháp vào kiến trúc</td><td>Phát hiện sớm, rẻ hơn sửa sau. Bẫy: chỉ bật GuardDuty sau khi go-live.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-multi-account" class="exam-tips"><h3 id="exam-tips-multi-account">Tóm tắt</h3><div class="body">
+<ul><li>Account là ranh giới cô lập; OU theo môi trường/workload; management account không chạy workload và không chịu SCP/RCP.</li>
+<li>SCP giới hạn principal, RCP giới hạn resource; cả hai không cấp quyền, không áp dụng cho service-linked role. SCP tối đa 10/entity, RCP tối đa 5/entity.</li>
+<li>Data perimeter: <code>aws:PrincipalOrgID</code> (identity), <code>aws:ResourceOrgID</code> (resource), <code>aws:SourceVpce</code>/<code>aws:SourceIp</code> (network).</li>
+<li>Control Tower: preventive (SCP/RCP), detective (Config), proactive (CloudFormation Hooks); vending bằng Account Factory, AFT, CfCT.</li>
+<li>RAM chia sẻ subnet, TGW, Resolver rule, Route 53 Profile, IPAM pool; StackSets service-managed tự triển khai cho account mới.</li>
+<li>Đẩy vận hành sang delegated admin; tập trung sự kiện bằng EventBridge cross-account.</li>
+<li>Data residency: Control Tower Region deny/data residency controls, SCP <code>aws:RequestedRegion</code> (miễn trừ service toàn cầu), KMS theo Region, Outposts/Local Zones; bằng chứng: Artifact (phần AWS), Config/Security Hub (phần khách hàng); threat modeling theo STRIDE.</li></ul>
+</div></aside>

@@ -1,0 +1,128 @@
+<details class="topic" data-track="Kiến trúc Cloud CDN &amp; origin hỗ trợ">
+<summary><span class="t-title">Kiến trúc Cloud CDN &amp; origin hỗ trợ</span></summary>
+<div class="body">
+<ul>
+<li>Cloud CDN bật trên <strong>backend service</strong> hoặc <strong>backend bucket</strong> của <strong>global external Application LB</strong> (hoặc classic ALB); cache nằm tại Google Front End (GFE) ở edge. Cần Premium Tier.</li>
+<li>Không có “distribution” riêng như CloudFront: CDN là thuộc tính của LB → dùng chung IP anycast, certificate, URL map, Cloud Armor.</li>
+<li>Cache chỉ được nạp (cache fill) khi có request; không preload được.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Origin</th><th scope="col">Cấu hình</th></tr></thead><tbody>
+<tr><td>MIG / zonal NEG (VM, GKE)</td><td>Backend service bật <code>--enable-cdn</code></td></tr>
+<tr><td>Cloud Storage bucket</td><td>Backend bucket bật CDN</td></tr>
+<tr><td>Cloud Run / App Engine / Cloud Run functions</td><td>Serverless NEG trong backend service</td></tr>
+<tr><td>Origin ngoài Google Cloud (on-prem, cloud khác, object storage bên thứ ba như S3)</td><td><strong>Internet NEG</strong> (FQDN hoặc IP:port) trong backend service; với object storage riêng tư dùng xác thực origin (ví dụ ký request kiểu AWS v4) nếu hỗ trợ</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Client → anycast IP → GFE edge
+   ├─ Cloud Armor edge security policy (trước cache)
+   ├─ cache hit → trả từ edge
+   └─ cache miss → URL map → backend service (CDN on)
+          ├─ Cloud Armor backend security policy (chỉ request tới origin)
+          └─ origin: MIG | backend bucket | serverless NEG | internet NEG (S3, on-prem)</code></pre>
+<pre><code class="language-bash">gcloud compute network-endpoint-groups create ext-origin \
+    --network-endpoint-type=internet-fqdn-port --global
+gcloud compute network-endpoint-groups update ext-origin --global \
+    --add-endpoint="fqdn=assets.example-origin.com,port=443"
+gcloud compute backend-services create ext-bs --global \
+    --load-balancing-scheme=EXTERNAL_MANAGED --protocol=HTTPS --enable-cdn
+gcloud compute backend-services add-backend ext-bs --global \
+    --network-endpoint-group=ext-origin --global-network-endpoint-group</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cache mode, TTL, cache key &amp; tối ưu hit ratio">
+<summary><span class="t-title">Cache mode, TTL, cache key &amp; tối ưu hit ratio</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cache mode</th><th scope="col">Hành vi</th><th scope="col">Khi dùng</th></tr></thead><tbody>
+<tr><td><code>CACHE_ALL_STATIC</code> (mặc định)</td><td>Cache nội dung tĩnh (CSS, JS, font, image, video, audio, PDF) và response có directive hợp lệ; HTML/JSON không cache mặc định</td><td>Website thông thường</td></tr>
+<tr><td><code>USE_ORIGIN_HEADERS</code></td><td>Chỉ cache khi origin gửi <code>Cache-Control</code>/<code>Expires</code> hợp lệ</td><td>Origin kiểm soát chính xác</td></tr>
+<tr><td><code>FORCE_CACHE_ALL</code></td><td>Cache mọi response thành công, bỏ qua <code>private</code>/<code>no-store</code></td><td>Nội dung hoàn toàn public; nguy hiểm với dữ liệu theo user</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">TTL</th><th scope="col">Mặc định</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Default TTL</td><td>3.600 s</td><td>Khi origin không gửi header cache</td></tr>
+<tr><td>Max TTL</td><td>86.400 s</td><td>Trần thời gian object ở cache</td></tr>
+<tr><td>Client TTL</td><td>3.600 s</td><td><code>max-age</code> gửi cho browser</td></tr>
+<tr><td>Serve while stale</td><td>86.400 s</td><td>Trả nội dung cũ khi origin lỗi</td></tr>
+</tbody></table></div>
+<ul>
+<li>Không cache: <code>Cache-Control: private</code>, <code>no-store</code>, response có <code>Set-Cookie</code> (trừ FORCE_CACHE_ALL với private/no-store). <code>CDN-Cache-Control</code> ưu tiên hơn <code>Cache-Control</code>.</li>
+<li><strong>Negative caching</strong> (tắt mặc định): cache lỗi như 404 theo TTL từng status code → giảm tải origin khi bị dò URL.</li>
+<li><strong>Request coalescing</strong> (bật mặc định): gộp nhiều cache miss cùng object thành một request tới origin.</li>
+<li><strong>Cache key</strong> mặc định với backend service: protocol + host + path + query string. Tăng hit ratio: bỏ protocol/host khi cùng nội dung, chỉ include các query param cần thiết (bỏ tham số tracking), thêm header/cookie chỉ khi thật sự cần.</li>
+<li>Bypass cache theo request header (tối đa 5 header) — áp cho mọi cache mode.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute backend-services update web-bs --global \
+    --cache-mode=CACHE_ALL_STATIC --default-ttl=3600 --max-ttl=86400 \
+    --no-cache-key-include-protocol \
+    --cache-key-query-string-whitelist=v,lang \
+    --negative-caching</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Signed URL/cookie &amp; cache invalidation">
+<summary><span class="t-title">Signed URL/cookie &amp; cache invalidation</span></summary>
+<div class="body">
+<h3>Signed URL &amp; signed cookie</h3>
+<ul>
+<li>Cho phép truy cập có thời hạn tới nội dung riêng mà không cần người dùng có tài khoản Google.</li>
+<li>Key (16 byte ngẫu nhiên, base64url) gắn vào backend service/bucket, tối đa <strong>3 key</strong> mỗi backend để rotate; cùng key dùng cho cả URL và cookie.</li>
+<li>Signed URL: từng URL (hoặc <code>URLPrefix</code>); signed cookie: phù hợp cấp quyền cho cả prefix (ví dụ toàn bộ segment video HLS/DASH).</li>
+<li>Response có chữ ký được cache riêng với response không chữ ký; thời gian cache tối đa đặt bằng <code>signed-url-cache-max-age</code> (mặc định 1 giờ).</li>
+</ul>
+<pre><code class="language-bash">head -c 16 /dev/urandom | base64 | tr +/ -_ &gt; cdn-key
+gcloud compute backend-buckets add-signed-url-key media-bb \
+    --key-name=key-2026a --key-file=cdn-key
+gcloud compute sign-url "https://media.example.com/v/clip.mp4" \
+    --key-name=key-2026a --key-file=cdn-key --expires-in=30m</code></pre>
+<h3>Invalidation</h3>
+<ul>
+<li>Matcher: path (chính xác hoặc prefix kết thúc <code>*</code>), host (hỗ trợ <code>*.example.com</code>), cache tag (header <code>Cache-Tag</code>, tối đa 10 tag mỗi request).</li>
+<li>Có hiệu lực khoảng 10 giây; giới hạn 500 request invalidation/phút/project.</li>
+<li>Không ảnh hưởng cache trình duyệt hay cache ISP.</li>
+<li>Invalidation là biện pháp ngoại lệ; cách chuẩn là <strong>versioned URL</strong> (<code>app.v42.js</code>) hoặc TTL hợp lý. Over-invalidate gây dồn tải về origin.</li>
+<li>Quyền: cần quyền cấu hình LB (ví dụ <code>roles/compute.networkAdmin</code>) ở project frontend.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute url-maps invalidate-cdn-cache web-map \
+    --path="/images/*" --host="shop.example.com" --async</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Media CDN &amp; so sánh">
+<summary><span class="t-title">Media CDN &amp; so sánh</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Cloud CDN</th><th scope="col">Media CDN</th></tr></thead><tbody>
+<tr><td>Mục tiêu</td><td>Web acceleration (site, API cacheable, asset)</td><td>Streaming video, tải file lớn, egress rất cao</td></tr>
+<tr><td>Cấu hình</td><td>Thuộc tính của backend service/bucket trên global external ALB</td><td>Tài nguyên riêng: <code>EdgeCacheService</code>, <code>EdgeCacheOrigin</code></td></tr>
+<tr><td>Origin</td><td>MIG, NEG, bucket, internet NEG</td><td>Endpoint HTTP public (Cloud Storage, cloud khác, on-prem), bucket riêng tư qua origin authentication</td></tr>
+<tr><td>Bảo mật</td><td>Cloud Armor edge/backend policy, signed URL/cookie</td><td>Cloud Armor edge policy, signed request</td></tr>
+<tr><td>Kích hoạt</td><td>Tự bật</td><td>Phải liên hệ Google (sales/account team) để bật cho project</td></tr>
+</tbody></table></div>
+<ul>
+<li>Có thể dùng cả hai: Cloud CDN cho website, Media CDN cho video.</li>
+<li><strong>So với AWS:</strong> Cloud CDN gần với CloudFront gắn ALB; internet NEG ~ custom origin; signed URL/cookie tương tự CloudFront signed URL/cookie.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cache nội dung từ bucket S3/on-prem mà không di chuyển dữ liệu</td><td>Internet NEG làm backend + bật Cloud CDN trên global external ALB</td><td>Backend bucket chỉ cho Cloud Storage. Bẫy: copy dữ liệu sang GCS trước.</td></tr>
+<tr><td>Hit ratio thấp vì URL có tham số tracking <code>utm_*</code></td><td>Cache key chỉ include query param cần thiết</td><td>Mỗi giá trị query khác nhau là một cache entry.</td></tr>
+<tr><td>Trang HTML public không được cache dù bật CDN</td><td>Origin gửi <code>Cache-Control: public, max-age</code> hoặc dùng FORCE_CACHE_ALL</td><td>CACHE_ALL_STATIC không cache HTML mặc định.</td></tr>
+<tr><td>Deploy JS mới, người dùng vẫn thấy bản cũ</td><td>Dùng versioned file name; invalidation chỉ khi khẩn cấp</td><td>Invalidation không xóa cache trình duyệt.</td></tr>
+<tr><td>Video trả phí: user phải có token hết hạn sau 1 giờ cho toàn bộ segment</td><td>Signed cookie với URL prefix</td><td>Signed URL từng segment rất nhiều chữ ký.</td></tr>
+<tr><td>Nền tảng streaming quy mô lớn, egress hàng Tbps</td><td>Media CDN</td><td>Cloud CDN tối ưu cho web acceleration.</td></tr>
+<tr><td>Muốn chặn IP xấu trước khi tra cache</td><td>Cloud Armor edge security policy</td><td>Backend policy chỉ áp cho request tới origin (cache miss).</td></tr>
+<tr><td>Bật CDN cho regional external ALB không được</td><td>Dùng global external (hoặc classic) ALB với Premium Tier</td><td>Cloud CDN chỉ trên global/classic ALB.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-cdn" class="exam-tips"><h3 id="exam-tips-cloud-cdn">Tóm tắt</h3><div class="body">
+<ul>
+<li>Cloud CDN = thuộc tính backend service/bucket trên global external ALB (Premium).</li>
+<li>Origin: MIG/NEG, Cloud Storage bucket, serverless NEG, internet NEG cho origin ngoài.</li>
+<li>Cache mode: CACHE_ALL_STATIC (mặc định), USE_ORIGIN_HEADERS, FORCE_CACHE_ALL.</li>
+<li>TTL mặc định: default 3.600 s, max 86.400 s, client 3.600 s.</li>
+<li>Cache key: bỏ thành phần thừa để tăng hit ratio; negative caching, request coalescing.</li>
+<li>Signed URL/cookie: ≤ 3 key mỗi backend; cookie cho cả prefix.</li>
+<li>Invalidation ~10 s, 500 request/phút; ưu tiên versioned URL.</li>
+<li>Media CDN cho streaming/file lớn, cấu hình EdgeCacheService.</li>
+</ul>
+</div></aside>

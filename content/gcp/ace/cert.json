@@ -1,0 +1,31 @@
+{
+  "code": "ACE",
+  "name": "Associate Cloud Engineer",
+  "level": "Associate",
+  "heading": "Sổ tay Google Cloud Associate Cloud Engineer",
+  "guide": "https://services.google.com/fh/files/misc/associate_cloud_engineer_exam_guide_english.pdf",
+  "domains": [
+    { "id": "setup", "label": "Setting Up a Cloud Solution Environment", "weight": 20 },
+    { "id": "implement", "label": "Planning & Implementing a Cloud Solution", "weight": 30 },
+    { "id": "operate", "label": "Ensuring Successful Operation", "weight": 30 },
+    { "id": "security", "label": "Configuring Access & Security", "weight": 20 }
+  ],
+  "sections": [
+    { "hash": "resource-hierarchy", "name": "Resource hierarchy, project & Org Policy", "domain": "setup", "desc": "Organization/folder/project, gcloud, bật API, Org Policy, quota, Asset Inventory" },
+    { "hash": "cloud-identity", "name": "Cloud Identity & Workforce Identity Federation", "domain": "setup", "desc": "User/group, GCDS, SSO, standalone organization, Workforce Identity Federation" },
+    { "hash": "billing", "name": "Cloud Billing: account, budget & export", "domain": "setup", "desc": "Billing account, link project, billing role, budget/alert, spend cap, export BigQuery" },
+    { "hash": "compute-engine", "name": "Compute Engine & Managed Instance Group", "domain": "implement", "desc": "Machine type, Spot, PD/Hyperdisk, OS Login, VM Manager, MIG autoscaling, snapshot/image" },
+    { "hash": "gke", "name": "GKE: tạo cluster & triển khai", "domain": "implement", "desc": "Chọn compute, Autopilot vs Standard, private nodes, kubectl, Artifact Registry" },
+    { "hash": "serverless", "name": "Cloud Run, Cloud Run functions & Eventarc", "domain": "implement", "desc": "Deploy, revision, traffic split, autoscaling, event Pub/Sub/Cloud Storage, Eventarc" },
+    { "hash": "storage-data", "name": "Chọn storage & database", "domain": "implement", "desc": "Storage class, Filestore, NetApp, Cloud SQL, Spanner, BigQuery, Pub/Sub, nạp dữ liệu" },
+    { "hash": "vpc-networking", "name": "VPC, firewall & kết nối hybrid", "domain": "implement", "desc": "Custom VPC, Shared VPC, Peering, firewall, Cloud NGFW policy, VPN, Interconnect" },
+    { "hash": "iac-ai-tooling", "name": "IaC & công cụ AI-assisted", "domain": "implement", "desc": "Terraform, Infra Manager, Config Connector, Helm, Fabric FAST, Gemini Cloud Assist" },
+    { "hash": "gke-operations", "name": "Vận hành GKE", "domain": "operate", "desc": "Node pool, cluster autoscaler, HPA/VPA, Autopilot request, rollout, traffic split" },
+    { "hash": "data-operations", "name": "Quản lý Cloud Storage & database", "domain": "operate", "desc": "Lifecycle, UBLA, signed URL, query, backup/restore, CMEK, Database Center, chi phí" },
+    { "hash": "network-services", "name": "Load balancing, Cloud DNS & Cloud NAT", "domain": "operate", "desc": "Chọn LB, Network Service Tiers, static IP, route, mở rộng subnet, Cloud DNS, Cloud NAT" },
+    { "hash": "observability", "name": "Cloud Monitoring & Cloud Logging", "domain": "operate", "desc": "Alert, custom metric, Ops Agent, Prometheus, Log Router/sink/bucket, audit log, Cloud Hub" },
+    { "hash": "ai-workloads", "name": "AI workload & môi trường dev", "domain": "operate", "desc": "GPU vs TPU, Agent Runtime, Agent Platform Workbench, Colab Enterprise, Cloud Workstations" },
+    { "hash": "iam", "name": "IAM: role, policy & kế thừa", "domain": "security", "desc": "Basic/predefined/custom role, allow/deny policy, IAM conditions, PAM, troubleshooting" },
+    { "hash": "service-accounts", "name": "Service account & Workload Identity", "domain": "security", "desc": "Tạo/gắn SA, actAs, impersonation, short-lived token, WIF cho GKE và workload ngoài" }
+  ]
+}

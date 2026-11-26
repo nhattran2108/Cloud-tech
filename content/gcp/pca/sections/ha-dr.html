@@ -1,0 +1,105 @@
+<details class="topic" data-track="Zone, region &amp; thiết kế HA">
+<summary><span class="t-title">Zone, region &amp; thiết kế HA</span></summary>
+<div class="body">
+<h3>Đơn vị lỗi</h3>
+<ul><li><strong>Zone</strong>: miền lỗi độc lập trong region. Tài nguyên zonal (VM, zonal disk, zonal GKE cluster) chết theo zone.</li>
+<li><strong>Region</strong>: nhóm zone; tài nguyên regional (regional MIG, regional GKE cluster, Cloud SQL HA, Cloud Run, regional bucket) chịu được mất một zone.</li>
+<li><strong>Multi-region/global</strong>: Spanner multi-region, Cloud Storage dual/multi-region, global external Application Load Balancer, VPC (global), Pub/Sub.</li></ul>
+<h3>Mẫu HA theo tầng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tầng</th><th scope="col">Thiết kế HA</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Load balancing</td><td>Global external Application LB (một anycast IP, backend ở nhiều region)</td><td>Tự đưa traffic sang region khỏe mạnh gần nhất khi health check fail; không phụ thuộc DNS TTL.</td></tr>
+<tr><td>Compute VM</td><td>Regional MIG + autohealing (health check) + autoscaling</td><td>Dự phòng đủ capacity khi mất một zone; standard VM có live migration khi Google bảo trì host.</td></tr>
+<tr><td>Container</td><td>Regional GKE cluster (control plane và node trải nhiều zone), PodDisruptionBudget, topology spread</td><td>Zonal cluster: control plane không khả dụng khi zone lỗi hoặc khi nâng cấp.</td></tr>
+<tr><td>Serverless</td><td>Cloud Run (regional, tự trải zone); multi-region bằng LB + serverless NEG</td><td>Không cần thiết kế zone.</td></tr>
+<tr><td>Database</td><td>Cloud SQL HA (standby zone khác, failover tự động), AlloyDB HA, Spanner (regional 3 zone / multi-region)</td><td>Read replica không phải cơ chế HA của Cloud SQL; HA dùng standby đồng bộ.</td></tr>
+<tr><td>Disk</td><td>Regional Persistent Disk / Hyperdisk Balanced HA (replicate đồng bộ 2 zone)</td><td>Cho ứng dụng stateful tự quản cần failover sang zone khác.</td></tr></tbody></table></div>
+<h3>Scalability</h3>
+<ul><li>Autoscaling MIG theo CPU, utilization của LB, metric Cloud Monitoring, hoặc lịch (schedule) cho tải dự đoán được.</li>
+<li>GKE: Horizontal Pod Autoscaler, Vertical Pod Autoscaler, cluster autoscaler/node auto-provisioning; Autopilot tự lo node.</li>
+<li>Quota là giới hạn ẩn của scale: kiểm tra và xin tăng quota trước sự kiện lớn hoặc trước khi cần failover sang region DR.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="RPO/RTO &amp; mẫu DR cold / warm / hot">
+<summary><span class="t-title">RPO/RTO &amp; mẫu DR cold / warm / hot</span></summary>
+<div class="body">
+<ul><li><strong>RPO</strong>: lượng dữ liệu tối đa chấp nhận mất (đo bằng thời gian) → quyết định bởi tần suất backup/độ trễ replication.</li>
+<li><strong>RTO</strong>: thời gian tối đa để khôi phục dịch vụ → quyết định bởi mức hạ tầng chạy sẵn và mức tự động hóa.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mẫu (theo tài liệu DR của Google)</th><th scope="col">Ở site DR có gì</th><th scope="col">RTO/RPO</th><th scope="col">Chi phí</th></tr></thead><tbody><tr><td>Cold</td><td>Chỉ backup/snapshot/image + IaC để dựng lại khi cần</td><td>Giờ đến ngày</td><td>Thấp nhất</td></tr>
+<tr><td>Warm</td><td>Dữ liệu replicate liên tục; compute chạy quy mô tối thiểu hoặc sẵn template</td><td>Phút đến giờ</td><td>Trung bình</td></tr>
+<tr><td>Hot (active-active hoặc active-hot standby)</td><td>Hạ tầng đầy đủ chạy song song, nhận traffic</td><td>Gần 0</td><td>Cao nhất</td></tr></tbody></table></div>
+<p><strong>So với AWS</strong>: cold ≈ Backup &amp; Restore, warm ≈ Pilot Light/Warm Standby, hot ≈ Multi-site active/active.</p>
+<h3>DR từ on-prem lên Google Cloud</h3>
+<pre class="flow-diagram"><code class="language-text">On-prem (primary) ──Interconnect/VPN──→ Google Cloud (DR)
+  Dữ liệu: backup → Cloud Storage (Coldline/Archive) hoặc Backup and DR Service
+           database replication (vd: MySQL replica → Cloud SQL external replica)
+  Compute: image/instance template + Terraform, MIG size 0 (cold) hoặc nhỏ (warm)
+  Chuyển traffic: Cloud DNS (TTL thấp) hoặc LB global đặt trước</code></pre>
+<h3>Nguyên tắc</h3>
+<ul><li>Replication không thay backup: xóa nhầm/ransomware được replicate ngay.</li>
+<li>Diễn tập failover và failback định kỳ; tự động hóa bằng IaC để RTO lặp lại được.</li>
+<li>Dùng project/region riêng cho DR, cùng org policy và IAM nhưng tách quyền xóa backup.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Replication dữ liệu đa zone / đa region">
+<summary><span class="t-title">Replication dữ liệu đa zone / đa region</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dữ liệu</th><th scope="col">Cơ chế</th><th scope="col">Đặc điểm cho DR</th></tr></thead><tbody><tr><td>Cloud Storage</td><td>Dual-region / multi-region</td><td>Replication async mặc định: mục tiêu 99,9% object mới trong 1 giờ, 100% trong 12 giờ. <strong>Turbo replication</strong> (chỉ dual-region): RPO 15 phút cho 100% object mới.</td></tr>
+<tr><td>Cloud SQL</td><td>HA (đồng bộ, cùng region) + cross-region read replica</td><td>Replica async, promote khi mất region. Enterprise Plus hỗ trợ quy trình DR có replica chỉ định để chuyển đổi.</td></tr>
+<tr><td>AlloyDB</td><td>Cross-region secondary cluster</td><td>Async; promote secondary khi DR.</td></tr>
+<tr><td>Spanner</td><td>Cấu hình multi-region</td><td>Replication đồng bộ, failover tự động, RPO 0 trong phạm vi cấu hình.</td></tr>
+<tr><td>Bigtable</td><td>Replication nhiều cluster ở nhiều zone/region</td><td>Eventually consistent giữa cluster; app profile multi-cluster routing tự chuyển cluster khi lỗi.</td></tr>
+<tr><td>Firestore</td><td>Location multi-region</td><td>Replication đồng bộ trong multi-region.</td></tr>
+<tr><td>Persistent Disk</td><td>Regional disk; snapshot (multi-regional storage); async replication cross-region</td><td>Regional disk cho RPO ≈ 0 trong region; snapshot cho cold DR.</td></tr>
+<tr><td>BigQuery</td><td>Dataset ở location multi-region; dataset replication cross-region</td><td>Chọn location khi tạo dataset (không đổi được về sau).</td></tr></tbody></table></div>
+<h3>Chọn database theo yêu cầu DR</h3>
+<div class="flow"><div class="node">Cần RPO = 0 khi mất region?</div>
+<div class="arrow">↓ Có</div>
+<div class="node">Spanner multi-region (hoặc Firestore multi-region cho document)</div>
+<div class="arrow">↓ Không, RPO vài giây đến phút chấp nhận được</div>
+<div class="node">Cloud SQL / AlloyDB + cross-region replica, promote khi DR</div>
+<div class="arrow">↓ RPO giờ, chi phí thấp nhất</div>
+<div class="node">Backup/export cross-region (Backup and DR, export lên bucket region khác)</div></div>
+</div>
+</details>
+<details class="topic" data-track="Backup &amp; recovery: Backup and DR Service, snapshot, PITR">
+<summary><span class="t-title">Backup &amp; recovery: Backup and DR Service, snapshot, PITR</span></summary>
+<div class="body">
+<h3>Backup and DR Service</h3>
+<ul><li>Quản lý tập trung backup cho Compute Engine (VM, disk), Cloud SQL, AlloyDB, Filestore, VMware Engine VM và database tự quản (Oracle, SQL Server, SAP HANA, MySQL, PostgreSQL) trên VM hoặc Bare Metal Solution.</li>
+<li><strong>Backup vault</strong>: storage do Google quản lý, tách khỏi project workload; backup bất biến và không thể xóa (WORM) với <strong>enforced minimum retention</strong> (tối đa 99 năm). Đây là câu trả lời cho yêu cầu "chống ransomware, admin cũng không xóa được backup".</li>
+<li><strong>Backup plan</strong>: tần suất, cửa sổ, retention; gắn workload vào plan.</li>
+<li>Giao diện management console dạng appliance cũ đang bị deprecate (mốc 30/09/2026); thiết kế mới dùng backup vault qua Google Cloud console.</li></ul>
+<h3>Cơ chế native</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Backup</th></tr></thead><tbody><tr><td>Compute Engine</td><td>Snapshot (incremental, có snapshot schedule), machine image (cả cấu hình VM + nhiều disk), instant snapshot (nhanh, cùng zone)</td></tr>
+<tr><td>Cloud SQL</td><td>Automated backup + point-in-time recovery (binary log/WAL); on-demand backup; export SQL/CSV ra Cloud Storage</td></tr>
+<tr><td>AlloyDB / Spanner</td><td>Backup + PITR; Spanner có backup cross-region copy</td></tr>
+<tr><td>Firestore</td><td>Scheduled backup, PITR, export/import</td></tr>
+<tr><td>Cloud Storage</td><td>Versioning, soft delete, Bucket Lock; copy sang bucket region khác bằng Storage Transfer Service</td></tr>
+<tr><td>GKE</td><td>Backup for GKE (cấu hình cluster + persistent volume)</td></tr></tbody></table></div>
+<h3>Thiết kế chống ransomware</h3>
+<pre class="flow-diagram"><code class="language-text">Project workload ─backup plan─→ Backup vault (enforced retention, bất biến)
+                                  └─ quyền quản trị vault ở team riêng (separation of duties)
+Cloud Storage dữ liệu quan trọng: versioning + soft delete + retention policy (Bucket Lock)
+Org policy + IAM deny: chặn xóa vault/snapshot ngoài nhóm được phép</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Web app trên VM phải chịu được mất một zone, tự thay instance lỗi</td><td>Regional MIG + health check autohealing + LB</td><td>Trải zone, tự tạo lại VM. Bẫy: zonal MIG hoặc hai VM đơn lẻ.</td></tr>
+<tr><td>Người dùng toàn cầu, cần một IP, failover region tự động không chờ DNS</td><td>Global external Application LB với backend ở nhiều region</td><td>Anycast, health check, chuyển traffic ngay. Bẫy: Cloud DNS round-robin (phụ thuộc TTL/cache).</td></tr>
+<tr><td>Database MySQL cần failover tự động trong region khi mất zone</td><td>Cloud SQL HA (regional)</td><td>Standby đồng bộ, failover tự động. Bẫy: read replica (async, phải promote).</td></tr>
+<tr><td>Dữ liệu object phải có ở hai region với RPO 15 phút</td><td>Dual-region bucket + turbo replication</td><td>RPO 15 phút được cam kết. Bẫy: multi-region mặc định (mục tiêu 12 giờ cho 100%).</td></tr>
+<tr><td>Chi phí DR thấp nhất, RTO 24 giờ chấp nhận được</td><td>Cold: snapshot/backup cross-region + Terraform dựng lại</td><td>Không chạy gì thường trực. Bẫy: warm/hot tốn kém hơn cần thiết.</td></tr>
+<tr><td>Backup phải chống ransomware, kể cả admin project không xóa được</td><td>Backup and DR Service với backup vault có enforced retention</td><td>Bất biến, tách khỏi project nguồn. Bẫy: snapshot thường trong cùng project.</td></tr>
+<tr><td>Hệ thống thanh toán toàn cầu yêu cầu RPO 0 khi mất region</td><td>Spanner multi-region</td><td>Replication đồng bộ. Bẫy: Cloud SQL cross-region replica (async, có thể mất giao dịch).</td></tr>
+<tr><td>GKE cluster quan trọng, control plane không được gián đoạn khi nâng cấp/mất zone</td><td>Regional GKE cluster</td><td>Control plane nhiều replica ở nhiều zone. Bẫy: zonal cluster với node pool nhiều zone (control plane vẫn zonal).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ha-dr" class="exam-tips"><h3 id="exam-tips-ha-dr">Tóm tắt</h3><div class="body">
+<ul><li>HA: regional MIG, regional GKE, Cloud SQL HA (standby đồng bộ), regional disk; global LB anycast cho failover region không phụ thuộc DNS.</li>
+<li>DR: cold / warm / hot; RPO ↔ replication/backup, RTO ↔ mức chạy sẵn + tự động hóa.</li>
+<li>Cloud Storage: default replication mục tiêu 12 giờ (99,9% trong 1 giờ); turbo replication dual-region RPO 15 phút.</li>
+<li>RPO 0 khi mất region: Spanner multi-region. Async: Cloud SQL/AlloyDB cross-region replica.</li>
+<li>Backup and DR Service + backup vault (WORM, enforced retention) cho yêu cầu chống ransomware; PITR cho database managed.</li>
+<li>Kiểm tra quota ở region DR và diễn tập failover/failback định kỳ.</li></ul>
+</div></aside>

@@ -1,0 +1,148 @@
+<details class="topic" data-track="Loại zone, record &amp; split-horizon">
+<summary><span class="t-title">Loại zone, record &amp; split-horizon</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại zone</th><th scope="col">Phạm vi</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Public zone</td><td>Internet</td><td>Domain public; Cloud DNS là authoritative (SLA 100%).</td></tr>
+<tr><td>Private zone</td><td>Các VPC được authorize</td><td>Tên nội bộ (<code>corp.internal</code>, <code>gcp.example.com</code>), override domain public.</td></tr>
+<tr><td>Forwarding zone</td><td>VPC được authorize</td><td>Chuyển query một domain tới DNS server khác (on-prem, AD).</td></tr>
+<tr><td>Peering zone</td><td>VPC consumer</td><td>Dùng thứ tự phân giải của VPC producer cho một namespace.</td></tr>
+<tr><td>Managed reverse lookup zone</td><td>VPC</td><td>PTR cho IP nội bộ trỏ về dữ liệu Compute Engine.</td></tr>
+<tr><td>Response policy</td><td>VPC (mỗi VPC tối đa 1)</td><td>Ghi đè câu trả lời theo tên (kiểu RPZ): local data, bypass.</td></tr>
+<tr><td>Service Directory zone</td><td>VPC</td><td>Phân giải tên service đăng ký trong Service Directory.</td></tr>
+</tbody></table></div>
+<h3>Split-horizon</h3>
+<ul>
+<li>Cùng tên <code>app.example.com</code>: public zone trả IP public, private zone (cùng tên domain) trả IP nội bộ cho VM trong VPC được authorize.</li>
+<li>Bẫy: record có trong public zone nhưng không có trong private zone cùng tên → VM trong VPC nhận <strong>NXDOMAIN</strong> (private zone che toàn bộ namespace).</li>
+<li>Private zone được phép trùng tên với public zone; hai public zone không thể trùng trên cùng nhóm name server.</li>
+</ul>
+<h3>Compute Engine internal DNS</h3>
+<ul>
+<li>VM hỏi metadata server <code>169.254.169.254</code>; tên zonal <code>VM.ZONE.c.PROJECT.internal</code>.</li>
+<li>Không phân giải qua VPC peering → dùng peering zone hoặc gắn private zone cho nhiều VPC.</li>
+</ul>
+<pre><code class="language-bash">gcloud dns managed-zones create corp-private \
+    --dns-name="gcp.example.com." --visibility=private \
+    --networks=prod-vpc,dev-vpc --description="Private zone"
+gcloud dns record-sets create db.gcp.example.com. --zone=corp-private \
+    --type=A --ttl=300 --rrdatas=10.16.4.10</code></pre>
+</div>
+</details>
+<details class="topic" data-track="DNS hybrid: forwarding, server policy &amp; peering">
+<summary><span class="t-title">DNS hybrid: forwarding, server policy &amp; peering</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiều</th><th scope="col">Cơ chế</th><th scope="col">Chi tiết</th></tr></thead><tbody>
+<tr><td>GCP → on-prem (một domain)</td><td>Forwarding zone</td><td>Query nguồn từ <strong>35.199.192.0/19</strong>; on-prem phải route ngược dải này qua VPN/Interconnect (Cloud Router quảng bá) và firewall on-prem cho phép.</td></tr>
+<tr><td>GCP → on-prem (mọi query)</td><td>Outbound server policy (alternative name servers)</td><td>VM gửi toàn bộ query tới DNS chỉ định; vô hiệu nhiều tính năng Cloud DNS (private zone…) → hiếm khi là đáp án tốt.</td></tr>
+<tr><td>On-prem → GCP</td><td>Inbound server policy</td><td>Cloud DNS cấp <em>inbound entry point</em> là IP nội bộ trong mỗi subnet; DNS on-prem forward (conditional forwarder) tới IP đó qua VPN/Interconnect/Router appliance.</td></tr>
+<tr><td>VPC ↔ VPC</td><td>DNS peering zone</td><td>Consumer dùng namespace của producer; một chiều; chỉ một bước transitive (tối đa 3 VPC). Không cần VPC peering.</td></tr>
+<tr><td>Shared VPC</td><td>Cross-project binding</td><td>Service project sở hữu zone, bind vào VPC của host project; IAM tách theo project.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Target forwarding: <strong>standard routing</strong> (RFC 1918 đi qua VPC, IP khác đi Internet) vs <strong>private routing</strong> (luôn qua VPC, kể cả IP public của DNS on-prem).</li>
+<li>Inbound entry point không truy cập được qua VPC peering/NCC → đặt policy ở VPC nhận kết nối hybrid và dùng DNS peering cho VPC khác.</li>
+<li>Mẫu hub-and-spoke DNS: forwarding zone + inbound policy ở <strong>hub VPC</strong> (nơi có Interconnect); spoke dùng peering zone trỏ về hub.</li>
+<li>Response forwarding zone được cache tối đa 60 giây hoặc TTL (cái nào ngắn hơn).</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">          on-prem DNS (corp.example.com)
+             ▲ forward (src 35.199.192.0/19)      │ conditional forwarder gcp.example.com
+             │                                    ▼
+Hub VPC: forwarding zone corp.example.com   inbound policy (10.16.0.2, 10.17.0.2)
+         private zone gcp.example.com ◄── DNS peering ── Spoke VPC A, Spoke VPC B</code></pre>
+<pre><code class="language-bash">gcloud dns managed-zones create to-onprem --visibility=private \
+    --dns-name="corp.example.com." --networks=hub-vpc \
+    --forwarding-targets=192.168.10.53,192.168.20.53 \
+    --private-forwarding-targets=192.168.10.53 \
+    --description="Forward to on-prem"
+gcloud dns policies create inbound-pol --networks=hub-vpc \
+    --enable-inbound-forwarding --enable-logging --description="Inbound"
+gcloud dns managed-zones create peer-to-hub --visibility=private \
+    --dns-name="corp.example.com." --networks=spoke-a-vpc \
+    --target-network=hub-vpc --target-project=net-prj --description="Peering"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Routing policy, DNSSEC, response policy &amp; migrate">
+<summary><span class="t-title">Routing policy, DNSSEC, response policy &amp; migrate</span></summary>
+<div class="body">
+<h3>Routing policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Weighted round robin (WRR)</td><td>Chia câu trả lời theo trọng số.</td></tr>
+<tr><td>Geolocation</td><td>Trả theo vị trí nguồn query; không khớp → vùng gần nhất. <strong>Geofencing</strong>: không failover sang vùng khác dù mọi endpoint của vùng lỗi.</td></tr>
+<tr><td>Failover (primary/backup)</td><td>Trả tập active; khi mọi endpoint active unhealthy → backup. <em>Trickle traffic</em> (0–1) gửi một phần sang backup để kiểm chứng.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Health check: <strong>private zone</strong> chỉ cho internal LB (internal ALB regional/cross-region, internal passthrough NLB…, cần global access); <strong>public zone</strong> cho external endpoint (IP:port public, kể cả on-prem).</li>
+<li>Use case: failover giữa hai internal LB ở hai region cho client on-prem.</li>
+</ul>
+<h3>DNSSEC</h3>
+<ul>
+<li>Bật trên public zone (Cloud DNS quản lý KSK/ZSK); sau đó thêm <strong>DS record</strong> tại registrar — thiếu bước này chuỗi tin cậy không hoàn chỉnh.</li>
+<li>Khi chuyển zone có DNSSEC giữa provider: chuyển tiếp cẩn thận (tắt DNSSEC ở registrar trước hoặc dùng quy trình chuyển key) để tránh validation failure.</li>
+</ul>
+<h3>Response policy</h3>
+<ul>
+<li>Rule <code>local-data</code> ghi đè câu trả lời cho tên cụ thể hoặc wildcard; rule <code>bypass</code> để miễn trừ.</li>
+<li>Ví dụ: <code>*.googleapis.com</code> → restricted VIP nhưng bypass vài tên; chặn domain độc hại bằng cách trả về IP sinkhole.</li>
+</ul>
+<h3>Migrate sang Cloud DNS</h3>
+<ol>
+<li>Tạo managed zone, import record (<code>gcloud dns record-sets import</code> từ file zone BIND hoặc YAML).</li>
+<li>Giảm TTL ở provider cũ trước khi chuyển.</li>
+<li>Kiểm tra bằng cách query trực tiếp name server Cloud DNS.</li>
+<li>Cập nhật NS record tại registrar; giữ provider cũ đến khi TTL NS hết hạn.</li>
+</ol>
+<h3>Logging &amp; GKE</h3>
+<ul>
+<li>DNS query logging bật qua DNS server policy (<code>--enable-logging</code>) cho private zone/VPC; xem trong Cloud Logging.</li>
+<li>GKE: Cloud DNS for GKE (cluster / additive VPC / VPC scope) và external-dns operator ghi record vào zone Cloud DNS (xem section Mạng GKE).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Thứ tự phân giải &amp; troubleshoot">
+<summary><span class="t-title">Thứ tự phân giải &amp; troubleshoot</span></summary>
+<div class="body">
+<div class="flow"><div class="node">VM hỏi 169.254.169.254 (metadata server)</div>
+<div class="arrow">↓ có outbound server policy với alternative name servers?</div>
+<div class="node">Có → gửi mọi query tới name server chỉ định (trừ ngoại lệ GKE)</div>
+<div class="arrow">↓ không</div>
+<div class="node">Response policy khớp → trả local data</div>
+<div class="arrow">↓</div>
+<div class="node">Zone authorize cho VPC khớp tên dài nhất: private / forwarding / peering zone</div>
+<div class="arrow">↓ không khớp</div>
+<div class="node">Compute Engine internal DNS (*.internal)</div>
+<div class="arrow">↓</div>
+<div class="node">Phân giải public trên Internet</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân thường gặp</th></tr></thead><tbody>
+<tr><td>Forwarding zone tới on-prem timeout</td><td>On-prem không route/không cho phép 35.199.192.0/19; Cloud Router chưa quảng bá dải này.</td></tr>
+<tr><td>On-prem không phân giải được private zone</td><td>Chưa có inbound server policy, hoặc forward tới entry point ở VPC peer (không hỗ trợ).</td></tr>
+<tr><td>VM ở service project không thấy zone</td><td>Zone chưa authorize VPC host / chưa dùng cross-project binding.</td></tr>
+<tr><td>NXDOMAIN cho tên public sau khi tạo private zone cùng domain</td><td>Split-horizon che namespace — thêm record vào private zone hoặc đổi tên zone hẹp hơn.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>VM cần phân giải <code>corp.example.com</code> do AD on-prem quản lý</td><td>Forwarding zone tới DNS on-prem + route 35.199.192.0/19 về VPC</td><td>Outbound server policy chuyển <em>mọi</em> query, mất private zone.</td></tr>
+<tr><td>Server on-prem cần phân giải private zone trong GCP</td><td>Inbound server policy, conditional forwarder on-prem tới entry point</td><td>Không thể query trực tiếp 169.254.169.254 từ on-prem.</td></tr>
+<tr><td>20 spoke VPC cần cùng hành vi DNS hybrid như hub</td><td>DNS peering zone từ spoke tới hub</td><td>Lặp forwarding zone ở mỗi spoke tốn công; entry point không đi qua peering.</td></tr>
+<tr><td>Shared VPC, đội app muốn tự quản zone của mình</td><td>Cross-project binding zone ở service project vào VPC host</td><td>Bẫy: cấp quyền DNS admin trên host project.</td></tr>
+<tr><td>Client on-prem cần failover tự động giữa hai internal ALB ở hai region</td><td>Private zone + routing policy failover có health check internal LB</td><td>Health check private zone chỉ cho internal LB.</td></tr>
+<tr><td>Domain public cần chống giả mạo câu trả lời DNS</td><td>Bật DNSSEC trên public zone và thêm DS record tại registrar</td><td>Quên DS record là lỗi kinh điển.</td></tr>
+<tr><td>Ép mọi <code>*.googleapis.com</code> về restricted VIP, trừ một tên</td><td>Response policy: local data wildcard + bypass rule</td><td>Tên khớp chính xác thắng wildcard.</td></tr>
+<tr><td>Chuyển DNS từ nhà cung cấp khác không downtime</td><td>Import record, hạ TTL, kiểm tra, đổi NS tại registrar</td><td>Đổi NS trước khi import làm mất record.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-dns" class="exam-tips"><h3 id="exam-tips-cloud-dns">Tóm tắt</h3><div class="body">
+<ul>
+<li>Zone: public, private, forwarding, peering, reverse, response policy, Service Directory.</li>
+<li>Split-horizon: private zone che toàn bộ namespace cùng tên.</li>
+<li>Outbound: forwarding zone (src 35.199.192.0/19, standard vs private routing); alternative name servers = mọi query.</li>
+<li>Inbound: server policy tạo entry point mỗi subnet; không qua peering/NCC.</li>
+<li>DNS peering: một chiều, transitive một bước; cross-project binding cho Shared VPC.</li>
+<li>Routing policy: WRR, geolocation (geofencing), failover (trickle); health check private zone = internal LB.</li>
+<li>DNSSEC: bật zone + DS record tại registrar. Migrate: import, hạ TTL, đổi NS.</li>
+</ul>
+</div></aside>

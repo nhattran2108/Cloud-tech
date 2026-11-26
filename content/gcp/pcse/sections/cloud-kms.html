@@ -1,0 +1,146 @@
+<details class="topic" data-track="Chọn phương án mã hóa at rest">
+<summary><span class="t-title">Chọn phương án mã hóa at rest</span></summary>
+<div class="body">
+<h3>Mặc định của Google</h3>
+<p>Mọi dữ liệu at rest được mã hóa mặc định bằng AES-256 theo mô hình envelope (DEK mã hóa dữ liệu, KEK mã hóa DEK, KEK nằm trong hệ thống quản lý key nội bộ của Google). Không cần cấu hình, không tốn phí, nhưng bạn không kiểm soát key.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương án</th><th scope="col">Ai giữ key</th><th scope="col">Dùng khi</th><th scope="col">Đánh đổi</th></tr></thead><tbody>
+<tr><td>Google default encryption</td><td>Google</td><td>Không có yêu cầu đặc biệt</td><td>Không kiểm soát vòng đời, không audit việc dùng key</td></tr>
+<tr><td>CMEK (Cloud KMS: SOFTWARE/HSM)</td><td>Bạn quản lý trong Cloud KMS; dịch vụ Google dùng key qua service agent</td><td>Cần quản rotation, disable/destroy (crypto-shredding), audit, separation of duties</td><td>Chi phí key và thao tác; dịch vụ phải hỗ trợ CMEK</td></tr>
+<tr><td>Cloud EKM (EXTERNAL / EXTERNAL_VPC)</td><td>Key manager bên ngoài Google (đối tác)</td><td>Quy định: key không bao giờ nằm ở nhà cung cấp cloud, cần quyền từ chối truy cập</td><td>Phụ thuộc availability/latency hệ thống ngoài; không phải dịch vụ nào cũng hỗ trợ</td></tr>
+<tr><td>CSEK (customer-supplied)</td><td>Bạn cung cấp raw AES-256 key trong mỗi request</td><td>Chỉ <strong>Cloud Storage</strong> và <strong>Compute Engine</strong> (disk/image/snapshot)</td><td>Google không lưu key; mất key = mất dữ liệu; quản lý phức tạp</td></tr>
+<tr><td>Client-side encryption (Tink, có thể bọc key bằng Cloud KMS)</td><td>Ứng dụng</td><td>Google (kể cả dịch vụ lưu trữ) không được thấy plaintext</td><td>Mất khả năng query/xử lý phía server</td></tr></tbody></table></div>
+<h3>CMEK hoạt động thế nào</h3>
+<div class="flow"><div class="node">Tạo key trong project KMS riêng (tách khỏi project dữ liệu)</div>
+<div class="arrow">↓</div>
+<div class="node">Cấp <code>roles/cloudkms.cryptoKeyEncrypterDecrypter</code> cho <strong>service agent</strong> của dịch vụ (ví dụ <code>service-PROJECT_NUMBER@gs-project-accounts.iam.gserviceaccount.com</code> cho Cloud Storage)</div>
+<div class="arrow">↓</div>
+<div class="node">Tạo resource (bucket, dataset, disk...) chỉ định key; key phải cùng location (hoặc tương thích) với resource</div>
+<div class="arrow">↓</div>
+<div class="node">Dịch vụ wrap/unwrap DEK bằng CMEK; mỗi lần dùng key được ghi audit log của Cloud KMS</div></div>
+<pre><code class="language-bash">gcloud kms keyrings create data-ring --location=asia-southeast1 --project=kms-prod
+gcloud kms keys create bucket-key --keyring=data-ring --location=asia-southeast1 \
+  --purpose=encryption --protection-level=hsm \
+  --rotation-period=90d --next-rotation-time=2026-12-01T00:00:00Z --project=kms-prod
+gcloud storage service-agent --project=app-prod --authorize-cmek=\
+projects/kms-prod/locations/asia-southeast1/keyRings/data-ring/cryptoKeys/bucket-key
+gcloud storage buckets create gs://app-prod-data --location=asia-southeast1 \
+  --default-encryption-key=projects/kms-prod/locations/asia-southeast1/keyRings/data-ring/cryptoKeys/bucket-key</code></pre>
+<ul><li>Bắt buộc CMEK: org policy <code>gcp.restrictNonCmekServices</code> (liệt kê dịch vụ phải dùng CMEK) + <code>gcp.restrictCmekCryptoKeyProjects</code> (chỉ dùng key từ project KMS được duyệt).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cloud KMS: cấu trúc, protection level và Autokey">
+<summary><span class="t-title">Cloud KMS: cấu trúc, protection level và Autokey</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Project (kms-prod) → Location (asia-southeast1 | global | multi-region) → Key ring → Key → Key version (primary)
+Key ring và key KHÔNG xóa được (chỉ destroy key version) → đặt tên cẩn thận.
+Purpose: ENCRYPT_DECRYPT (symmetric) | ASYMMETRIC_SIGN | ASYMMETRIC_DECRYPT | MAC | RAW_ENCRYPT_DECRYPT</code></pre>
+<h3>Protection level</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Level</th><th scope="col">Key ở đâu</th><th scope="col">Chứng nhận / ghi chú</th></tr></thead><tbody>
+<tr><td>SOFTWARE</td><td>Phần mềm Cloud KMS (module BoringCrypto)</td><td>FIPS 140-3 Level 1; rẻ nhất</td></tr>
+<tr><td>HSM (Cloud HSM multi-tenant)</td><td>HSM do Google vận hành</td><td>FIPS 140-2 Level 3; có attestation chứng minh key sinh trong HSM</td></tr>
+<tr><td>HSM_SINGLE_TENANT</td><td>Phân vùng HSM dành riêng, bạn quản trị instance</td><td>Cô lập mật mã khỏi khách hàng khác; chi phí cao hơn</td></tr>
+<tr><td>EXTERNAL</td><td>Key manager ngoài, kết nối qua internet</td><td>Cloud EKM; không có ở location <code>global</code></td></tr>
+<tr><td>EXTERNAL_VPC</td><td>Key manager ngoài, kết nối qua VPC (Interconnect/VPN)</td><td>Availability tốt hơn EXTERNAL; không có ở multi-region</td></tr></tbody></table></div>
+<p>Phần mềm vs phần cứng: chọn HSM khi quy định yêu cầu key được tạo và dùng trong HSM đạt FIPS 140-2 Level 3 (PCI DSS, một số chuẩn tài chính); API giống hệt nên không phải đổi code.</p>
+<h3>IAM và tách nhiệm vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Quyền</th></tr></thead><tbody>
+<tr><td><code>roles/cloudkms.admin</code></td><td>Tạo/quản lý key, IAM, rotation, destroy — <strong>không</strong> encrypt/decrypt</td></tr>
+<tr><td><code>roles/cloudkms.cryptoKeyEncrypterDecrypter</code></td><td>Encrypt/Decrypt (cấp cho service agent, SA ứng dụng) trên từng key</td></tr>
+<tr><td><code>roles/cloudkms.signerVerifier</code></td><td>Ký/xác minh bằng key asymmetric</td></tr>
+<tr><td><code>roles/cloudkms.viewer</code></td><td>Xem metadata</td></tr></tbody></table></div>
+<h3>Cloud KMS Autokey</h3>
+<ul><li>Tự động tạo key ring/key CMEK khi developer tạo resource (dịch vụ hỗ trợ), đặt key cùng location, cấp quyền cho service agent.</li>
+<li>Bật trên folder với một <strong>key project</strong> riêng (hoặc lưu key trong cùng project).</li>
+<li>Key sinh ra: protection level HSM, AES-256-GCM, rotation mặc định 1 năm (admin chỉnh được), không export.</li>
+<li>Developer chỉ có quyền yêu cầu key, không xem/quản lý key; KMS admin không có quyền encrypt/decrypt → separation of duties sẵn.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Rotation, revocation, destroy và import">
+<summary><span class="t-title">Rotation, revocation, destroy và import</span></summary>
+<div class="body">
+<h3>Rotation</h3>
+<ul><li>Symmetric key: automatic rotation theo <code>rotation-period</code> → tạo version mới làm <strong>primary</strong>; dữ liệu mới dùng version mới, dữ liệu cũ vẫn giải mã được bằng version cũ (phải giữ version cũ enabled).</li>
+<li>Rotation <strong>không</strong> tự mã hóa lại dữ liệu cũ; muốn dữ liệu cũ dùng version mới → re-encrypt (ví dụ ghi lại object, rewrite).</li>
+<li>Asymmetric key: không auto rotation — tạo version mới thủ công và cập nhật ứng dụng.</li>
+<li>Key EXTERNAL: rotation thực hiện ở key manager bên ngoài theo hướng dẫn đối tác.</li></ul>
+<h3>Trạng thái key version</h3>
+<div class="flow flow-h"><span class="node">ENABLED</span><span class="arrow">→</span><span class="node">DISABLED (đảo ngược được)</span><span class="arrow">→</span><span class="node">DESTROY_SCHEDULED (restore được)</span><span class="arrow">→</span><span class="node">DESTROYED (vĩnh viễn)</span></div>
+<ul><li><strong>Revocation</strong>: disable key version → dịch vụ dùng CMEK không giải mã được dữ liệu dùng version đó (hành vi cụ thể và độ trễ tùy dịch vụ). Có thể enable lại.</li>
+<li><strong>Destroy</strong>: thời gian scheduled for destruction mặc định 30 ngày, đặt được 24 giờ – 120 ngày khi tạo key (key chỉ dùng import có thể 0); không đổi sau khi tạo; restore trong thời gian chờ.</li>
+<li>Destroy = <strong>crypto-shredding</strong>: dữ liệu mã hóa bằng version đó không thể khôi phục.</li></ul>
+<h3>Import key (BYOK)</h3>
+<div class="flow"><div class="node">Tạo import job (phương thức wrapping, protection level SOFTWARE hoặc HSM)</div>
+<div class="arrow">↓</div>
+<div class="node">Wrap key material của bạn bằng public key của import job (on-prem HSM / gcloud)</div>
+<div class="arrow">↓</div>
+<div class="node">Import thành key version mới của key (có thể đặt làm primary); key có thể tạo "import-only" để không bao giờ sinh material trong KMS</div></div>
+<ul><li>Dùng khi: phải chứng minh nguồn gốc key, giữ bản sao ngoài cloud, cùng key ở nhiều nơi.</li>
+<li>Bạn chịu trách nhiệm bảo quản bản gốc; nếu cần key không bao giờ nằm trong Google → EKM, không phải import.</li></ul>
+<pre><code class="language-bash">gcloud kms keys versions disable 3 --key=bucket-key --keyring=data-ring --location=asia-southeast1
+gcloud kms keys versions destroy 3 --key=bucket-key --keyring=data-ring --location=asia-southeast1
+gcloud kms keys versions restore 3 --key=bucket-key --keyring=data-ring --location=asia-southeast1</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cloud EKM và Key Access Justifications">
+<summary><span class="t-title">Cloud EKM và Key Access Justifications</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Dịch vụ Google (BigQuery, Compute...) ──► Cloud KMS (key EXTERNAL / EXTERNAL_VPC, chỉ là tham chiếu)
+                                              │ request wrap/unwrap + justification (KAJ)
+                                              ▼
+                              External key manager của đối tác (on-prem hoặc cloud khác)
+                              → quyết định cho/không theo policy, lý do truy cập</code></pre>
+<ul><li>Key material không bao giờ ở Google; Google không truy cập được key. Ngắt quyền ở EKM = dữ liệu không đọc được (kiểm soát tối đa).</li>
+<li>Rủi ro: EKM lỗi hoặc mất kết nối → dịch vụ Google không giải mã được → ứng dụng ngừng; cần thiết kế HA cho EKM, ưu tiên EXTERNAL_VPC.</li>
+<li>Chuyển EXTERNAL sang EXTERNAL_VPC không cần mã hóa lại dữ liệu.</li>
+<li><strong>Key Access Justifications (KAJ)</strong>: mỗi request tới key EKM (và một số key Cloud HSM trong Assured Workloads) kèm lý do (ví dụ customer-initiated access, Google-initiated support, system operation); policy bên ngoài có thể từ chối theo lý do. Thường đi cùng Assured Workloads (Sovereign Controls).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Chọn</th></tr></thead><tbody>
+<tr><td>Kiểm soát rotation và vô hiệu hóa key</td><td>CMEK (SOFTWARE)</td></tr>
+<tr><td>+ key trong HSM FIPS 140-2 Level 3</td><td>CMEK (HSM)</td></tr>
+<tr><td>+ HSM không chia sẻ với khách hàng khác</td><td>HSM_SINGLE_TENANT</td></tr>
+<tr><td>Key phải ở ngoài Google, có quyền từ chối theo lý do truy cập</td><td>Cloud EKM + Key Access Justifications</td></tr></tbody></table></div>
+<p>So với AWS: CMEK ≈ customer managed key trong KMS; Cloud HSM (protection level HSM) ≈ KMS mặc định (đã dùng HSM) hoặc custom key store; EKM ≈ External Key Store (XKS); CSEK ≈ SSE-C.</p>
+</div>
+</details>
+<details class="topic" data-track="Mã hóa in transit và in use (Confidential Computing)">
+<summary><span class="t-title">Mã hóa in transit và in use (Confidential Computing)</span></summary>
+<div class="body">
+<h3>In transit</h3>
+<ul><li>Google mã hóa traffic từ người dùng tới Google Front End (TLS) và giữa các dịch vụ Google (ALTS); traffic giữa VM được mã hóa khi rời ranh giới vật lý do Google kiểm soát.</li>
+<li>Phần bạn chịu trách nhiệm: TLS giữa client và ứng dụng, giữa các tầng (mTLS bằng Cloud Service Mesh/CA Service), kết nối hybrid (HA VPN, MACsec), kết nối DB (SSL bắt buộc, Cloud SQL Auth Proxy).</li>
+<li>SSL policy để ép phiên bản TLS tối thiểu ở load balancer.</li></ul>
+<h3>In use: Confidential Computing</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Mục đích</th></tr></thead><tbody>
+<tr><td>Confidential VM</td><td>Bộ nhớ VM mã hóa bằng key trong phần cứng (AMD SEV, SEV-SNP, Intel TDX); hypervisor/host không đọc được; có attestation; GPU hỗ trợ trên một số machine type</td></tr>
+<tr><td>Confidential GKE Nodes</td><td>Node GKE là Confidential VM</td></tr>
+<tr><td>Confidential Space</td><td>Nhiều bên chia sẻ dữ liệu để phân tích/huấn luyện chung mà không bên nào thấy dữ liệu bên kia; workload được attest trước khi nhận key (qua workload identity pool)</td></tr>
+<tr><td>Confidential VM trong Dataflow, Dataproc, Workbench</td><td>Xử lý dữ liệu nhạy cảm với bộ nhớ được mã hóa</td></tr></tbody></table></div>
+<ul><li>Không cần sửa ứng dụng với Confidential VM; chọn machine type/CPU platform hỗ trợ.</li>
+<li>Enforce: org policy <code>compute.restrictNonConfidentialComputing</code> chặn tạo VM không confidential cho dịch vụ liệt kê.</li>
+<li>Kết hợp: CMEK (at rest) + TLS (in transit) + Confidential Computing (in use) = bảo vệ dữ liệu cả ba trạng thái.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cần tự quản rotation và có thể vô hiệu hóa ngay dữ liệu BigQuery</td><td>CMEK trên dataset, disable key version khi cần</td><td>Default encryption không cho bạn điều khiển key.</td></tr>
+<tr><td>Quy định: key không được lưu ở nhà cung cấp cloud</td><td>Cloud EKM (ưu tiên EXTERNAL_VPC) + KAJ</td><td>Import key thì material vẫn nằm trong Cloud KMS.</td></tr>
+<tr><td>Phải chứng minh key sinh trong HSM FIPS 140-2 Level 3</td><td>Protection level HSM, dùng attestation</td><td>SOFTWARE chỉ FIPS 140-3 Level 1.</td></tr>
+<tr><td>Đảm bảo không ai tạo bucket/disk không dùng CMEK</td><td><code>gcp.restrictNonCmekServices</code> + <code>gcp.restrictCmekCryptoKeyProjects</code></td><td>Hướng dẫn nội bộ không enforce được.</td></tr>
+<tr><td>Hàng trăm project, developer không nên tự tạo key thủ công</td><td>Cloud KMS Autokey trên folder với key project</td><td>Cấp cloudkms.admin cho developer vi phạm separation of duties.</td></tr>
+<tr><td>Tạo bucket CMEK báo lỗi permission dù user là Owner</td><td>Cấp cryptoKeyEncrypterDecrypter cho service agent của Cloud Storage</td><td>Quyền của user không quyết định — dịch vụ dùng service agent.</td></tr>
+<tr><td>Đã bật rotation 90 ngày, auditor hỏi dữ liệu cũ có dùng key mới không</td><td>Không — cần re-encrypt nếu muốn</td><td>Rotation chỉ ảnh hưởng dữ liệu mới.</td></tr>
+<tr><td>Xóa vĩnh viễn dữ liệu của khách hàng rời đi, kể cả trong backup</td><td>Crypto-shredding: destroy key version dùng riêng cho khách hàng đó</td><td>Xóa object không xử lý được bản sao/backup.</td></tr>
+<tr><td>Lỡ tay destroy key version hôm qua</td><td>Restore trong thời gian scheduled for destruction (mặc định 30 ngày)</td><td>Sau khi DESTROYED thì không khôi phục được.</td></tr>
+<tr><td>Hai bệnh viện cùng huấn luyện mô hình mà không chia sẻ dữ liệu thô cho nhau</td><td>Confidential Space</td><td>Confidential VM một mình không giải quyết tin cậy giữa nhiều bên.</td></tr>
+<tr><td>Yêu cầu mã hóa disk VM với key do khách hàng cung cấp mỗi lần khởi động, Google không lưu</td><td>CSEK</td><td>Chỉ hỗ trợ Compute Engine và Cloud Storage.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-kms" class="exam-tips"><h3 id="exam-tips-cloud-kms">Tóm tắt</h3><div class="body">
+<ul><li>Default (Google giữ) → CMEK (bạn quản trong KMS) → EKM (key ngoài Google, KAJ) ; CSEK chỉ GCS/GCE; client-side khi Google không được thấy plaintext.</li>
+<li>CMEK: key project riêng, cấp EncrypterDecrypter cho service agent; enforce bằng restrictNonCmekServices.</li>
+<li>Protection level: SOFTWARE (FIPS 140-3 L1), HSM (FIPS 140-2 L3), HSM_SINGLE_TENANT, EXTERNAL, EXTERNAL_VPC.</li>
+<li>Rotation tạo primary mới, không re-encrypt dữ liệu cũ; asymmetric xoay thủ công.</li>
+<li>Disable = thu hồi đảo ngược được; destroy mặc định chờ 30 ngày (24h–120 ngày), restore được trước khi DESTROYED.</li>
+<li>Autokey: HSM key, rotation 1 năm, tạo theo yêu cầu. Confidential VM (SEV/SEV-SNP/TDX), Confidential Space cho nhiều bên.</li></ul>
+</div></aside>

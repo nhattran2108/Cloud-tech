@@ -1,0 +1,158 @@
+<details class="topic" data-track="Hardened AMI và container image">
+<summary><span class="t-title">Hardened AMI và container image</span></summary>
+<div class="body">
+<h3>Golden AMI pipeline</h3>
+<pre class="flow-diagram"><code class="language-text">EC2 Image Builder pipeline (lịch hoặc khi base image cập nhật)
+├── Recipe: base AMI + components (cài agent SSM/CloudWatch, hardening CIS/STIG, gỡ dịch vụ thừa)
+├── Test components (kiểm tra cấu hình)
+├── Quét lỗ hổng bằng Amazon Inspector trong pipeline → fail nếu có CVE nghiêm trọng
+├── Distribution: copy sang Region/account khác, mã hóa EBS bằng CMK, share qua Organizations/OU
+└── Lifecycle policy: deprecate/xóa AMI cũ</code></pre>
+<ul><li>Image Builder dùng IAM instance profile cho build instance; output AMI có thể gắn launch template.</li>
+<li><strong>Allowed AMIs</strong> (account setting, ép bằng declarative policy): chỉ cho launch AMI từ provider/account được phép.</li>
+<li><strong>AMI Block Public Access</strong>: chặn chia sẻ AMI công khai.</li>
+<li>Dùng SSM Parameter Store lưu ID golden AMI mới nhất; launch template tham chiếu parameter.</li></ul>
+<h3>Container image</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểm soát</th><th scope="col">Cách làm</th></tr></thead><tbody>
+<tr><td>Base image tối giản</td><td>Distroless/minimal, chạy non-root, không chứa secret</td></tr>
+<tr><td>Quét</td><td>ECR basic scanning (on push/thủ công, OS packages) hoặc enhanced scanning (Inspector: liên tục, OS + ngôn ngữ lập trình, quét lại khi có CVE mới)</td></tr>
+<tr><td>Bất biến</td><td>ECR tag immutability; triển khai theo digest</td></tr>
+<tr><td>Ký và xác minh</td><td>AWS Signer (Notation) ký image; admission controller trên EKS xác minh chữ ký trước khi chạy</td></tr>
+<tr><td>Truy cập registry</td><td>ECR repository policy (cross-account pull), VPC endpoint (ecr.api, ecr.dkr + S3 gateway), mã hóa KMS</td></tr></tbody></table></div>
+<h3>Lambda</h3>
+<p>Code signing config (AWS Signer signing profile) với policy Enforce: từ chối deploy code không ký hoặc chữ ký không hợp lệ. Đây cũng là cơ chế "digital code signing" cho integrity (Skill 5.2.2).</p>
+</div>
+</details>
+<details class="topic" data-track="Danh tính của workload và IMDSv2">
+<summary><span class="t-title">Danh tính của workload và IMDSv2</span></summary>
+<div class="body">
+<h3>Role cho compute (Skill 3.2.2)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Compute</th><th scope="col">Cơ chế</th><th scope="col">Phân biệt</th></tr></thead><tbody>
+<tr><td>EC2</td><td>Instance profile chứa role; credential qua IMDS</td><td>Một role mỗi instance profile</td></tr>
+<tr><td>ECS</td><td>Task role (quyền của ứng dụng) vs task execution role (pull image ECR, đẩy log, lấy secret để inject)</td><td>Ứng dụng đọc S3 → task role; lỗi pull image/secret → execution role</td></tr>
+<tr><td>Lambda</td><td>Execution role (Lambda làm gì) vs resource-based policy (ai được invoke Lambda)</td><td>S3/SNS gọi Lambda → resource-based policy</td></tr>
+<tr><td>EKS pod</td><td>EKS Pod Identity (association cluster/namespace/service account → role, trust pods.eks.amazonaws.com) hoặc IRSA (OIDC provider, AssumeRoleWithWebIdentity)</td><td>Tránh để pod dùng role của node</td></tr>
+<tr><td>Service role</td><td>Role mà dịch vụ (CodeBuild, Glue...) assume để hành động thay bạn</td><td>Cần iam:PassRole để gán role cho dịch vụ</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Effect": "Allow",
+  "Action": "iam:PassRole",
+  "Resource": "arn:aws:iam::111122223333:role/app-*",
+  "Condition": { "StringEquals": { "iam:PassedToService": "ec2.amazonaws.com" } }
+}</code></pre>
+<h3>IMDSv2</h3>
+<ul><li>IMDSv2 dùng session token (PUT lấy token rồi GET với header) → giảm rủi ro SSRF và open proxy đánh cắp credential.</li>
+<li>Bắt buộc: <code>HttpTokens=required</code>. Container trên EC2 (bridge network) cần <code>HttpPutResponseHopLimit=2</code>; hop limit 1 ngăn container lấy credential của node.</li>
+<li>Ép toàn org: declarative policy "Instance Metadata Defaults" hoặc SCP deny <code>ec2:RunInstances</code> nếu <code>ec2:MetadataHttpTokens</code> khác "required"; Config rule ec2-imdsv2-check để phát hiện.</li>
+<li>Default Host Management Configuration của SSM yêu cầu IMDSv2.</li></ul>
+<h3>Chống dùng credential ngoài môi trường</h3>
+<pre><code class="language-json">{
+  "Effect": "Deny",
+  "Action": "*",
+  "Resource": "*",
+  "Condition": {
+    "StringNotEquals": { "aws:Ec2InstanceSourceVpc": "${aws:SourceVpc}" },
+    "Null": { "ec2:SourceInstanceARN": "false" },
+    "BoolIfExists": { "aws:ViaAWSService": "false" }
+  }
+}</code></pre>
+<p>Ý tưởng: credential của instance chỉ dùng được khi request đi qua VPC endpoint của chính VPC đó. Thực tế cần thêm ngoại lệ cho request không qua endpoint; đây là pattern data perimeter nâng cao — đề thường chỉ hỏi tên key <code>aws:Ec2InstanceSourceVpc</code> / <code>aws:Ec2InstanceSourcePrivateIPv4</code>.</p>
+</div>
+</details>
+<details class="topic" data-track="Quản lý lỗ hổng và patch">
+<summary><span class="t-title">Quản lý lỗ hổng và patch</span></summary>
+<div class="body">
+<h3>Amazon Inspector</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Cách quét</th></tr></thead><tbody>
+<tr><td>EC2</td><td>Agent-based (qua SSM Agent, managed instance) hoặc agentless (snapshot EBS) ở hybrid mode; CIS benchmark scan cho OS; network reachability findings</td></tr>
+<tr><td>ECR image</td><td>Enhanced scanning, liên tục (on push và khi có CVE mới)</td></tr>
+<tr><td>Lambda</td><td>Standard scanning (dependency) và code scanning (lỗi trong code: injection, hardcoded secret...)</td></tr>
+<tr><td>Code repository</td><td>Inspector Code Security: SAST, SCA, IaC cho GitHub/GitLab; chạy khi push/PR, trong CI/CD hoặc theo lịch</td></tr></tbody></table></div>
+<ul><li>Inspector risk score: điều chỉnh CVSS theo ngữ cảnh (có đường mạng ra internet không, có exploit không).</li>
+<li>Không tự patch; tự đóng finding khi đã khắc phục. Xuất SBOM, gửi finding sang EventBridge, Security Hub.</li>
+<li>Multi-account: delegated admin, auto-activate cho account mới.</li></ul>
+<h3>Patch tự động</h3>
+<div class="flow"><div class="node">Patch baseline (approval rules: severity, số ngày auto-approve; patch bị từ chối)</div>
+<div class="arrow">↓</div>
+<div class="node">Patch policy qua Quick Setup (toàn org) hoặc maintenance window + Run Command AWS-RunPatchBaseline</div>
+<div class="arrow">↓</div>
+<div class="node">Scan → Install (reboot theo cấu hình)</div>
+<div class="arrow">↓</div>
+<div class="node">Patch compliance → Config / Security Hub; Inspector xác nhận CVE đã hết</div></div>
+<ul><li>Điều kiện: SSM Agent, kết nối tới endpoint SSM (NAT hoặc VPC endpoints), quyền (instance profile với AmazonSSMManagedInstanceCore hoặc Default Host Management Configuration).</li>
+<li>Immutable infrastructure: thay vì patch tại chỗ, rebuild AMI bằng Image Builder rồi thay thế instance (ASG instance refresh).</li></ul>
+<h3>Bảo mật pipeline (Skill 3.2.6)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Vai trò</th></tr></thead><tbody>
+<tr><td>Amazon Q Developer</td><td>Security scan trong IDE/code review: phát hiện lỗ hổng, hardcoded secret, gợi ý sửa</td></tr>
+<tr><td>Inspector Code Security</td><td>SAST/SCA/IaC trên repository, gắn vào PR</td></tr>
+<tr><td>Amazon CodeGuru Security</td><td>[Ngừng hỗ trợ từ 20/11/2025] SAST; có trong exam guide nên vẫn có thể gặp tên</td></tr>
+<tr><td>cfn-lint, CloudFormation Guard</td><td>Kiểm tra template IaC trước deploy (xem section org-governance)</td></tr>
+<tr><td>ECR enhanced scanning</td><td>Chặn promote image có CVE critical</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Truy cập quản trị an toàn">
+<summary><span class="t-title">Truy cập quản trị an toàn</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Cổng inbound</th><th scope="col">Xác thực / audit</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>SSM Session Manager</td><td>Không cần</td><td>IAM policy (ssm:StartSession, điều kiện theo tag), session log ra S3/CloudWatch Logs, mã hóa KMS, CloudTrail</td><td>Port forwarding, không cần bastion/SSH key; private subnet cần VPC endpoints ssm, ssmmessages, ec2messages</td></tr>
+<tr><td>EC2 Instance Connect</td><td>22 từ dải IP dịch vụ (hoặc qua EIC Endpoint)</td><td>IAM (ec2-instance-connect:SendSSHPublicKey), key tạm sống 60 giây</td><td>Vẫn là SSH</td></tr>
+<tr><td>EC2 Instance Connect Endpoint</td><td>SG cho phép từ endpoint</td><td>IAM, CloudTrail</td><td>SSH/RDP tới instance private không cần public IP hay bastion</td></tr>
+<tr><td>Bastion host</td><td>22 từ IP admin</td><td>SSH key</td><td>Bề mặt tấn công lớn, tránh trong đáp án hiện đại</td></tr>
+<tr><td>EC2 Serial Console</td><td>Không</td><td>IAM, cần bật ở account</td><td>Khắc phục khi instance hỏng mạng/boot; có thể tắt toàn org bằng declarative policy</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Effect": "Allow",
+  "Action": "ssm:StartSession",
+  "Resource": "arn:aws:ec2:*:*:instance/*",
+  "Condition": { "StringEquals": { "aws:ResourceTag/Team": "${aws:PrincipalTag/Team}" } }
+}</code></pre>
+<p>Session Manager preferences: bật run-as user (không chạy bằng root), giới hạn thời gian idle, mã hóa session bằng KMS, bắt buộc ghi log (có thể chặn session nếu không ghi được log).</p>
+</div>
+</details>
+<details class="topic" data-track="EKS và guardrail cho ứng dụng GenAI">
+<summary><span class="t-title">EKS và guardrail cho ứng dụng GenAI</span></summary>
+<div class="body">
+<h3>Amazon EKS</h3>
+<ul><li>Xác thực vào cluster: <strong>access entries</strong> (khuyến nghị, quản lý bằng EKS API, gắn access policy) thay cho ConfigMap aws-auth.</li>
+<li>Endpoint API server: private hoặc public giới hạn CIDR.</li>
+<li>Kubernetes RBAC least privilege; Pod Security Standards (restricted) qua admission; NetworkPolicy cho east-west giữa pod; security group for pods.</li>
+<li>Dữ liệu Kubernetes API (kể cả Secrets) được envelope encryption mặc định với KMS cho cluster 1.28+ (AWS owned key hoặc customer managed key). Không áp dụng cho volume của node.</li>
+<li>Bật control plane audit log; GuardDuty EKS Protection + Runtime Monitoring; Inspector cho image.</li></ul>
+<h3>GenAI: OWASP Top 10 for LLM Applications (Skill 3.2.7)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rủi ro</th><th scope="col">Kiểm soát trên AWS</th></tr></thead><tbody>
+<tr><td>Prompt injection</td><td>Bedrock Guardrails content filter loại Prompt Attack; tag phần input của user để guardrail chỉ đánh giá phần đó</td></tr>
+<tr><td>Sensitive information disclosure</td><td>Guardrails sensitive information filter (block/mask PII, regex); phân quyền dữ liệu nguồn RAG; Macie quét dữ liệu huấn luyện/knowledge base trên S3</td></tr>
+<tr><td>Excessive agency</td><td>Role của agent/action group least privilege, xác nhận của người dùng cho hành động nhạy cảm</td></tr>
+<tr><td>Improper output handling</td><td>Xem output là dữ liệu không tin cậy: validate/encode trước khi thực thi hay hiển thị</td></tr>
+<tr><td>Misinformation / hallucination</td><td>Contextual grounding checks, Automated Reasoning checks</td></tr>
+<tr><td>Unbounded consumption</td><td>Quota, API Gateway throttling, WAF rate-based, giám sát chi phí; GuardDuty AI Protection phát hiện cost harvesting</td></tr>
+<tr><td>Supply chain / model poisoning</td><td>Chỉ dùng model được phép (SCP/IAM theo model ARN), kiểm soát dữ liệu fine-tune</td></tr></tbody></table></div>
+<ul><li>Bedrock Guardrails gồm: content filters, denied topics, word filters, sensitive information filters, contextual grounding, Automated Reasoning checks; dùng khi gọi model hoặc độc lập qua ApplyGuardrail API.</li>
+<li>Ép dùng guardrail: IAM condition key <code>bedrock:GuardrailIdentifier</code> trên InvokeModel; ở quy mô org có Bedrock policies trong Organizations.</li>
+<li>Truy cập riêng tư: VPC interface endpoint cho Bedrock; bật model invocation logging (S3/CloudWatch) để audit.</li>
+<li>Amazon Q Business: xác thực qua IAM Identity Center, tôn trọng ACL của nguồn dữ liệu, admin controls chặn chủ đề/từ.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Tạo AMI chuẩn CIS hàng tháng, quét lỗ hổng, phân phối cho mọi account</td><td>EC2 Image Builder pipeline + Inspector + distribution theo OU</td><td>Bẫy: script thủ công trên một instance rồi tạo AMI.</td></tr>
+<tr><td>Container ECS không pull được image, ứng dụng vẫn đọc S3 bình thường ở task khác</td><td>Sửa task execution role (ECR, logs)</td><td>Task role dành cho code ứng dụng.</td></tr>
+<tr><td>Ngăn SSRF lấy credential từ metadata, áp cho mọi instance mới trong org</td><td>Declarative policy IMDS defaults (HttpTokens required) hoặc SCP với ec2:MetadataHttpTokens</td><td>Config rule chỉ phát hiện, không chặn.</td></tr>
+<tr><td>Container trên EC2 không lấy được credential sau khi bật IMDSv2</td><td>Tăng HttpPutResponseHopLimit lên 2 (hoặc dùng task role/Pod Identity)</td><td>Không quay lại IMDSv1.</td></tr>
+<tr><td>Admin cần shell vào instance private, không mở cổng, có ghi log phiên</td><td>Session Manager + VPC endpoints + logging S3/CloudWatch</td><td>Bastion và EC2 Instance Connect vẫn cần cổng 22.</td></tr>
+<tr><td>Cần RDP tới instance Windows private không public IP, không cài agent</td><td>EC2 Instance Connect Endpoint</td><td>Session Manager cần SSM Agent.</td></tr>
+<tr><td>Phát hiện lỗ hổng liên tục trong image ECR, quét lại khi có CVE mới</td><td>ECR enhanced scanning (Inspector)</td><td>Basic scanning chỉ khi push/thủ công.</td></tr>
+<tr><td>Patch OS toàn tổ chức theo lịch, báo cáo compliance</td><td>Patch Manager patch policy (Quick Setup) + patch baseline</td><td>Inspector chỉ phát hiện, không cài patch.</td></tr>
+<tr><td>Chatbot Bedrock bị người dùng chèn lệnh vượt quyền và lộ số CCCD</td><td>Bedrock Guardrails: Prompt Attack filter + sensitive information filter (mask)</td><td>WAF không hiểu ngữ nghĩa prompt.</td></tr>
+<tr><td>Bắt buộc mọi lời gọi InvokeModel dùng guardrail đã duyệt</td><td>IAM condition bedrock:GuardrailIdentifier</td><td>Chỉ khuyến cáo trong code là không đủ.</td></tr>
+<tr><td>Chỉ cho deploy Lambda có mã đã được ký</td><td>Lambda code signing config (Enforce) với AWS Signer</td><td>Inspector không kiểm tra chữ ký.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compute-security" class="exam-tips"><h3 id="exam-tips-compute-security">Tóm tắt</h3><div class="body">
+<ul><li>Golden AMI: Image Builder + Inspector + Allowed AMIs/AMI BPA. Image: ECR enhanced scanning, tag immutability, ký bằng Signer.</li>
+<li>Phân biệt task role / execution role, execution role / resource-based policy của Lambda, Pod Identity / IRSA; iam:PassRole + iam:PassedToService.</li>
+<li>IMDSv2 required, hop limit 2 cho container; ép bằng declarative policy hoặc SCP.</li>
+<li>Inspector phát hiện (EC2, ECR, Lambda, code); Patch Manager cài patch; Q Developer/Inspector Code Security trong pipeline (CodeGuru Security đã ngừng).</li>
+<li>Session Manager (không cổng) &gt; EIC Endpoint &gt; bastion.</li>
+<li>GenAI: Bedrock Guardrails + bedrock:GuardrailIdentifier, least privilege cho agent, logging invocation.</li></ul>
+</div></aside>

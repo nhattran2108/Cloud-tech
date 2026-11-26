@@ -1,0 +1,115 @@
+<details class="topic" data-track="Azure Well-Architected Framework">
+<summary><span class="t-title">Azure Well-Architected Framework</span></summary>
+<div class="body">
+<p>Study guide AZ-305 yêu cầu mọi thiết kế "align with the Azure Well-Architected Framework (WAF) and Cloud Adoption Framework (CAF)". WAF ở cấp <strong>workload</strong>; CAF ở cấp <strong>tổ chức</strong>. Đề thi thường không hỏi trực tiếp tên pillar, mà gài trade-off giữa các pillar trong từng câu.</p>
+<h3>Năm pillar</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Pillar</th><th scope="col">Câu hỏi chính</th><th scope="col">Biện pháp/dịch vụ Azure tiêu biểu</th></tr></thead><tbody><tr><td>Reliability</td><td>Workload có chịu lỗi và phục hồi đúng mục tiêu (SLO, RTO, RPO)?</td><td>Availability zones, multi-region, Azure Backup, Site Recovery, health probe, retry/circuit breaker, Chaos Studio</td></tr>
+<tr><td>Security</td><td>Bảo vệ tính bí mật, toàn vẹn, sẵn sàng (CIA) theo Zero Trust?</td><td>Microsoft Entra ID, Conditional Access, managed identity, Key Vault, Private Link, Azure Firewall, Defender for Cloud</td></tr>
+<tr><td>Cost Optimization</td><td>Đạt mục tiêu nghiệp vụ với chi phí thấp nhất hợp lý?</td><td>Reservations, savings plan, Azure Hybrid Benefit, Spot VM, autoscale, access tier, Cost Management budgets, Advisor</td></tr>
+<tr><td>Operational Excellence</td><td>Triển khai, vận hành, quan sát có chuẩn hóa và tự động?</td><td>IaC (Bicep/Terraform), CI/CD, deployment stacks, Azure Monitor, safe deployment (ring, canary)</td></tr>
+<tr><td>Performance Efficiency</td><td>Đáp ứng nhu cầu và co giãn hiệu quả?</td><td>Autoscale, caching (Azure Managed Redis), CDN/Front Door, partitioning, chọn SKU/disk phù hợp, load test</td></tr></tbody></table></div>
+<h3>Công cụ của WAF</h3>
+<ul><li><strong>Azure Well-Architected Review</strong>: bảng câu hỏi tự đánh giá theo pillar, sinh khuyến nghị.</li>
+<li><strong>Azure Advisor</strong>: khuyến nghị theo 5 nhóm trùng 5 pillar (Reliability, Security, Cost, Operational excellence, Performance) và Advisor score.</li>
+<li><strong>Service guides</strong>: hướng dẫn WAF cho từng dịch vụ (App Service, AKS, Azure SQL, Storage...).</li>
+<li><strong>Azure Architecture Center</strong>: reference architecture (baseline web app, AKS baseline, hub-spoke) dùng làm khung đáp án.</li></ul>
+<h3>Trade-off thường gặp</h3>
+<ul><li>Reliability ↔ Cost: multi-region active-active tăng chi phí gấp đôi; đề nói "minimize cost" + RTO vài giờ → chọn backup/geo-restore thay vì hot standby.</li>
+<li>Security ↔ Performance: kiểm tra TLS (Firewall Premium) tăng độ trễ; private endpoint thêm DNS phức tạp.</li>
+<li>Operational Excellence ↔ Cost: PaaS đắt hơn IaaS về đơn giá nhưng giảm chi phí vận hành; đề nói "minimize administrative effort" → ưu tiên PaaS/serverless.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cloud Adoption Framework: 7 giai đoạn">
+<summary><span class="t-title">Cloud Adoption Framework: 7 giai đoạn</span></summary>
+<div class="body">
+<p>CAF hiện tổ chức "Azure adoption" thành bảy giai đoạn. Bốn giai đoạn đầu tuần tự; ba giai đoạn sau chạy song song suốt vòng đời.</p>
+<div class="flow flow-h"><div class="node">Strategy</div><div class="arrow">→</div><div class="node">Plan</div><div class="arrow">→</div><div class="node">Ready</div><div class="arrow">→</div><div class="node">Adopt</div></div>
+<div class="flow flow-h"><div class="node">Govern</div><div class="arrow">+</div><div class="node">Secure</div><div class="arrow">+</div><div class="node">Manage</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giai đoạn</th><th scope="col">Câu hỏi quyết định</th><th scope="col">Đầu ra/hoạt động</th></tr></thead><tbody><tr><td>Strategy</td><td>Vì sao lên Azure, kết quả nghiệp vụ là gì?</td><td>Động lực (motivation), business outcome, business case, ước tính chi phí</td></tr>
+<tr><td>Plan</td><td>Chuẩn bị tổ chức thế nào?</td><td>Digital estate (inventory), xếp loại workload theo 5R/6R, kế hoạch kỹ năng, adoption plan</td></tr>
+<tr><td>Ready</td><td>Xây landing zone thế nào?</td><td>Azure landing zone (platform + workload), mạng, identity, governance nền</td></tr>
+<tr><td>Adopt</td><td>Migrate, modernize, build workload thế nào?</td><td>Migration wave, modernize sang PaaS, cloud-native, AI</td></tr>
+<tr><td>Govern</td><td>Kiểm soát môi trường thế nào?</td><td>Cloud governance policy, Azure Policy, cost governance, tuân thủ</td></tr>
+<tr><td>Secure</td><td>Bảo vệ môi trường thế nào?</td><td>Zero Trust, Defender for Cloud, Sentinel, quản lý rủi ro bảo mật</td></tr>
+<tr><td>Manage</td><td>Vận hành, tối ưu lâu dài thế nào?</td><td>Operations baseline, monitoring, backup, patch (Azure Update Manager), BCDR</td></tr></tbody></table></div>
+<h3>Kịch bản CAF bổ sung</h3>
+<p>Ngoài Azure adoption còn có các scenario: unified data platform, AI adoption, AI agents, sovereignty, Azure VMware Solution. Đều cắm vào landing zone chung, không cần kiến trúc riêng.</p>
+<p><strong>So với AWS/GCP</strong>: CAF ≈ AWS Cloud Adoption Framework / Google Cloud Adoption Framework; Azure landing zone ≈ AWS Control Tower + Landing Zone Accelerator, ≈ Google Cloud foundation (enterprise foundations blueprint).</p>
+</div>
+</details>
+<details class="topic" data-track="Azure landing zone: platform &amp; workload">
+<summary><span class="t-title">Azure landing zone: platform &amp; workload</span></summary>
+<div class="body">
+<p>Azure landing zone là kiến trúc multi-subscription để govern, secure và scale. Gồm hai phần:</p>
+<ul><li><strong>Platform landing zone</strong>: nền tảng dùng chung, thường chỉ <em>một</em> cho mỗi Entra tenant. Gồm hierarchy management group và tài nguyên trung tâm (connectivity hub, Log Analytics/Sentinel, identity như AD DS VM, Recovery Services vault).</li>
+<li><strong>Workload (application) landing zone</strong>: mỗi workload một landing zone, chứa các môi trường dev/test/prod, mỗi môi trường là một hoặc nhiều subscription. Team workload tự quản trong guardrail kế thừa từ management group.</li></ul>
+<h3>Hierarchy management group chuẩn</h3>
+<pre class="flow-diagram"><code class="language-text">Tenant Root Group
+└── Intermediate root (vd: Contoso)
+    ├── Platform
+    │   ├── Security      → subscription Security (Sentinel, SecOps)
+    │   ├── Management    → subscription Management (Log Analytics, Automation)
+    │   ├── Identity      → subscription Identity (AD DS DC, DNS)
+    │   └── Connectivity  → subscription Connectivity (hub VNet/Virtual WAN, Firewall, ER/VPN gateway, DNS)
+    ├── Landing zones (workload)
+    │   ├── Corp / Internal → workload chỉ truy cập nội bộ, peering về hub
+    │   ├── Online          → workload public internet (WAF, Front Door)
+    │   └── Local           → Azure Local / edge
+    ├── Sandbox          → thử nghiệm, tách khỏi mạng corp
+    └── Decommissioned   → subscription chờ hủy</code></pre>
+<ul><li>Phân cấp theo <strong>chức năng/archetype</strong> (Corp, Online), không theo phòng ban hay địa lý, để policy ổn định khi tổ chức thay đổi.</li>
+<li>Không dùng management group để tách dev/test/prod; tách bằng subscription riêng trong cùng landing zone (policy giống nhau giữa môi trường).</li>
+<li>Gán Azure Policy ở management group cao nhất có thể (vd: allowed locations ở intermediate root, deny public IP ở Corp).</li></ul>
+<h3>Design areas</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Design area</th><th scope="col">Quyết định chính</th></tr></thead><tbody><tr><td>Azure billing &amp; Microsoft Entra tenant</td><td>EA/MCA, số tenant (thường 1), billing account/profile</td></tr>
+<tr><td>Identity &amp; access management</td><td>Entra ID, hybrid identity, RBAC, PIM, break-glass account</td></tr>
+<tr><td>Resource organization</td><td>Management group, subscription, naming, tagging</td></tr>
+<tr><td>Network topology &amp; connectivity</td><td>Hub-spoke hay Virtual WAN, ExpressRoute/VPN, DNS, IP plan</td></tr>
+<tr><td>Security</td><td>Defender for Cloud, Sentinel, Key Vault, Zero Trust</td></tr>
+<tr><td>Management</td><td>Monitoring, backup, patch, DR cho platform</td></tr>
+<tr><td>Governance</td><td>Azure Policy, cost management, compliance</td></tr>
+<tr><td>Platform automation &amp; DevOps</td><td>IaC (Bicep/Terraform), pipeline, subscription vending</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Triển khai landing zone &amp; subscription vending">
+<summary><span class="t-title">Triển khai landing zone &amp; subscription vending</span></summary>
+<div class="body">
+<h3>Accelerator hay custom</h3>
+<ul><li><strong>Accelerator</strong> (Microsoft cung cấp, IaC: Bicep hoặc Terraform, có thể qua portal): nhanh nhất để có platform landing zone đúng khuyến nghị. Đề nói "quickly deploy a landing zone following Microsoft best practices" → accelerator.</li>
+<li><strong>Custom build</strong>: khi yêu cầu đặc thù; vẫn theo design areas.</li></ul>
+<h3>Subscription vending</h3>
+<p>Quy trình chuẩn hóa để cấp subscription cho workload team: nhận request → tạo subscription (qua billing API) → đặt vào đúng management group → peering vào hub/kết nối Virtual WAN → gán RBAC, budget, tag. Tự động hóa bằng IaC pipeline khi số lượng lớn.</p>
+<pre class="flow-diagram"><code class="language-text">Request (form/ticket) ─→ Pipeline IaC (Bicep/Terraform)
+   ├─ tạo subscription (EA/MCA billing scope)
+   ├─ move vào MG "Corp" hoặc "Online"   ─→ kế thừa Azure Policy
+   ├─ tạo spoke VNet + peering hub / vHub connection
+   ├─ role assignment cho team (group Entra), budget + alert
+   └─ tag bắt buộc: CostCenter, Owner, Environment</code></pre>
+<h3>Blueprints đang retire</h3>
+<p>Azure Blueprints (preview) đang trong lộ trình retire theo từng giai đoạn từ 31/07/2026 và retire hẳn ngày 31/01/2027. Thay bằng <strong>deployment stacks</strong> (khuyến nghị, có <code>denySettings</code> chống xóa/sửa tài nguyên quản lý) và <strong>template specs</strong>. Nếu đáp án cũ có "Azure Blueprints" thì hiện nay nên chọn deployment stacks + Azure Policy.</p>
+<pre><code class="language-bash"># Deployment stack ở cấp management group, chặn xóa tài nguyên được quản lý
+az stack mg create --name alz-policies --management-group-id contoso \
+  --location eastus --template-file main.bicep \
+  --deny-settings-mode denyDelete --action-on-unmanage detachAll</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Doanh nghiệp lần đầu lên Azure, muốn nền tảng governance, mạng, bảo mật theo best practice trong thời gian ngắn</td><td>Triển khai Azure landing zone accelerator (platform landing zone) rồi mới migrate</td><td>Tạo subscription rời rạc thiếu guardrail; Blueprints đang retire.</td></tr>
+<tr><td>Cần áp chính sách giống nhau cho dev/test/prod của mỗi workload nhưng cô lập quota và quyền</td><td>Mỗi môi trường một subscription trong cùng management group archetype (Corp/Online)</td><td>Tách MG theo môi trường làm policy lệch nhau; một subscription chung gây xung đột quota/RBAC.</td></tr>
+<tr><td>Workload public web và workload nội bộ cần guardrail mạng khác nhau</td><td>MG Online (cho phép public endpoint qua WAF) và MG Corp (deny public IP, bắt buộc private endpoint)</td><td>Phân MG theo phòng ban không phản ánh yêu cầu kỹ thuật, khó tái sử dụng policy.</td></tr>
+<tr><td>Nhiều team cần subscription mới mỗi tuần, đảm bảo đúng chuẩn</td><td>Subscription vending tự động bằng IaC pipeline</td><td>Cấp thủ công chậm, dễ sai; cho team quyền Owner trên MG phá guardrail.</td></tr>
+<tr><td>Thay thế Azure Blueprints để triển khai lặp lại RG, policy, role và chặn chỉnh sửa tài nguyên</td><td>Deployment stacks (deny settings) + template specs</td><td>ARM template đơn lẻ không quản lý vòng đời; resource lock không gói được policy/role.</td></tr>
+<tr><td>Lãnh đạo hỏi "vì sao di chuyển, giá trị nghiệp vụ là gì" trước khi lập kế hoạch migration</td><td>CAF Strategy: xác định motivation, business outcome, business case</td><td>Ready/Adopt là bước kỹ thuật sau; Azure Migrate assessment chỉ cho dữ liệu kỹ thuật/chi phí.</td></tr>
+<tr><td>Cần đánh giá workload hiện có theo reliability, security, cost và nhận khuyến nghị</td><td>Azure Well-Architected Review + Azure Advisor</td><td>Defender for Cloud chỉ tập trung security; Cost Management chỉ chi phí.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-waf-caf-landing-zones" class="exam-tips"><h3 id="exam-tips-waf-caf-landing-zones">Tóm tắt</h3><div class="body">
+<ul><li>WAF 5 pillar: Reliability, Security, Cost Optimization, Operational Excellence, Performance Efficiency; mỗi câu thi là một trade-off.</li>
+<li>CAF 7 giai đoạn: Strategy → Plan → Ready → Adopt, cùng Govern, Secure, Manage song song.</li>
+<li>Landing zone = platform (một mỗi tenant: Security, Management, Identity, Connectivity) + workload landing zone (Corp/Online/Local), thêm Sandbox, Decommissioned.</li>
+<li>MG theo archetype, môi trường tách bằng subscription; policy gán ở MG cao.</li>
+<li>Subscription vending để cấp subscription tự động, đúng chuẩn.</li>
+<li>Blueprints retire 31/01/2027 → deployment stacks + template specs.</li></ul>
+</div></aside>

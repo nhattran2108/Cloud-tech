@@ -1,0 +1,138 @@
+<details class="topic" data-track="Nền tảng: managed node, SSM Agent &amp; Session Manager">
+<summary><span class="t-title">Nền tảng: managed node, SSM Agent &amp; Session Manager</span></summary>
+<div class="body">
+<h3>Điều kiện để node được quản lý</h3>
+<div class="flow"><div class="node">SSM Agent chạy trên EC2 / on-premises / VM</div>
+<div class="arrow">↓</div>
+<div class="node">Quyền IAM: instance profile có AmazonSSMManagedInstanceCore, hoặc Default Host Management Configuration (DHMC), hoặc hybrid activation (on-premises)</div>
+<div class="arrow">↓</div>
+<div class="node">Kết nối tới endpoint ssm, ssmmessages, ec2messages (Internet/NAT hoặc VPC interface endpoint)</div>
+<div class="arrow">↓</div>
+<div class="node">Node xuất hiện trong Fleet Manager → dùng được Run Command, Patch Manager, Session Manager...</div></div>
+<p>Node không xuất hiện: kiểm tra lần lượt agent đang chạy, IAM role, route/endpoint, giờ hệ thống. Subnet private không NAT cần 3 VPC endpoint trên (+ S3 gateway endpoint nếu cần tải patch/log).</p>
+<h3>Session Manager</h3>
+<ul><li>Shell/port forwarding tới instance không cần mở port 22, không bastion, không SSH key.</li>
+<li>Quyền điều khiển bằng IAM (có thể giới hạn theo tag instance); ghi log phiên vào S3 và/hoặc CloudWatch Logs, mã hóa KMS; API call ghi vào CloudTrail.</li>
+<li>Port forwarding tới RDS qua instance trung gian.</li></ul>
+<h3>Bản đồ capability</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhóm</th><th scope="col">Capability</th></tr></thead><tbody><tr><td>Node management</td><td>Fleet Manager, Session Manager, Run Command, State Manager, Patch Manager, Inventory, Distributor, Compliance, Hybrid activations</td></tr>
+<tr><td>Change management</td><td>Automation, Maintenance Windows, Change Calendar, Change Manager (đóng với khách hàng mới từ 11/2025)</td></tr>
+<tr><td>Application management</td><td>Parameter Store, AppConfig, Application Manager</td></tr>
+<tr><td>Operations management</td><td>OpsCenter, Explorer, Incident Manager (đóng với khách hàng mới từ 11/2025)</td></tr>
+<tr><td>Thiết lập nhanh</td><td>Quick Setup (cấu hình cho cả organization: host management, patch policy, DHMC...)</td></tr></tbody></table></div>
+<p>OpsWorks (Chef/Puppet) đã end-of-life (2024): không chọn cho câu hỏi mới; thay bằng State Manager, Automation, hoặc công cụ cấu hình chạy qua Run Command.</p>
+</div>
+</details>
+<details class="topic" data-track="Run Command, State Manager &amp; Maintenance Windows">
+<summary><span class="t-title">Run Command, State Manager &amp; Maintenance Windows</span></summary>
+<div class="body">
+<h3>SSM Document</h3>
+<p>JSON/YAML định nghĩa hành động. Loại: <strong>Command</strong> (Run Command, State Manager), <strong>Automation</strong> (runbook), <strong>Session</strong>, <strong>Package</strong> (Distributor), <strong>Policy</strong>. Có document AWS sở hữu (<code>AWS-RunShellScript</code>, <code>AWS-RunPatchBaseline</code>, <code>AWS-ConfigureAWSPackage</code>...) hoặc tự viết; chia sẻ cho account khác.</p>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Capability</th><th scope="col">Bản chất</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Run Command</td><td>Chạy lệnh một lần, theo yêu cầu, trên nhiều node</td><td>Thu thập log khẩn cấp trên 500 instance</td></tr>
+<tr><td>State Manager</td><td>Association: duy trì trạng thái mong muốn theo lịch, tự áp cho node mới khớp target</td><td>Luôn cài và cấu hình CloudWatch agent; join domain; bật firewall</td></tr>
+<tr><td>Maintenance Windows</td><td>Khung giờ cho tác vụ gây gián đoạn (Run Command, Automation, Lambda, Step Functions)</td><td>Patch Chủ nhật 02:00</td></tr>
+<tr><td>Distributor</td><td>Đóng gói và phân phối phần mềm (agent bên thứ ba)</td><td>Cài agent bảo mật cho toàn fleet</td></tr>
+<tr><td>Inventory</td><td>Thu thập phần mềm, cấu hình OS; đồng bộ vào S3 (Resource Data Sync) để query bằng Athena</td><td>Tìm instance còn bản OpenSSL cũ</td></tr></tbody></table></div>
+<h3>Target và rate control</h3>
+<ul><li>Target theo tag, resource group, instance ID, hoặc tất cả node.</li>
+<li><strong>Concurrency</strong> (số/%) và <strong>error threshold</strong> (số/%): dừng khi lỗi vượt ngưỡng, tránh hỏng hàng loạt.</li>
+<li>Output lưu S3 / CloudWatch Logs; trạng thái command gửi EventBridge, thông báo SNS.</li>
+<li>Run Command thay cho SSH loop: có audit CloudTrail, không cần mở port.</li></ul>
+<h3>Change Calendar</h3>
+<p>Lịch OPEN/CLOSED (ví dụ freeze cuối năm). Automation runbook và maintenance window có thể kiểm tra calendar trước khi chạy.</p>
+</div>
+</details>
+<details class="topic" data-track="Patch Manager">
+<summary><span class="t-title">Patch Manager</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Patch baseline</td><td>Quy tắc patch nào được duyệt: phân loại, mức độ, auto-approve sau N ngày, danh sách approved/rejected; có baseline mặc định AWS cho từng OS</td></tr>
+<tr><td>Patch group / patch policy</td><td>Gắn baseline cho nhóm node (tag <code>Patch Group</code> hoặc <code>PatchGroup</code>); patch policy qua Quick Setup áp cho nhiều account/Region</td></tr>
+<tr><td>AWS-RunPatchBaseline</td><td>Document thực thi, Operation = <strong>Scan</strong> (chỉ báo cáo) hoặc <strong>Install</strong> (cài, có tùy chọn reboot)</td></tr>
+<tr><td>Patch compliance</td><td>Kết quả COMPLIANT/NON_COMPLIANT trong Compliance; tổng hợp qua Explorer, Security Hub, Config</td></tr></tbody></table></div>
+<h3>Luồng patch có kiểm soát</h3>
+<div class="flow"><div class="node">Baseline: Critical/Important, auto-approve sau 7 ngày</div>
+<div class="arrow">↓</div>
+<div class="node">Hằng ngày: Scan (State Manager association / patch policy)</div>
+<div class="arrow">↓</div>
+<div class="node">Maintenance window: Install theo patch group, Dev trước Prod</div>
+<div class="arrow">↓</div>
+<div class="node">Rate control: concurrency 10%, error threshold 5%</div>
+<div class="arrow">↓</div>
+<div class="node">Compliance report → Explorer / Security Hub; non-compliant → cảnh báo</div></div>
+<ul><li>Auto-approval delay giúp Dev patch trước, Prod patch cùng tập patch sau khi kiểm chứng.</li>
+<li>Instance trong ASG/immutable: ưu tiên dựng AMI mới đã patch (Image Builder) rồi Instance Refresh, thay vì patch tại chỗ.</li>
+<li>Patch Manager hỗ trợ Windows, Amazon Linux, RHEL, Ubuntu, SUSE, macOS...; on-premises qua hybrid activation.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Automation runbook">
+<summary><span class="t-title">Automation runbook</span></summary>
+<div class="body">
+<h3>Đặc điểm</h3>
+<ul><li>Workflow nhiều bước gọi AWS API, chạy script, chờ, rẽ nhánh, xin phê duyệt.</li>
+<li>Kích hoạt từ: console/API, EventBridge rule, Config remediation, State Manager, Maintenance Window, CloudWatch alarm (qua OpsItem/EventBridge), Change Manager.</li>
+<li>Chạy bằng <strong>AutomationAssumeRole</strong> (khuyến nghị) thay vì quyền người gọi.</li>
+<li>Chạy <strong>multi-account, multi-Region</strong> từ account quản trị (role <code>AWS-SystemsManager-AutomationAdministrationRole</code> / <code>AWS-SystemsManager-AutomationExecutionRole</code>), có rate control theo target.</li></ul>
+<h3>Action thường dùng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td><code>aws:executeAwsApi</code></td><td>Gọi API AWS bất kỳ</td></tr>
+<tr><td><code>aws:runCommand</code></td><td>Chạy Command document trên instance</td></tr>
+<tr><td><code>aws:executeScript</code></td><td>Chạy Python/PowerShell</td></tr>
+<tr><td><code>aws:waitForAwsResourceProperty</code>, <code>aws:assertAwsResourceProperty</code></td><td>Chờ/kiểm tra trạng thái</td></tr>
+<tr><td><code>aws:branch</code></td><td>Rẽ nhánh theo điều kiện</td></tr>
+<tr><td><code>aws:approve</code></td><td>Dừng chờ người phê duyệt</td></tr>
+<tr><td><code>aws:createImage</code>, <code>aws:runInstances</code>, <code>aws:changeInstanceState</code></td><td>Thao tác EC2/AMI</td></tr>
+<tr><td><code>aws:invokeLambdaFunction</code>, <code>aws:executeStateMachine</code></td><td>Gọi Lambda / Step Functions</td></tr></tbody></table></div>
+<pre><code class="language-yaml">schemaVersion: '0.3'
+assumeRole: '{{ AutomationAssumeRole }}'
+parameters:
+  InstanceId: { type: String }
+  AutomationAssumeRole: { type: String }
+mainSteps:
+  - name: approve
+    action: aws:approve
+    inputs: { Approvers: ['arn:aws:iam::111122223333:role/OpsLead'], MinRequiredApprovals: 1 }
+  - name: stopInstance
+    action: aws:executeAwsApi
+    inputs: { Service: ec2, Api: StopInstances, InstanceIds: ['{{ InstanceId }}'] }</code></pre>
+<p>Runbook AWS có sẵn: <code>AWS-RestartEC2Instance</code>, <code>AWS-StopEC2Instance</code>, <code>AWS-UpdateLinuxAmi</code>, <code>AWS-CreateImage</code>, nhiều runbook <code>AWSConfigRemediation-*</code> và <code>AWSSupport-*</code> (chẩn đoán, ví dụ khắc phục instance không truy cập được).</p>
+</div>
+</details>
+<details class="topic" data-track="Parameter Store, AppConfig &amp; OpsCenter">
+<summary><span class="t-title">Parameter Store, AppConfig &amp; OpsCenter</span></summary>
+<div class="body">
+<h3>Parameter Store vs AppConfig</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Parameter Store</th><th scope="col">AppConfig</th></tr></thead><tbody><tr><td>Dùng cho</td><td>Giá trị cấu hình, ID AMI, endpoint, SecureString</td><td>Cấu hình động, feature flag cần rollout an toàn</td></tr>
+<tr><td>Triển khai dần</td><td>Không</td><td>Có (deployment strategy, bake time)</td></tr>
+<tr><td>Validation</td><td>Không (chỉ allowed pattern)</td><td>JSON Schema / Lambda validator</td></tr>
+<tr><td>Rollback tự động</td><td>Không</td><td>Có, theo CloudWatch alarm</td></tr>
+<tr><td>Phía client</td><td>Gọi GetParameter (cache tự làm)</td><td>AppConfig Agent / Lambda extension tự cache và poll</td></tr></tbody></table></div>
+<p>Chi tiết bảo mật Parameter Store (tier, SecureString, KMS) xem phần IAM &amp; Secrets cho pipeline; strategy AppConfig xem phần Chiến lược triển khai.</p>
+<h3>OpsCenter &amp; Explorer</h3>
+<ul><li><strong>OpsItem</strong>: một vấn đề vận hành tập trung, kèm resource liên quan, log, runbook đề xuất. Nguồn tạo: CloudWatch alarm action, EventBridge rule, Config, Security Hub, thủ công.</li>
+<li>Từ OpsItem chạy Automation runbook để khắc phục; dedup theo dedup string.</li>
+<li><strong>Explorer</strong>: dashboard tổng hợp OpsItem, patch compliance, inventory nhiều account/Region (Resource Data Sync).</li>
+<li>AWS gợi ý OpsCenter là phương án thay thế cho Incident Manager (đóng với khách hàng mới).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Instance private không xuất hiện trong Fleet Manager</td><td>Kiểm tra instance profile + tạo VPC endpoint ssm, ssmmessages, ec2messages</td><td>Mở security group port 22 không liên quan</td></tr>
+<tr><td>Truy cập shell instance không mở port, có log đầy đủ</td><td>Session Manager + log S3/CloudWatch Logs</td><td>Bastion host tăng bề mặt tấn công</td></tr>
+<tr><td>Mọi instance (kể cả mới tạo) phải luôn có CloudWatch agent cấu hình chuẩn</td><td>State Manager association target theo tag</td><td>Run Command chỉ chạy một lần, không áp cho instance mới</td></tr>
+<tr><td>Patch Dev trước, Prod sau đúng cùng tập patch đã kiểm thử</td><td>Patch baseline với auto-approval delay + patch group theo môi trường + maintenance window</td><td>Install ngay "latest" ở Prod có thể nhận patch chưa test</td></tr>
+<tr><td>Báo cáo compliance patch toàn organization</td><td>Patch policy (Quick Setup) + Explorer / Resource Data Sync</td><td>Tự viết script tổng hợp tốn công</td></tr>
+<tr><td>Khắc phục cần người duyệt trước khi stop instance Prod</td><td>Automation runbook có bước <code>aws:approve</code></td><td>Lambda không có cơ chế phê duyệt sẵn</td></tr>
+<tr><td>Chạy runbook trên 30 account, 4 Region, dừng nếu lỗi &gt; 10%</td><td>Automation multi-account/multi-Region với concurrency + error threshold</td><td>StackSets không chạy tác vụ vận hành</td></tr>
+<tr><td>Đề đưa OpsWorks hoặc Incident Manager làm giải pháp mới</td><td>Chọn State Manager/Automation; OpsCenter hoặc giải pháp partner</td><td>OpsWorks EOL; Incident Manager và Change Manager không nhận khách hàng mới</td></tr>
+<tr><td>Không cho chạy automation thay đổi trong đợt đóng băng release</td><td>Change Calendar (CLOSED) kiểm tra trước khi chạy</td><td>SCP không hiểu khái niệm lịch</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-systems-manager" class="exam-tips"><h3 id="exam-tips-systems-manager">Tóm tắt</h3><div class="body">
+<ul><li>Managed node = agent + IAM (instance profile/DHMC) + kết nối endpoint.</li>
+<li>Run Command = một lần; State Manager = duy trì trạng thái; Maintenance Window = khung giờ; Automation = workflow nhiều bước, có approve, multi-account.</li>
+<li>Patch Manager: baseline (auto-approve delay) + patch group/policy + AWS-RunPatchBaseline Scan/Install + compliance.</li>
+<li>AppConfig cho cấu hình cần rollout an toàn; OpsCenter quản lý OpsItem và chạy runbook.</li>
+<li>OpsWorks EOL; Change Manager, Incident Manager đóng với khách hàng mới.</li></ul>
+</div></aside>

@@ -1,0 +1,159 @@
+<details class="topic" data-track="Chọn loại key và key store">
+<summary><span class="t-title">Chọn loại key và key store</span></summary>
+<div class="body">
+<h3>Loại KMS key</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Key spec</th><th scope="col">Dùng cho</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Symmetric (SYMMETRIC_DEFAULT, AES-256-GCM)</td><td>Encrypt/Decrypt tối đa 4 KB, GenerateDataKey (envelope encryption)</td><td>Loại duy nhất tích hợp với hầu hết dịch vụ AWS (SSE)</td></tr>
+<tr><td>Asymmetric RSA / ECC</td><td>Encrypt (RSA) hoặc Sign/Verify</td><td>Public key tải ra được để dùng ngoài AWS; private key không rời KMS</td></tr>
+<tr><td>HMAC</td><td>GenerateMac/VerifyMac</td><td>Token, chữ ký message</td></tr></tbody></table></div>
+<h3>Ai quản lý key</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">AWS owned</th><th scope="col">AWS managed (aws/s3...)</th><th scope="col">Customer managed</th></tr></thead><tbody>
+<tr><td>Sửa key policy</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Cross-account</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Rotation</td><td>Do dịch vụ</td><td>Hằng năm, bắt buộc</td><td>Tùy chọn: tự động (90–2.560 ngày, mặc định 365) hoặc on-demand</td></tr>
+<tr><td>CloudTrail thấy sử dụng</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Bị RCP giới hạn</td><td>—</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<h3>Nguồn key material (origin) và key store</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Origin</th><th scope="col">Key material ở đâu</th><th scope="col">Dùng khi</th><th scope="col">Đánh đổi</th></tr></thead><tbody>
+<tr><td>AWS_KMS</td><td>HSM của KMS (FIPS 140-3 Level 3)</td><td>Mặc định</td><td>Ít vận hành nhất, hỗ trợ đầy đủ</td></tr>
+<tr><td>EXTERNAL (BYOK)</td><td>Bạn tạo, import vào KMS</td><td>Cần chứng minh nguồn gốc key, cần xóa material ngay lập tức, giữ bản sao ngoài AWS</td><td>Bạn chịu trách nhiệm độ bền; không auto-rotate</td></tr>
+<tr><td>AWS_CLOUDHSM (custom key store)</td><td>CloudHSM cluster của bạn</td><td>Key phải nằm trong HSM single-tenant do bạn kiểm soát nhưng vẫn dùng KMS API/tích hợp dịch vụ</td><td>Cluster cần ít nhất 2 HSM active ở AZ khác nhau; không auto/on-demand rotation; chi phí HSM</td></tr>
+<tr><td>EXTERNAL_KEY_STORE (XKS)</td><td>Key manager ngoài AWS qua XKS proxy</td><td>Quy định yêu cầu key không bao giờ ở trong AWS ("hold your own key")</td><td>Mã hóa hai lớp; phụ thuộc latency/availability của hệ thống ngoài — sự cố bên ngoài làm dịch vụ AWS không decrypt được</td></tr></tbody></table></div>
+<h3>CloudHSM khi dùng trực tiếp</h3>
+<ul><li>HSM single-tenant trong VPC của bạn; loại hsm2m.medium đạt FIPS 140-3 Level 3. AWS không truy cập được key; mất credential crypto officer/user là mất key.</li>
+<li>Ứng dụng dùng PKCS#11, JCE, OpenSSL Dynamic Engine, KSP/CNG: SSL/TLS offload, Oracle TDE, bảo vệ private key của CA, ký code.</li>
+<li>HA: nhiều HSM ở nhiều AZ trong cluster; backup tự động (mã hóa) và copy backup sang Region khác cho DR.</li>
+<li>Chọn KMS nếu chỉ cần mã hóa tích hợp dịch vụ AWS; CloudHSM nếu cần API chuẩn mật mã, kiểm soát độc quyền HSM, hoặc thuật toán/thao tác KMS không hỗ trợ.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Key policy, IAM policy và grant">
+<summary><span class="t-title">Key policy, IAM policy và grant</span></summary>
+<div class="body">
+<h3>Key policy là gốc</h3>
+<p>Mọi KMS key có đúng một key policy. IAM policy chỉ có tác dụng nếu key policy ủy quyền cho account (statement principal <code>arn:aws:iam::&lt;account&gt;:root</code> với kms:*). Xóa statement đó → chỉ principal được liệt kê trong key policy mới dùng được key.</p>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "EnableIAMPolicies", "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:root" },
+      "Action": "kms:*", "Resource": "*" },
+    { "Sid": "KeyAdmins", "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/KeyAdmin" },
+      "Action": ["kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*",
+                 "kms:Update*", "kms:Revoke*", "kms:Disable*", "kms:Get*", "kms:Delete*",
+                 "kms:TagResource", "kms:UntagResource", "kms:ScheduleKeyDeletion",
+                 "kms:CancelKeyDeletion", "kms:RotateKeyOnDemand"],
+      "Resource": "*" },
+    { "Sid": "CrossAccountUseViaS3Only", "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::444455556666:root" },
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "kms:ViaService": "s3.ap-southeast-1.amazonaws.com" } } }
+  ]
+}</code></pre>
+<ul><li>Tách quyền: key administrator (quản lý, không dùng để mã hóa) vs key user (Encrypt/Decrypt/GenerateDataKey). Admin không cần quyền Decrypt.</li>
+<li>Key policy lockout: nếu key policy không còn principal quản trị được, phải liên hệ AWS Support (xác minh qua root). Tham số BypassPolicyLockoutSafetyCheck tránh dùng.</li></ul>
+<h3>Cross-account</h3>
+<div class="flow"><div class="node">Account A (sở hữu key): key policy cho phép account B (hoặc role cụ thể)</div>
+<div class="arrow">↓ và</div>
+<div class="node">Account B: IAM policy cho role của B quyền kms:Decrypt... trên ARN key của A</div>
+<div class="arrow">↓</div>
+<div class="node">Gọi bằng key ARN (alias của account khác không dùng được)</div></div>
+<p>AWS managed key không dùng cross-account → dữ liệu/snapshot chia sẻ cross-account phải dùng customer managed key.</p>
+<h3>Grants</h3>
+<ul><li>Ủy quyền tạm thời, chi tiết cho một principal (thường là dịch vụ AWS: EBS, RDS, Redshift) mà không sửa key policy.</li>
+<li>Có thể ràng buộc encryption context (grant constraint); thu hồi bằng RetireGrant (grantee/retiring principal) hoặc RevokeGrant (admin).</li>
+<li>Grant có hiệu lực theo eventual consistency; dùng grant token để dùng ngay.</li>
+<li>Chỉ cho dịch vụ tích hợp tạo grant: điều kiện <code>kms:GrantIsForAWSResource</code> = true trên kms:CreateGrant.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Condition key và encryption context">
+<summary><span class="t-title">Condition key và encryption context</span></summary>
+<div class="body">
+<h3>Condition key của KMS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Key</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>kms:ViaService</td><td>Key chỉ dùng được khi request đến từ dịch vụ cụ thể (ví dụ chỉ qua S3, EBS ở Region X) — ngăn gọi Decrypt trực tiếp</td></tr>
+<tr><td>kms:CallerAccount</td><td>Giới hạn account gọi (thường đi kèm ViaService trong key policy của AWS managed key)</td></tr>
+<tr><td>kms:EncryptionContext:&lt;key&gt;</td><td>Chỉ cho decrypt khi encryption context khớp (ví dụ tenant, bucket ARN)</td></tr>
+<tr><td>kms:EncryptionContextKeys</td><td>Bắt buộc request có (hoặc chỉ có) các key context nhất định</td></tr>
+<tr><td>kms:GrantIsForAWSResource</td><td>Chỉ dịch vụ AWS tích hợp được tạo grant</td></tr>
+<tr><td>kms:KeyOrigin, kms:KeySpec</td><td>Ép tạo key theo origin/spec (ví dụ cấm tạo key EXTERNAL)</td></tr>
+<tr><td>kms:RotationPeriodInDays</td><td>Ràng buộc chu kỳ rotation được phép đặt</td></tr>
+<tr><td>kms:ScheduleKeyDeletionPendingWindowInDays</td><td>Ép thời gian chờ xóa tối thiểu</td></tr></tbody></table></div>
+<h3>Encryption context</h3>
+<ul><li>Cặp key-value không bí mật, gắn với ciphertext như additional authenticated data: decrypt phải cung cấp đúng context.</li>
+<li>Ghi trong CloudTrail → audit ai giải mã dữ liệu gì (ví dụ S3 dùng ARN object/bucket, CloudTrail dùng ARN trail, Secrets Manager dùng ARN secret).</li>
+<li>Không chứa dữ liệu nhạy cảm trong context.</li>
+<li>S3 Bucket Key: context là ARN bucket thay vì ARN object; policy điều kiện theo object ARN cần cập nhật.</li></ul>
+<pre><code class="language-json">{
+  "Effect": "Allow",
+  "Principal": { "AWS": "arn:aws:iam::111122223333:role/TenantA-App" },
+  "Action": "kms:Decrypt",
+  "Resource": "*",
+  "Condition": { "StringEquals": { "kms:EncryptionContext:tenant": "tenant-a" } }
+}</code></pre>
+<h3>Envelope encryption và client-side</h3>
+<p>Dữ liệu lớn hơn 4 KB: GenerateDataKey → mã hóa bằng plaintext data key → lưu encrypted data key cạnh dữ liệu → xóa plaintext key khỏi bộ nhớ. AWS Encryption SDK (data key caching giảm số lần gọi KMS), S3 Encryption Client, AWS Database Encryption SDK cho mã hóa phía client. Mã hóa phía client khi yêu cầu AWS (kể cả dịch vụ lưu trữ) không bao giờ thấy plaintext.</p>
+<h3>Giám sát</h3>
+<ul><li>CloudTrail ghi Decrypt/Encrypt/GenerateDataKey (kể cả khi dịch vụ gọi thay bạn).</li>
+<li>EventBridge/CloudTrail metric filter cho DisableKey, ScheduleKeyDeletion, PutKeyPolicy.</li>
+<li>Alarm khi có request dùng key đang PendingDeletion (lỗi trong CloudTrail) → hủy xóa kịp thời.</li>
+<li>Throttling: KMS có quota request/giây theo account/Region dùng chung giữa các key; giảm bằng S3 Bucket Keys, data key caching.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Rotation, multi-Region key và imported key material">
+<summary><span class="t-title">Rotation, multi-Region key và imported key material</span></summary>
+<div class="body">
+<h3>Rotation</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại key</th><th scope="col">Tự động</th><th scope="col">On-demand</th><th scope="col">Cách khác</th></tr></thead><tbody>
+<tr><td>Symmetric, origin AWS_KMS</td><td>Có, 90–2.560 ngày</td><td>Có, tối đa 25 lần/key</td><td>—</td></tr>
+<tr><td>Symmetric, imported (EXTERNAL)</td><td>Không</td><td>Có, sau khi import key material mới (trạng thái pending rotation)</td><td>—</td></tr>
+<tr><td>Asymmetric, HMAC, custom key store</td><td>Không</td><td>Không</td><td>Manual rotation: tạo key mới, đổi alias</td></tr></tbody></table></div>
+<ul><li>Rotation giữ nguyên key ID/ARN; dữ liệu cũ vẫn giải mã được (KMS giữ material cũ); không mã hóa lại dữ liệu cũ, không xoay data key.</li>
+<li>Manual rotation qua alias: ứng dụng tham chiếu alias; dữ liệu cũ cần key cũ còn enabled.</li>
+<li>Theo dõi: CloudTrail RotateKey, EventBridge "KMS CMK Rotation", ListKeyRotations.</li></ul>
+<h3>Multi-Region keys</h3>
+<pre class="flow-diagram"><code class="language-text">mrk-1234... (primary, us-east-1) ──replicate──► mrk-1234... (replica, ap-southeast-1)
+Chung (shared): key ID, key material, key spec, key usage, origin, rotation
+Riêng (independent): key policy, grants, alias, tags, trạng thái enabled, description</code></pre>
+<ul><li>Use case: mã hóa ở Region A, giải mã ở Region B không cần gọi cross-Region (client-side encryption, DynamoDB global tables mã hóa phía client, DR, chữ ký số đa Region).</li>
+<li>Dịch vụ AWS quản lý (S3 CRR, EBS snapshot copy) vẫn re-encrypt theo key ở Region đích; MRK không bắt buộc cho các trường hợp đó.</li>
+<li>Rotation chỉ bật/thực hiện trên primary; có thể đổi primary (UpdatePrimaryRegion).</li>
+<li>Quy định dữ liệu chỉ ở một Region → tránh MRK, dùng SCP/key policy ngăn ReplicateKey (kms:MultiRegion, kms:ReplicaRegion).</li></ul>
+<h3>Imported key material vs AWS generated (Skill 5.3.2–5.3.3)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">AWS generated</th><th scope="col">Imported (BYOK)</th></tr></thead><tbody>
+<tr><td>Tạo material</td><td>KMS</td><td>Bạn (HSM của bạn), import qua wrapping public key + import token (GetParametersForImport, token hết hạn sau 24 giờ)</td></tr>
+<tr><td>Độ bền</td><td>AWS đảm bảo</td><td>Bạn giữ bản gốc; mất material + KMS xóa = mất dữ liệu</td></tr>
+<tr><td>Hết hạn</td><td>Không</td><td>Tùy chọn đặt ngày hết hạn; hết hạn → key không dùng được tới khi import lại cùng material</td></tr>
+<tr><td>Xóa nhanh</td><td>Chỉ qua ScheduleKeyDeletion (7–30 ngày)</td><td>DeleteImportedKeyMaterial có hiệu lực ngay (có thể import lại)</td></tr>
+<tr><td>Rotation</td><td>Tự động hoặc on-demand</td><td>On-demand sau khi import material mới; không tự động</td></tr>
+<tr><td>Multi-Region</td><td>Material tự đồng bộ</td><td>Phải import cùng material vào primary và từng replica</td></tr></tbody></table></div>
+<h3>Xóa key</h3>
+<p>ScheduleKeyDeletion với cửa sổ 7–30 ngày (mặc định 30), có thể hủy trong thời gian chờ. Muốn ngưng dùng mà có thể khôi phục → DisableKey. Primary MRK chỉ xóa được sau khi replica đã xóa.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Role có kms:Decrypt trong IAM policy nhưng vẫn AccessDenied, cùng account</td><td>Key policy thiếu statement ủy quyền cho IAM (account root) hoặc không liệt kê role</td><td>IAM policy một mình không đủ với KMS.</td></tr>
+<tr><td>Chỉ cho phép dùng key khi giải mã object qua S3, không gọi Decrypt trực tiếp</td><td>kms:ViaService = s3.&lt;region&gt;.amazonaws.com</td><td>aws:SourceVpce không ngăn gọi KMS trực tiếp.</td></tr>
+<tr><td>Chia sẻ snapshot RDS mã hóa cho account khác</td><td>Snapshot dùng customer managed key, key policy cho account đích, share snapshot</td><td>AWS managed key không chia sẻ được.</td></tr>
+<tr><td>Ứng dụng multi-tenant: tenant A không giải mã được dữ liệu tenant B dù dùng chung key</td><td>Encryption context theo tenant + điều kiện kms:EncryptionContext:tenant</td><td>Tạo một key mỗi tenant tốn quota/chi phí, không bắt buộc.</td></tr>
+<tr><td>Quy định: key material phải sinh trong HSM của công ty và có thể hủy tức thì</td><td>Imported key material (BYOK), DeleteImportedKeyMaterial khi cần</td><td>XKS khi key không được rời hệ thống ngoài AWS; BYOK thì material có trong KMS.</td></tr>
+<tr><td>Key phải nằm ngoài AWS hoàn toàn, chấp nhận phụ thuộc hệ thống ngoài</td><td>External key store (XKS)</td><td>CloudHSM custom key store vẫn nằm trong AWS.</td></tr>
+<tr><td>Cần HSM single-tenant nhưng vẫn dùng SSE-KMS cho S3/EBS</td><td>KMS custom key store trên CloudHSM</td><td>Dùng CloudHSM trực tiếp không tích hợp SSE của dịch vụ.</td></tr>
+<tr><td>Ứng dụng active-active hai Region mã hóa phía client, giải mã ở Region còn lại khi failover</td><td>Multi-Region key</td><td>Key Regional thường: phải gọi KMS Region gốc (không khả dụng khi Region lỗi).</td></tr>
+<tr><td>Yêu cầu rotation 180 ngày một lần cho key symmetric</td><td>Automatic rotation với RotationPeriodInDays = 180</td><td>Không cần Lambda tạo key mới.</td></tr>
+<tr><td>Key asymmetric dùng ký, chính sách yêu cầu xoay vòng hằng năm</td><td>Manual rotation: tạo key mới, chuyển alias, giữ key cũ để verify</td><td>Asymmetric không hỗ trợ auto/on-demand rotation.</td></tr>
+<tr><td>Ứng dụng S3 bị KMS ThrottlingException khi đọc ghi khối lượng lớn</td><td>Bật S3 Bucket Keys (hoặc data key caching ở client)</td><td>Đổi sang SSE-S3 thì mất kiểm soát key policy.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-kms" class="exam-tips"><h3 id="exam-tips-kms">Tóm tắt</h3><div class="body">
+<ul><li>Key policy là gốc; IAM policy chỉ hiệu lực khi key policy ủy quyền cho account. Cross-account cần cả key policy và IAM policy, gọi bằng key ARN.</li>
+<li>Grants cho ủy quyền tạm/dịch vụ; kms:GrantIsForAWSResource. Condition: kms:ViaService, kms:CallerAccount, kms:EncryptionContext:*.</li>
+<li>Rotation: auto 90–2.560 ngày (symmetric AWS_KMS), on-demand tối đa 25 lần (cả imported), asymmetric/HMAC/custom key store xoay thủ công qua alias.</li>
+<li>MRK: chung key ID/material/rotation; riêng key policy/alias/grants.</li>
+<li>Chọn: AWS_KMS (mặc định) → BYOK (kiểm soát nguồn gốc, xóa tức thì) → CloudHSM key store (HSM riêng + tích hợp AWS) → XKS (key ngoài AWS).</li>
+<li>Xóa key: 7–30 ngày, có thể hủy; ưu tiên Disable khi chưa chắc.</li></ul>
+</div></aside>

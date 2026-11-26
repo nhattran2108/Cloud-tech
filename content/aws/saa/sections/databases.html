@@ -1,0 +1,139 @@
+<details class="topic" data-track="Amazon DocumentDB">
+<summary><span class="t-title">Amazon DocumentDB</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon DocumentDB là Managed Document Database tương thích MongoDB API, lưu dữ liệu dạng JSON-like Document với Schema linh hoạt.</p>
+<p>Các Document không bắt buộc có cùng bộ thuộc tính.</p>
+<pre><code class="language-json">{
+  &quot;name&quot;: &quot;Phone&quot;,
+  &quot;color&quot;: &quot;Black&quot;
+}</code></pre>
+<pre><code class="language-json">{
+  &quot;name&quot;: &quot;Laptop&quot;,
+  &quot;ram&quot;: &quot;16GB&quot;,
+  &quot;cpu&quot;: &quot;M3&quot;
+}</code></pre>
+<h3>Cách hoạt động</h3>
+<pre class="flow-diagram"><code class="language-text">Application
+    ↓ MongoDB Driver
+DocumentDB Cluster
+    ├── Primary Instance
+    ├── Read Replicas
+    └── Distributed Storage</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>MongoDB Compatibility</td><td>Tương thích MongoDB API nhưng không phải MongoDB hoàn chỉnh.</td></tr>
+<tr><td>High Availability</td><td>Replication qua nhiều AZ, hỗ trợ Failover.</td></tr>
+<tr><td>Storage Scaling</td><td>Tự động mở rộng Storage.</td></tr>
+<tr><td>Serverless</td><td>Tự động điều chỉnh Compute Capacity theo DCU.</td></tr>
+<tr><td>Security</td><td>VPC, Security Group, TLS và Database Authentication.</td></tr>
+<tr><td>Document Size</td><td>Tối đa 16 MB/Document.</td></tr></tbody></table></div>
+<p>AWS quản lý Provisioning, Patching, Backup và Replication. Người dùng vẫn phải thiết kế Document, Index và tối ưu Query.</p>
+<h3>Trường hợp sử dụng</h3>
+<ul><li>Product Catalog có nhiều loại thuộc tính khác nhau.</li>
+<li>User Profile, Content Management System (CMS).</li>
+<li>Ứng dụng sử dụng MongoDB-compatible API.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Amazon Neptune">
+<summary><span class="t-title">Amazon Neptune</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Neptune là Managed Graph Database, tối ưu lưu trữ và truy vấn dữ liệu có nhiều mối quan hệ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Node / Vertex</td><td>Thực thể, ví dụ User, Product, Device.</td></tr>
+<tr><td>Edge</td><td>Mối quan hệ giữa các thực thể.</td></tr>
+<tr><td>Graph Traversal</td><td>Truy vấn bằng cách đi qua các mối quan hệ.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">User A ── FRIEND_OF ──→ User B
+                           │
+                         BOUGHT
+                           ↓
+                       Product X</code></pre>
+<p>Ví dụ: Tìm những sản phẩm mà bạn bè của User A đã mua.</p>
+<p>Neptune phù hợp với truy vấn qua nhiều mối quan hệ thay vì phải JOIN nhiều bảng như Relational Database.</p>
+<h3>Query Languages</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Graph Model</th><th scope="col">Query Language</th></tr></thead><tbody><tr><td>RDF – Subject, Predicate, Object</td><td>SPARQL</td></tr>
+<tr><td>Property Graph – Vertex, Edge, Property</td><td>Gremlin, openCypher</td></tr></tbody></table></div>
+<h3>Neptune Streams</h3>
+<p>Ghi lại các thay đổi trong Graph theo thứ tự để hệ thống khác có thể xử lý.</p>
+<div class="flow"><div class="node">Graph thay đổi</div>
+<div class="arrow">↓</div>
+<div class="node">Neptune Streams</div>
+<div class="arrow">↓</div>
+<div class="node">Consumer / Lambda</div>
+<div class="arrow">↓</div>
+<div class="node">OpenSearch / S3 / Cache</div></div>
+<p>Neptune hỗ trợ Read Replica, Backup, Replication và Failover.</p>
+<h3>Trường hợp sử dụng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Workload</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Social Network</td><td>Quan hệ bạn bè, Like, Follow.</td></tr>
+<tr><td>Fraud Detection</td><td>Tìm tài khoản dùng chung thiết bị hoặc địa chỉ.</td></tr>
+<tr><td>Recommendation</td><td>Gợi ý sản phẩm dựa trên mối quan hệ.</td></tr>
+<tr><td>Knowledge Graph</td><td>Liên kết thông tin giữa các thực thể.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Amazon Timestream">
+<summary><span class="t-title">Amazon Timestream</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Timestream for LiveAnalytics là Serverless Time-Series Database, tối ưu lưu trữ và phân tích dữ liệu theo thời gian.</p>
+<pre class="flow-diagram"><code class="language-text">10:00 → CPU = 40%
+10:01 → CPU = 55%
+10:02 → CPU = 80%</code></pre>
+<h3>Data Model</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Timestamp</td><td>Thời điểm ghi nhận</td><td>10:00</td></tr>
+<tr><td>Dimensions</td><td>Thuộc tính xác định nguồn dữ liệu</td><td>DeviceID, Region</td></tr>
+<tr><td>Measures</td><td>Giá trị đo được</td><td>Temperature, CPU, Humidity</td></tr></tbody></table></div>
+<p>Multi-measure Record: Lưu nhiều Measures có cùng Timestamp trong một Record, giúp giảm số lượng Write Request.</p>
+<h3>Cách hoạt động</h3>
+<div class="flow"><div class="node">IoT / Application</div>
+<div class="arrow">↓</div>
+<div class="node">Timestream Write API</div>
+<div class="arrow">↓</div>
+<div class="node">Memory Store (dữ liệu mới)</div>
+<div class="arrow">↓</div>
+<div class="node">Magnetic Store (dữ liệu lịch sử)</div>
+<div class="arrow">↓</div>
+<div class="node">SQL Query → Dashboard</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Memory Store</td><td>Truy vấn nhanh dữ liệu gần đây.</td></tr>
+<tr><td>Magnetic Store</td><td>Lưu dữ liệu lâu dài với chi phí thấp hơn.</td></tr>
+<tr><td>SQL Query</td><td>Phân tích và tổng hợp dữ liệu theo thời gian.</td></tr>
+<tr><td>Scheduled Query</td><td>Chạy Query định kỳ để tạo dữ liệu tổng hợp.</td></tr></tbody></table></div>
+<h3>Trường hợp sử dụng</h3>
+<ul><li>IoT: Temperature, Humidity, Battery.</li>
+<li>Application Monitoring: CPU, Latency, Error Count.</li>
+<li>Financial Time-Series và Clickstream Analytics.</li></ul>
+<p>Lưu ý: Theo tài liệu gốc, Timestream for LiveAnalytics ngừng nhận khách hàng mới từ 20/06/2025. Timestream for InfluxDB là lựa chọn khác, có kiến trúc riêng.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Keyspaces (for Apache Cassandra)">
+<summary><span class="t-title">Amazon Keyspaces (for Apache Cassandra)</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Keyspaces là Serverless NoSQL Wide-column Database tương thích Apache Cassandra, giúp chạy ứng dụng Cassandra mà không cần quản lý Nodes hoặc Cluster.</p>
+<pre class="flow-diagram"><code class="language-text">Cassandra Application
+        ↓ CQL / Cassandra Driver
+Amazon Keyspaces
+        ├── AZ A
+        ├── AZ B
+        └── AZ C</code></pre>
+<h3>Các tính năng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Cassandra Compatibility</td><td>Hỗ trợ Cassandra Query Language (CQL).</td></tr>
+<tr><td>High Availability</td><td>Tự động Replication qua 3 AZ.</td></tr>
+<tr><td>On-Demand Mode</td><td>Trả phí theo Read/Write Request thực tế.</td></tr>
+<tr><td>Provisioned Mode</td><td>Cấp trước Read/Write Capacity, hỗ trợ Auto Scaling.</td></tr>
+<tr><td>Encryption</td><td>Mã hóa mặc định, hỗ trợ Customer Managed KMS Key.</td></tr>
+<tr><td>PITR</td><td>Khôi phục dữ liệu trong phạm vi 35 ngày.</td></tr>
+<tr><td>CDC Streams</td><td>Ghi nhận thay đổi dữ liệu để hệ thống downstream xử lý.</td></tr></tbody></table></div>
+<p>Dùng khi: Migrate ứng dụng Cassandra lên AWS hoặc chạy Wide-column Database quy mô lớn mà không muốn quản lý hạ tầng.</p>
+<p>Cần kiểm tra khả năng tương thích CQL trước khi Migration.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-databases" class="exam-tips"><h3 id="exam-tips-databases">Tóm tắt &amp; So sánh</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Database</th><th scope="col">Data Model</th><th scope="col">Trường hợp sử dụng</th></tr></thead><tbody><tr><td>RDS / Aurora</td><td>Relational</td><td>Transaction, Order, Payment</td></tr>
+<tr><td>DynamoDB</td><td>Key-Value / Document</td><td>NoSQL, truy cập theo Key</td></tr>
+<tr><td>DocumentDB</td><td>Document</td><td>Product Catalog, User Profile</td></tr>
+<tr><td>Neptune</td><td>Graph</td><td>Social Network, Fraud Detection</td></tr>
+<tr><td>Timestream</td><td>Time-Series</td><td>IoT, Metrics, Monitoring</td></tr>
+<tr><td>Keyspaces</td><td>Wide-column</td><td>Cassandra Workload</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Cần MongoDB-compatible  → DocumentDB
+Cần truy vấn quan hệ    → Neptune
+Cần phân tích thời gian → Timestream
+Cần Cassandra-compatible → Keyspaces</code></pre>
+</div></aside>

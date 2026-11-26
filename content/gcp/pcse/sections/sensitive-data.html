@@ -1,0 +1,122 @@
+<details class="topic" data-track="Sensitive Data Protection: discovery và inspection">
+<summary><span class="t-title">Sensitive Data Protection: discovery và inspection</span></summary>
+<div class="body">
+<p><strong>Sensitive Data Protection</strong> (SDP, trước đây là Cloud DLP; API vẫn tên là Cloud Data Loss Prevention API — DLP API) phát hiện, phân loại và de-identify dữ liệu nhạy cảm như PII, số thẻ, credential.</p>
+<h3>Ba cách quét</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Phạm vi</th><th scope="col">Kết quả</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Discovery service (data profiling)</td><td>Organization, folder, project: BigQuery, Cloud SQL, Cloud Storage...</td><td>Data profile: infoType tìm thấy, mức nhạy cảm/rủi ro dữ liệu, chạy định kỳ</td><td>Biết dữ liệu nhạy cảm nằm ở đâu trên toàn tổ chức</td></tr>
+<tr><td>Inspection job (DlpJob)</td><td>Một bảng/bucket cụ thể, có sampling</td><td>Từng finding và vị trí; action: lưu BigQuery, Pub/Sub, publish lên SCC</td><td>Quét sâu một nguồn đã biết</td></tr>
+<tr><td>Hybrid job / content method</td><td>Dữ liệu ngoài Google Cloud hoặc gửi trực tiếp (<code>content.inspect</code>, <code>content.deidentify</code>, <code>image.redact</code>)</td><td>Trả kết quả đồng bộ, không lưu</td><td>Lọc dữ liệu trong pipeline/ứng dụng, chatbot, log</td></tr></tbody></table></div>
+<h3>InfoType và template</h3>
+<ul><li>Built-in infoType: <code>EMAIL_ADDRESS</code>, <code>CREDIT_CARD_NUMBER</code>, <code>PHONE_NUMBER</code>, mã định danh theo quốc gia...; mỗi finding có <em>likelihood</em> (VERY_UNLIKELY → VERY_LIKELY).</li>
+<li>Custom infoType: dictionary (danh sách từ), regex (mã nhân viên), stored infoType (từ điển lớn), hotword rule tăng/giảm likelihood theo ngữ cảnh, exclusion rule giảm false positive.</li>
+<li><strong>Inspection template</strong> và <strong>de-identification template</strong>: cấu hình dùng lại, quản lý tập trung, tách quyền giữa người định nghĩa và người chạy.</li>
+<li>Kết quả discovery có thể publish sang SCC (tăng mức nghiêm trọng của finding trên resource chứa dữ liệu nhạy cảm), gắn tag cho resource để áp IAM/policy theo mức nhạy cảm.</li></ul>
+<h3>Risk analysis</h3>
+<p>Phân tích nguy cơ tái định danh của bảng BigQuery trước/sau de-identify: k-anonymity, l-diversity, k-map, δ-presence — dùng khi chia sẻ dataset cho bên thứ ba/nghiên cứu.</p>
+</div>
+</details>
+<details class="topic" data-track="De-identification: redaction, pseudonymization và FPE">
+<summary><span class="t-title">De-identification: redaction, pseudonymization và FPE</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kỹ thuật</th><th scope="col">Ví dụ</th><th scope="col">Đảo ngược?</th><th scope="col">Giữ khả năng join/phân tích</th></tr></thead><tbody>
+<tr><td>Redaction</td><td>Xóa giá trị</td><td>Không</td><td>Không</td></tr>
+<tr><td>Replacement (với infoType hoặc giá trị cố định)</td><td><code>[EMAIL_ADDRESS]</code></td><td>Không</td><td>Không</td></tr>
+<tr><td>Masking</td><td><code>****-****-****-1234</code></td><td>Không</td><td>Một phần</td></tr>
+<tr><td>Bucketing / generalization</td><td>Tuổi 37 → 30–40</td><td>Không</td><td>Có (thống kê)</td></tr>
+<tr><td>Date shifting</td><td>Dời ngày ngẫu nhiên nhất quán theo người</td><td>Không (trừ khi giữ context/key)</td><td>Giữ khoảng cách thời gian</td></tr>
+<tr><td>Cryptographic hashing (CryptoHashConfig)</td><td>HMAC-SHA-256 với key bí mật</td><td>Không</td><td>Có — cùng input cho cùng token (join được)</td></tr>
+<tr><td>Deterministic encryption (CryptoDeterministicConfig, AES-SIV)</td><td>Token kèm surrogate infoType</td><td>Có (re-identify bằng key)</td><td>Có</td></tr>
+<tr><td>Format-preserving encryption (CryptoReplaceFfxFpeConfig, FFX)</td><td>Số thẻ 16 chữ số → 16 chữ số khác</td><td>Có</td><td>Có, giữ định dạng/độ dài cho hệ thống cũ</td></tr></tbody></table></div>
+<ul><li><strong>Pseudonymization</strong> = thay giá trị bằng token nhất quán (hash, deterministic encryption, FPE); <strong>anonymization</strong> = không thể đảo ngược (redaction, masking, bucketing).</li>
+<li>Key cho phương pháp mật mã nên là <strong>KMS-wrapped key</strong>: data key được mã hóa bởi Cloud KMS, SDP gọi KMS để unwrap → kiểm soát và audit ai dùng key; người có quyền decrypt KMS mới re-identify được.</li>
+<li>FPE cần định nghĩa alphabet/charset; Google khuyến nghị deterministic encryption khi không bắt buộc giữ định dạng (bảo mật tốt hơn, có surrogate để re-identify dễ).</li></ul>
+<pre><code class="language-json">{
+  "deidentifyConfig": {
+    "infoTypeTransformations": {
+      "transformations": [{
+        "infoTypes": [{ "name": "CREDIT_CARD_NUMBER" }],
+        "primitiveTransformation": {
+          "cryptoDeterministicConfig": {
+            "cryptoKey": { "kmsWrapped": {
+              "wrappedKey": "BASE64_WRAPPED_KEY",
+              "cryptoKeyName": "projects/kms-proj/locations/global/keyRings/sdp/cryptoKeys/tokenize"
+            } },
+            "surrogateInfoType": { "name": "CC_TOKEN" }
+          }
+        }
+      }]
+    }
+  }
+}</code></pre>
+<h3>Mẫu kiến trúc</h3>
+<div class="flow flow-h"><span class="node">File upload vào bucket "quarantine"</span><span class="arrow">→</span><span class="node">Event → Cloud Run gọi SDP inspect</span><span class="arrow">→</span><span class="node">Nhạy cảm: de-identify / chuyển bucket hạn chế</span><span class="arrow">→</span><span class="node">Sạch: chuyển bucket dùng chung</span></div>
+<p>Streaming: Dataflow template dùng SDP de-identify trước khi ghi BigQuery. So với AWS: discovery ≈ Amazon Macie; content de-identify không có tương đương trực tiếp trong một dịch vụ AWS.</p>
+</div>
+</details>
+<details class="topic" data-track="Kiểm soát truy cập BigQuery, Cloud Storage, Cloud SQL">
+<summary><span class="t-title">Kiểm soát truy cập BigQuery, Cloud Storage, Cloud SQL</span></summary>
+<div class="body">
+<h3>BigQuery</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Cơ chế</th></tr></thead><tbody>
+<tr><td>Project/dataset/table</td><td>IAM (<code>roles/bigquery.dataViewer</code>, <code>dataEditor</code>, <code>jobUser</code> để chạy query)</td></tr>
+<tr><td>Chia sẻ một phần dữ liệu mà không cấp quyền bảng gốc</td><td>Authorized view / authorized dataset / authorized routine</td></tr>
+<tr><td>Cột</td><td>Column-level security bằng <strong>policy tag</strong> (taxonomy); chỉ ai có Fine-Grained Reader mới đọc cột</td></tr>
+<tr><td>Cột nhưng vẫn cho query</td><td><strong>Dynamic data masking</strong>: data policy trên policy tag (hash SHA-256, nullify, giá trị mặc định, mask email, 4 ký tự cuối...); Masked Reader thấy giá trị đã mask</td></tr>
+<tr><td>Dòng</td><td>Row-level access policy (filter theo điều kiện, cấp cho principal)</td></tr>
+<tr><td>Ngữ cảnh/exfiltration</td><td>VPC Service Controls; CMEK cho dataset</td></tr></tbody></table></div>
+<pre><code class="language-bash">bq query --use_legacy_sql=false '
+CREATE ROW ACCESS POLICY vn_only ON sales.orders
+GRANT TO ("group:sales-vn@example.com")
+FILTER USING (country = "VN")'</code></pre>
+<h3>Cloud Storage</h3>
+<ul><li>Uniform bucket-level access + IAM (có điều kiện theo tiền tố tên object); public access prevention.</li>
+<li><strong>Signed URL</strong> (V4, tối đa 7 ngày) cho người không có Google identity tải lên/tải xuống một object có thời hạn; ký bằng SA (signBlob, không cần key file).</li>
+<li>Retention policy + <strong>Bucket Lock</strong> (khóa vĩnh viễn, đáp ứng WORM), object hold (event-based/temporary), Object Retention Lock theo từng object; <strong>soft delete</strong> giữ object đã xóa trong thời gian cấu hình (mặc định 7 ngày) để khôi phục.</li></ul>
+<h3>Object lifecycle</h3>
+<pre><code class="language-json">{
+  "lifecycle": { "rule": [
+    { "action": { "type": "SetStorageClass", "storageClass": "COLDLINE" },
+      "condition": { "age": 90, "matchesPrefix": ["logs/"] } },
+    { "action": { "type": "Delete" },
+      "condition": { "age": 2555, "matchesPrefix": ["logs/"] } },
+    { "action": { "type": "Delete" },
+      "condition": { "isLive": false, "numNewerVersions": 3 } },
+    { "action": { "type": "AbortIncompleteMultipartUpload" },
+      "condition": { "age": 7 } }
+  ] }
+}</code></pre>
+<ul><li>Lifecycle giảm dữ liệu tồn đọng (data minimization) và chi phí; không xóa được object đang bị retention policy/hold giữ.</li>
+<li>Xóa dữ liệu theo yêu cầu: kết hợp lifecycle Delete với crypto-shredding (hủy CMEK key version) khi cần đảm bảo không khôi phục.</li></ul>
+<pre><code class="language-bash">gcloud storage buckets update gs://audit-logs-archive --lifecycle-file=lifecycle.json
+gcloud storage buckets update gs://audit-logs-archive --retention-period=7y
+gcloud storage buckets update gs://audit-logs-archive --lock-retention-period   # không thể hoàn tác</code></pre>
+<h3>Cloud SQL</h3>
+<ul><li>Private IP (PSC hoặc private services access), tắt public IP (<code>sql.restrictPublicIp</code>); nếu buộc public IP thì không mở authorized network 0.0.0.0/0.</li>
+<li><strong>Cloud SQL Auth Proxy</strong> / connector: kết nối mã hóa TLS, xác thực bằng IAM (<code>roles/cloudsql.client</code>) — không cần quản lý chứng chỉ client hay allowlist IP.</li>
+<li><strong>IAM database authentication</strong>: user/SA đăng nhập DB bằng token IAM thay mật khẩu; mật khẩu DB còn lại lưu Secret Manager.</li>
+<li>Bắt buộc SSL/TLS cho kết nối; CMEK; audit (pgAudit cho PostgreSQL, Data Access audit log).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cần biết PII nằm ở bảng/bucket nào trên toàn tổ chức</td><td>SDP discovery service ở cấp organization</td><td>Inspection job từng bảng không mở rộng được cho hàng nghìn bảng.</td></tr>
+<tr><td>Analyst cần join theo số CMND nhưng không được thấy giá trị thật; team khác đôi khi cần khôi phục</td><td>Deterministic encryption (hoặc FPE) với KMS-wrapped key</td><td>Masking/redaction không join được, không đảo ngược được.</td></tr>
+<tr><td>Hệ thống cũ yêu cầu token giữ đúng định dạng 16 chữ số</td><td>Format-preserving encryption (FFX)</td><td>Hash HMAC đổi định dạng.</td></tr>
+<tr><td>Cần token nhất quán, không bao giờ được đảo ngược</td><td>Cryptographic hashing (HMAC-SHA-256)</td><td>Deterministic encryption đảo ngược được bằng key.</td></tr>
+<tr><td>Ẩn PII trong transcript chatbot trước khi lưu</td><td>SDP <code>content.deidentify</code> trong pipeline</td><td>Inspection job chỉ quét dữ liệu đã lưu.</td></tr>
+<tr><td>Nhóm marketing được query bảng khách hàng nhưng không thấy cột email</td><td>Policy tag + dynamic data masking (hoặc column-level security)</td><td>Tạo bản copy bảng bỏ cột gây trùng lặp dữ liệu.</td></tr>
+<tr><td>Đối tác ngoài cần tải một file trong 24 giờ, không có tài khoản Google</td><td>Signed URL hết hạn 24 giờ</td><td>Cấp allUsers là public cho tất cả.</td></tr>
+<tr><td>Log phải giữ 7 năm, không ai (kể cả admin) được xóa sớm</td><td>Retention policy + Bucket Lock</td><td>IAM deny vẫn có thể bị admin cấp cao gỡ; lifecycle không chặn xóa.</td></tr>
+<tr><td>Ứng dụng GKE kết nối Cloud SQL không quản lý allowlist IP và chứng chỉ</td><td>Cloud SQL Auth Proxy/connector + IAM database authentication</td><td>Authorized network với IP public node không an toàn và hay đổi.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-sensitive-data" class="exam-tips"><h3 id="exam-tips-sensitive-data">Tóm tắt</h3><div class="body">
+<ul><li>SDP (ex-Cloud DLP): discovery (profile toàn org), inspection job, hybrid/content method; infoType built-in/custom, template.</li>
+<li>Không đảo ngược: redaction, replacement, masking, bucketing, hash. Đảo ngược: deterministic encryption, FPE — dùng KMS-wrapped key.</li>
+<li>BigQuery: IAM, authorized view, policy tag (cột), dynamic data masking, row access policy, VPC SC.</li>
+<li>Cloud Storage: UBLA, public access prevention, signed URL ≤ 7 ngày, retention + Bucket Lock, soft delete, lifecycle.</li>
+<li>Cloud SQL: private IP, Auth Proxy, IAM DB auth, restrictPublicIp, SSL bắt buộc.</li></ul>
+</div></aside>

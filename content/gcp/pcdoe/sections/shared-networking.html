@@ -1,0 +1,101 @@
+<details class="topic" data-track="Shared VPC">
+<summary><span class="t-title">Shared VPC</span></summary>
+<div class="body">
+<h3>Mô hình</h3>
+<pre class="flow-diagram"><code class="language-text">Host project (prj-net-host) — VPC "shared-vpc"
+├── subnet prod-us-central1   ──► service project prj-web-prod  (VM, GKE, Cloud Run Direct VPC egress)
+├── subnet prod-europe-west1  ──► service project prj-payments-prod
+└── subnet nonprod-us-central1 ─► service project prj-web-dev, prj-web-stg
+
+Network team: quản lý subnet, firewall, route, Cloud NAT, Interconnect/VPN (ở host)
+App team: tạo resource trong service project, chỉ dùng subnet được cấp</code></pre>
+<ul><li>Bật Shared VPC trên <strong>host project</strong>, gắn <strong>service project</strong>. Một service project chỉ gắn với một host project; một project không thể vừa là host vừa là service.</li>
+<li>Role: <code>roles/compute.xpnAdmin</code> (Shared VPC Admin, cấp ở org/folder) để bật host và gắn project; <code>roles/compute.networkUser</code> cấp cho app team/service account trên <strong>từng subnet</strong> hoặc cả host project.</li>
+<li>GKE trong service project dùng subnet của host cần cấp networkUser cho service agent của GKE và thêm quyền Host Service Agent User.</li>
+<li>Lợi ích DevOps: tách quyền mạng (network team) khỏi quyền ứng dụng; firewall/route tập trung; IP plan thống nhất.</li></ul>
+<h3>Thường kết hợp</h3>
+<ul><li><strong>Cloud NAT</strong> cho VM/GKE node không có external IP đi Internet (tải package, gọi API bên ngoài).</li>
+<li><strong>Private Google Access</strong> (bật theo subnet) để VM không có external IP gọi Google APIs (Artifact Registry, Cloud Storage, Logging).</li>
+<li>Hierarchical firewall policy ở org/folder để áp rule chung (chặn SSH từ Internet, cho phép health check range của load balancer).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="VPC Peering, Network Connectivity Center &amp; Private Service Connect">
+<summary><span class="t-title">VPC Peering, Network Connectivity Center &amp; Private Service Connect</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Khi chọn trong đề</th></tr></thead><tbody><tr><td>Shared VPC</td><td>Một VPC dùng chung giữa nhiều project trong cùng organization</td><td>Quản trị mạng tập trung, nhiều team cùng org</td></tr>
+<tr><td>VPC Network Peering</td><td>Kết nối hai VPC (cùng hoặc khác org) bằng IP nội bộ; <strong>không bắc cầu (non-transitive)</strong>; dải IP không được chồng lấn</td><td>Ít VPC, cần nối trực tiếp, độ trễ thấp</td></tr>
+<tr><td>Network Connectivity Center (NCC)</td><td>Mô hình hub-and-spoke: VPC spoke và hybrid spoke (Cloud VPN, Interconnect, Router appliance); các VPC spoke liên thông qua hub</td><td>Nhiều VPC cần full-mesh mà peering không bắc cầu; kết nối hybrid/multicloud tập trung</td></tr>
+<tr><td>Private Service Connect (PSC)</td><td>Consumer truy cập dịch vụ qua endpoint IP nội bộ trong VPC của mình; producer publish qua service attachment; không cần peering, chịu được IP chồng lấn</td><td>Expose dịch vụ nội bộ cho team/khách hàng khác; truy cập Google APIs qua endpoint riêng</td></tr></tbody></table></div>
+<h3>Ghi nhớ</h3>
+<ul><li>A peer B, B peer C → A <strong>không</strong> tới được C qua peering. Nếu đề nói "cần transitive giữa nhiều VPC" → NCC (VPC spoke) hoặc thiết kế Shared VPC.</li>
+<li>PSC hướng dịch vụ (service-oriented): chỉ mở đúng một dịch vụ, không mở cả dải mạng → an toàn hơn peering khi chia sẻ giữa tổ chức.</li>
+<li>Kết nối on-prem: HA VPN (SLA 99.99% khi cấu hình đúng 2 tunnel/2 interface), Dedicated/Partner Interconnect; Cloud Router trao đổi route bằng BGP.</li>
+<li>Pipeline deploy vào private GKE cluster: dùng Cloud Build <strong>private pool</strong> peer vào VPC, hoặc DNS-based endpoint / Connect gateway của fleet.</li></ul>
+<p><strong>So với AWS</strong>: Shared VPC ≈ VPC sharing qua RAM; NCC ≈ Transit Gateway; PSC ≈ PrivateLink.</p>
+</div>
+</details>
+<details class="topic" data-track="Monitoring đa project: metrics scope">
+<summary><span class="t-title">Monitoring đa project: metrics scope</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul><li><strong>Metrics scope</strong>: tập các project mà một project (gọi là <strong>scoping project</strong>) có thể xem metric. Mặc định chỉ chứa chính nó.</li>
+<li>Scoping project lưu alerting policy, uptime check, dashboard, synthetic monitor, service/SLO, group. Dữ liệu metric vẫn nằm ở project gốc (resource container).</li>
+<li>Giới hạn: <strong>375 project</strong> được hỗ trợ chính thức trong một metrics scope (có thể thêm tới 3.500 nhưng hiệu năng có thể giảm).</li></ul>
+<h3>Mẫu thiết kế khuyến nghị</h3>
+<pre class="flow-diagram"><code class="language-text">prj-mon-sre (scoping project, KHÔNG chứa workload)
+   ├── monitored: prj-web-prod, prj-payments-prod, prj-web-stg ...
+   └── alert policy + dashboard + SLO dùng chung cho SRE
+
+prj-mon-team-a (scoping)  → monitored: dự án của team A
+prj-mon-team-b (scoping)  → monitored: dự án của team B</code></pre>
+<ul><li>Dùng project <strong>trống</strong> làm scoping project: không lẫn time series của chính nó, ít phải lọc.</li>
+<li>Nhiều scoping project để phân quyền: team A chỉ thấy project của team A; SRE thấy tất cả.</li>
+<li>Quyền: <code>roles/monitoring.viewer</code> trên scoping project là đủ để xem dữ liệu các project được giám sát; sửa scope cần <code>roles/monitoring.admin</code> trên scoping project và từng project thêm vào.</li>
+<li>Trace có <strong>trace scope</strong> tương tự để gom trace nhiều project; Logging dùng <strong>log scope</strong> hoặc gom log về một nơi bằng sink (xem dưới).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Logging đa project: aggregated sink &amp; log tập trung">
+<summary><span class="t-title">Logging đa project: aggregated sink &amp; log tập trung</span></summary>
+<div class="body">
+<h3>Kiến trúc log tập trung</h3>
+<div class="flow"><div class="node">Log của mọi project trong org / folder</div>
+<div class="arrow">↓</div>
+<div class="node">Aggregated sink ở org hoặc folder (<code>--include-children</code>), có filter</div>
+<div class="arrow">↓</div>
+<div class="node">Đích: log bucket trong prj-logging (Log Analytics) / BigQuery / Cloud Storage / Pub/Sub</div>
+<div class="arrow">↓</div>
+<div class="node">Security/SRE truy vấn tập trung; phân quyền bằng log view</div></div>
+<pre><code class="language-bash">gcloud logging sinks create org-audit-sink \
+  logging.googleapis.com/projects/prj-logging/locations/europe-west1/buckets/central-audit \
+  --organization=123456789012 --include-children \
+  --log-filter='logName:"cloudaudit.googleapis.com"'
+# Sau đó cấp roles/logging.bucketWriter cho writer identity của sink trên bucket đích</code></pre>
+<h3>Hai loại aggregated sink</h3>
+<ul><li><strong>Non-intercepting</strong>: sao chép log về đích trung tâm; sink trong project con vẫn chạy bình thường.</li>
+<li><strong>Intercepting</strong>: log khớp filter chỉ đi tới đích của sink cha, không còn qua sink của project con (trừ <code>_Required</code> vẫn luôn nhận). Dùng khi muốn ép toàn bộ log về một chỗ và tránh trùng lặp chi phí.</li></ul>
+<h3>Lưu ý</h3>
+<ul><li>Sink không hồi tố: chỉ áp cho log tới sau khi tạo.</li>
+<li>Mỗi sink có <strong>writer identity</strong> (service account) — quên cấp quyền ghi ở đích là lỗi phổ biến nhất.</li>
+<li>Bucket <code>_Default</code> của folder/org không đổi được retention; bucket tự tạo chỉ tạo được ở project.</li>
+<li>Đích là project khác: chỉ "1 hop" — sink của project đích không tiếp tục route lại.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Network team muốn kiểm soát subnet/firewall, app team tự tạo GKE trong project riêng</td><td>Shared VPC: host project + service project, cấp networkUser theo subnet</td><td>Peering từng project tạo nhiều VPC rời rạc, firewall phân tán</td></tr>
+<tr><td>VPC A peer B, B peer C; workload ở A không gọi được C</td><td>Peering non-transitive → dùng NCC VPC spoke (hoặc peer trực tiếp A–C)</td><td>Thêm route tĩnh qua B không làm peering bắc cầu</td></tr>
+<tr><td>Expose một API nội bộ cho tổ chức khác có dải IP trùng với mình</td><td>Private Service Connect (service attachment + endpoint)</td><td>Peering yêu cầu dải không chồng lấn và mở cả mạng</td></tr>
+<tr><td>SRE cần một dashboard và alert cho 40 project production</td><td>Scoping project riêng (trống), thêm 40 project vào metrics scope</td><td>Tạo dashboard trong từng project rời rạc; dùng project prod làm scoping lẫn dữ liệu</td></tr>
+<tr><td>Security cần mọi audit log của org về một nơi, kể cả project tạo sau này</td><td>Aggregated sink ở organization với <code>--include-children</code></td><td>Sink từng project bỏ sót project mới</td></tr>
+<tr><td>Sink tạo xong nhưng bucket/dataset đích không có log</td><td>Cấp quyền ghi cho writer identity của sink ở đích</td><td>Sink cũng không hồi tố — log cũ không tự xuất hiện</td></tr>
+<tr><td>Team A chỉ được xem metric project của team A, SRE xem tất cả</td><td>Nhiều scoping project với metrics scope khác nhau</td><td>Một metrics scope chung lộ dữ liệu của mọi team</td></tr>
+<tr><td>VM không có external IP cần kéo image từ Artifact Registry</td><td>Bật Private Google Access trên subnet (hoặc PSC endpoint cho Google APIs)</td><td>Cloud NAT cũng được nhưng không cần thiết cho Google APIs</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-shared-networking" class="exam-tips"><h3 id="exam-tips-shared-networking">Tóm tắt</h3><div class="body">
+<ul><li>Shared VPC = host project + service project; Shared VPC Admin ở org/folder, Network User trên subnet.</li>
+<li>Peering non-transitive, không chồng lấn IP; NCC cho hub-and-spoke; PSC cho dịch vụ riêng lẻ, chịu IP trùng.</li>
+<li>Metrics scope: scoping project trống, tối đa 375 project được hỗ trợ; nhiều scope để phân quyền.</li>
+<li>Log tập trung: aggregated sink ở org/folder (<code>--include-children</code>), intercepting vs non-intercepting, nhớ cấp quyền cho writer identity.</li></ul>
+</div></aside>

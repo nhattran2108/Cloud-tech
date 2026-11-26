@@ -1,0 +1,150 @@
+<details class="topic" data-track="Thu thập log: agent, structured logging, audit &amp; flow logs">
+<summary><span class="t-title">Thu thập log: agent, structured logging, audit &amp; flow logs</span></summary>
+<div class="body">
+<h3>Nguồn log theo nền tảng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Cách thu thập</th></tr></thead><tbody><tr><td>Compute Engine</td><td><strong>Ops Agent</strong> (Fluent Bit cho log, OpenTelemetry Collector cho metric/trace) — thay cho legacy Logging/Monitoring agent; chỉ hỗ trợ VM Compute Engine</td></tr>
+<tr><td>GKE, Cloud Run, Cloud Run functions, App Engine</td><td>Agent tích hợp sẵn đọc stdout/stderr; ghi <strong>JSON một dòng</strong> để có structured log</td></tr>
+<tr><td>Ứng dụng instrument OpenTelemetry</td><td>Gửi OTLP tới Telemetry API (qua Collector) hoặc qua Ops Agent (OTLP receiver)</td></tr>
+<tr><td>Hybrid/multicloud</td><td>OpenTelemetry Collector / Fluent Bit gửi về Cloud Logging; cluster attached dùng thành phần logging của fleet</td></tr></tbody></table></div>
+<pre><code class="language-json">{"severity":"ERROR","message":"payment failed","orderId":"A123",
+ "httpRequest":{"requestMethod":"POST","status":502,"latency":"1.2s"},
+ "logging.googleapis.com/trace":"projects/prj-web-prod/traces/4bf92f3577b34da6a3ce929d0e0e4736",
+ "logging.googleapis.com/spanId":"00f067aa0ba902b7",
+ "logging.googleapis.com/labels":{"team":"payments"}}</code></pre>
+<p>Agent chuyển các key đặc biệt (<code>severity</code>, <code>message</code>, <code>httpRequest</code>, <code>logging.googleapis.com/trace</code>, <code>spanId</code>, <code>labels</code>...) thành field của LogEntry; phần còn lại nằm trong <code>jsonPayload</code>.</p>
+<h3>Cloud Audit Logs</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Mặc định</th><th scope="col">Tắt được</th><th scope="col">Bucket</th></tr></thead><tbody><tr><td>Admin Activity</td><td>Luôn ghi</td><td>Không</td><td><code>_Required</code></td></tr>
+<tr><td>System Event</td><td>Luôn ghi</td><td>Không</td><td><code>_Required</code></td></tr>
+<tr><td>Data Access</td><td><strong>Tắt</strong> (trừ BigQuery)</td><td>Có — bật theo dịch vụ, tính phí</td><td><code>_Default</code></td></tr>
+<tr><td>Policy Denied</td><td>Ghi khi bị từ chối do security policy (ví dụ VPC Service Controls)</td><td>Không tắt, nhưng loại trừ được bằng exclusion</td><td><code>_Default</code></td></tr></tbody></table></div>
+<h3>Log mạng</h3>
+<ul><li><strong>VPC Flow Logs</strong>: bật theo subnet; chỉnh aggregation interval, sampling rate, metadata để cân bằng chi tiết và chi phí. Dùng cho phân tích traffic, bảo mật, ước tính egress.</li>
+<li>Firewall Rules Logging: bật theo rule để biết rule nào allow/deny kết nối.</li>
+<li>Load balancer request log (có sample rate), Cloud Service Mesh access log và telemetry giữa service.</li></ul>
+<pre><code class="language-yaml"># /etc/google-cloud-ops-agent/config.yaml — thu log ứng dụng, parse JSON, bỏ field nhạy cảm
+logging:
+  receivers:
+    app:
+      type: files
+      include_paths: [/var/log/myapp/*.log]
+  processors:
+    parse:
+      type: parse_json
+    drop_debug:
+      type: exclude_logs
+      match_any: ['severity = "DEBUG"']
+    scrub:
+      type: modify_fields
+      fields:
+        jsonPayload.card_number:
+          omit_if: 'jsonPayload.card_number != ""'
+  service:
+    pipelines:
+      app:
+        receivers: [app]
+        processors: [parse, drop_debug, scrub]</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Log Router, sink, bucket &amp; retention">
+<summary><span class="t-title">Log Router, sink, bucket &amp; retention</span></summary>
+<div class="body">
+<h3>Luồng</h3>
+<div class="flow"><div class="node">LogEntry vào Cloud Logging API</div>
+<div class="arrow">↓</div>
+<div class="node">Log Router: mỗi sink so khớp inclusion filter, trừ exclusion filter</div>
+<div class="arrow">↓</div>
+<div class="node"><code>_Required</code> sink (audit, không sửa được) · <code>_Default</code> sink (sửa/tắt được) · sink tự tạo</div>
+<div class="arrow">↓</div>
+<div class="node">Đích: log bucket · BigQuery · Cloud Storage · Pub/Sub · project khác</div></div>
+<h3>Bucket mặc định</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Bucket</th><th scope="col">Nội dung</th><th scope="col">Retention</th></tr></thead><tbody><tr><td><code>_Required</code></td><td>Admin Activity, System Event, Access Transparency</td><td>400 ngày, <strong>không đổi được</strong></td></tr>
+<tr><td><code>_Default</code> (project)</td><td>Mọi log khác không bị loại trừ</td><td>30 ngày mặc định, chỉnh 1–3650 ngày</td></tr>
+<tr><td>Bucket tự tạo (chỉ ở project)</td><td>Theo sink</td><td>30 ngày mặc định, 1–3650 ngày; có thể khóa retention, CMEK, chọn region</td></tr></tbody></table></div>
+<h3>Chọn đích sink</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Đích</th></tr></thead><tbody><tr><td>Truy vấn, điều tra, giữ lâu trong Logging, phân tích SQL</td><td>Log bucket (nâng cấp Log Analytics, có thể link BigQuery dataset)</td></tr>
+<tr><td>Phân tích BI, join với dữ liệu khác</td><td>BigQuery dataset</td></tr>
+<tr><td>Lưu trữ rẻ dài hạn, tuân thủ (WORM)</td><td>Cloud Storage (lifecycle sang Coldline/Archive, Bucket Lock)</td></tr>
+<tr><td>Streaming sang SIEM/Splunk, xử lý real-time</td><td>Pub/Sub</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud logging sinks create errors-to-bq \
+  bigquery.googleapis.com/projects/prj-logging/datasets/app_errors \
+  --log-filter='severity&gt;=ERROR AND resource.type="cloud_run_revision"' \
+  --use-partitioned-tables
+gcloud logging buckets update _Default --location=global --retention-days=90</code></pre>
+<ul><li>Sink <strong>không hồi tố</strong>; log cũ trong bucket có thể copy sang Cloud Storage nếu cần.</li>
+<li>Exclusion filter: tối đa 50 mỗi sink; được áp sau khi nhận log nên không giảm quota API ghi log.</li>
+<li>Quota mặc định 200 sink mỗi project.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Logs Explorer, Log Analytics &amp; log-based metric">
+<summary><span class="t-title">Logs Explorer, Log Analytics &amp; log-based metric</span></summary>
+<div class="body">
+<h3>Logging query language</h3>
+<pre><code class="language-text">resource.type="k8s_container"
+resource.labels.namespace_name="payments"
+severity&gt;=ERROR
+jsonPayload.orderId="A123"
+timestamp&gt;="2026-11-23T00:00:00Z"
+
+-- audit: ai đã xóa VM
+protoPayload.methodName="v1.compute.instances.delete"
+logName:"cloudaudit.googleapis.com%2Factivity"</code></pre>
+<ul><li>So sánh: <code>=</code>, <code>!=</code>, <code>&gt;=</code>, <code>:</code> (has/chứa), <code>=~</code> (regex); kết hợp <code>AND</code>/<code>OR</code>/<code>NOT</code>.</li>
+<li>Logs Explorer có histogram, field explorer, Live tail; Gemini Cloud Assist giải thích log và mở investigation từ entry lỗi.</li>
+<li>Error Reporting tự gom stack trace trong log thành nhóm lỗi, thông báo lỗi mới.</li></ul>
+<h3>Log Analytics</h3>
+<ul><li>Nâng cấp log bucket để truy vấn bằng <strong>SQL</strong> (group, aggregate, join log với trace); link BigQuery dataset để truy vấn từ BigQuery mà không tốn chi phí ingest/lưu trữ BigQuery (chỉ trả phí truy vấn).</li>
+<li>Log có từ trước khi nâng cấp cần thời gian backfill.</li></ul>
+<pre><code class="language-text">SELECT JSON_VALUE(json_payload.orderId) AS order_id, COUNT(*) AS errors
+FROM `prj-logging.us-central1.app-logs._AllLogs`
+WHERE severity = 'ERROR'
+  AND timestamp &gt; TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR)
+GROUP BY order_id ORDER BY errors DESC LIMIT 20</code></pre>
+<h3>Log-based metric</h3>
+<ul><li>User-defined: <strong>counter</strong> (đếm entry khớp filter) hoặc <strong>distribution</strong> (trích giá trị số như latency vào histogram); label trích từ field.</li>
+<li>Project-level (đếm log đi qua sink của project) hoặc bucket-scoped (đếm log nằm trong bucket, kể cả từ project khác).</li>
+<li>Không hồi tố; tính phí như custom metric; label nhiều giá trị (user ID) làm bùng nổ time series.</li>
+<li>Khác với <strong>log-based alert</strong> (log match condition): thông báo khi xuất hiện một entry cụ thể (ví dụ thay đổi IAM), không cần tạo metric.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Dữ liệu nhạy cảm &amp; tối ưu chi phí log">
+<summary><span class="t-title">Dữ liệu nhạy cảm &amp; tối ưu chi phí log</span></summary>
+<div class="body">
+<h3>Bảo vệ PII/PHI trong log</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Biện pháp</th></tr></thead><tbody><tr><td>Tại nguồn (tốt nhất)</td><td>Không log PII; che/hash trong code; processor của Ops Agent (<code>modify_fields</code>, <code>exclude_logs</code>) hoặc processor của OpenTelemetry Collector để xóa/che field trước khi gửi</td></tr>
+<tr><td>Trước khi lưu</td><td>Exclusion filter loại bỏ log chứa dữ liệu không được phép lưu</td></tr>
+<tr><td>Kiểm soát truy cập</td><td><strong>Log view</strong> (giới hạn entry theo filter); <strong>field-level access control</strong>: restricted fields trên bucket, chỉ người có <code>roles/logging.fieldAccessor</code> mới thấy field đó</td></tr>
+<tr><td>Phát hiện</td><td>Sensitive Data Protection quét dữ liệu log đã xuất (BigQuery/Cloud Storage) để tìm và de-identify</td></tr>
+<tr><td>Mã hóa / vị trí</td><td>CMEK cho log bucket, bucket đặt ở region yêu cầu</td></tr></tbody></table></div>
+<p>Lưu ý: restricted fields không được áp trong BigQuery linked dataset, và Live tail không hỗ trợ bucket có restricted fields.</p>
+<h3>Giảm chi phí log</h3>
+<ul><li>Exclusion filter cho log ồn ào giá trị thấp (health check thành công, debug); <strong>lấy mẫu</strong> bằng <code>sample(insertId, 0.9)</code> trong exclusion filter để bỏ 90% và giữ 10%.</li>
+<li>Chỉ bật Data Access audit log cho dịch vụ/project thật sự cần.</li>
+<li>Hạ log level ở production; giảm sampling rate VPC Flow Logs/LB log.</li>
+<li>Retention ngắn ở log bucket, log cần giữ lâu thì route sang Cloud Storage lớp lưu trữ rẻ.</li>
+<li><code>_Required</code> không tính phí nhưng cũng không chỉnh được; tránh route trùng một log vào nhiều bucket.</li></ul>
+<pre><code class="language-bash"># Loại 90% log health check của LB khỏi _Default
+gcloud logging sinks update _Default \
+  --add-exclusion=name=lb-healthcheck,filter='resource.type="http_load_balancer" AND httpRequest.status=200 AND httpRequest.requestUrl:"/healthz" AND sample(insertId, 0.9)'</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>VM không có metric memory/disk và log ứng dụng</td><td>Cài Ops Agent (cài hàng loạt bằng agent policy/VM Manager)</td><td>Legacy agent đã bị thay thế; metric mặc định của hypervisor không có memory</td></tr>
+<tr><td>Cần biết ai đọc dữ liệu trong bucket Cloud Storage</td><td>Bật Data Access audit log cho Cloud Storage</td><td>Admin Activity chỉ ghi thay đổi cấu hình, không ghi đọc dữ liệu</td></tr>
+<tr><td>Audit log phải giữ 7 năm, chi phí thấp, không sửa được</td><td>Sink sang Cloud Storage với Bucket Lock + lifecycle Archive</td><td>Log bucket tối đa 3650 ngày (10 năm) nhưng đắt hơn cho dữ liệu ít truy cập</td></tr>
+<tr><td>Gửi log real-time sang SIEM bên thứ ba</td><td>Sink sang Pub/Sub</td><td>Export Cloud Storage theo batch, không real-time</td></tr>
+<tr><td>Muốn đếm lỗi thanh toán theo phút để alert</td><td>Log-based metric (counter) + alerting policy</td><td>Log-based alert cho từng entry sẽ spam khi lỗi nhiều</td></tr>
+<tr><td>Thông báo ngay khi có ai sửa IAM policy của project prod</td><td>Log-based alert (log match) trên <code>SetIamPolicy</code></td><td>Tạo metric rồi alert là vòng vèo hơn cho sự kiện hiếm</td></tr>
+<tr><td>Dev được xem log nhưng không được thấy field email khách hàng</td><td>Restricted field trên bucket + <code>logging.fieldAccessor</code> chỉ cho nhóm được phép</td><td>Log view lọc cả entry, không ẩn từng field</td></tr>
+<tr><td>Chi phí Logging tăng do log health check</td><td>Exclusion filter (có <code>sample()</code> nếu muốn giữ một phần)</td><td>Giảm retention không giảm phí ingest</td></tr>
+<tr><td>Log ứng dụng trên Cloud Run không có severity, tất cả là text</td><td>Ghi JSON một dòng ra stdout với <code>severity</code>, <code>message</code></td><td>Cài Ops Agent không áp dụng cho Cloud Run</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-logging" class="exam-tips"><h3 id="exam-tips-logging">Tóm tắt</h3><div class="body">
+<ul><li>Ops Agent cho VM; GKE/Cloud Run đọc stdout JSON; key đặc biệt <code>severity</code>, <code>logging.googleapis.com/trace</code>.</li>
+<li>Audit: Admin Activity &amp; System Event luôn bật (<code>_Required</code>, 400 ngày); Data Access tắt mặc định trừ BigQuery.</li>
+<li>Log Router: sink (bucket, BigQuery, Cloud Storage, Pub/Sub, project), exclusion, không hồi tố; <code>_Default</code> 30 ngày, chỉnh 1–3650.</li>
+<li>Logging query language, Log Analytics (SQL, linked BigQuery), log-based metric (counter/distribution) vs log-based alert.</li>
+<li>PII: xử lý tại nguồn, field-level access control, log view, CMEK; giảm chi phí bằng exclusion + <code>sample()</code>.</li></ul>
+</div></aside>

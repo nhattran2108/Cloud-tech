@@ -1,0 +1,170 @@
+<details class="topic" data-track="Transit Gateway: route table, association &amp; propagation">
+<summary><span class="t-title">Transit Gateway: route table, association &amp; propagation</span></summary>
+<div class="body">
+<h3>Khái niệm cốt lõi</h3>
+<ul>
+<li>TGW là router L3 Regional, scale tự động. Attachment: VPC, VPN, DX gateway, Connect, peering (TGW/Cloud WAN), network function (Network Firewall, GWLB).</li>
+<li><strong>Association</strong>: mỗi attachment gắn đúng <em>1</em> TGW route table — bảng dùng để tra đích cho traffic <em>đi vào từ</em> attachment đó.</li>
+<li><strong>Propagation</strong>: attachment có thể quảng bá route của nó vào <em>nhiều</em> route table (VPC CIDR, route BGP từ VPN/DX/Connect).</li>
+<li>Default association/propagation route table: tiện cho “mọi thứ nói chuyện với mọi thứ”; tắt khi cần phân đoạn.</li>
+<li>VPC route table vẫn phải có route trỏ tới TGW — TGW không tự cập nhật VPC route table (trừ khi dùng prefix list/IaC).</li>
+<li>Static route, blackhole route, route tham chiếu prefix list; peering chỉ dùng static route.</li>
+</ul>
+<h3>Thứ tự ưu tiên route trong TGW route table</h3>
+<div class="flow"><div class="node">Longest prefix match</div>
+<div class="arrow">↓ cùng CIDR</div>
+<div class="node">Static → System (1:1 NAT) → Prefix list → VPC propagated → DX gateway propagated → Connect propagated → VPN over private DX → VPN propagated → VPN Concentrator → Client VPN → Peering propagated (Cloud WAN)</div>
+<div class="arrow">↓ cùng loại attachment, BGP</div>
+<div class="node">AS_PATH ngắn hơn → MED thấp hơn → eBGP hơn iBGP</div></div>
+<ul>
+<li>MED mặc định khi không gửi: 0 cho route từ DX, 100 cho route từ VPN/Connect.</li>
+<li>TGW chỉ hiển thị route được chọn; route backup chỉ xuất hiện khi route chính biến mất.</li>
+<li>ECMP: VPN (bật option VPN ECMP), Connect (tự động), DXGW (cùng prefix, prefix length, AS_PATH); không ECMP giữa các loại attachment khác nhau, không “AS-Path relax”.</li>
+</ul>
+<h3>Quota &amp; hiệu năng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hạng mục</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>Attachment/TGW</td><td>5.000</td></tr>
+<tr><td>Route table/TGW</td><td>20 (tăng được)</td></tr>
+<tr><td>Tổng route/TGW</td><td>10.000</td></tr>
+<tr><td>Băng thông VPC attachment</td><td>Tới 100 Gbps mỗi chiều mỗi AZ; ~7,5 triệu PPS</td></tr>
+<tr><td>DXGW / peering</td><td>Tới 100 Gbps mỗi chiều mỗi AZ</td></tr>
+<tr><td>TGW mỗi VPC</td><td>5; 1 VPC chỉ có 1 attachment tới cùng 1 TGW</td></tr>
+<tr><td>MTU</td><td>8500 (VPC, DX, Connect, peering); 1500 cho VPN</td></tr>
+</tbody></table></div>
+<ul>
+<li>Mỗi AZ bật cho attachment cần đúng 1 subnet; best practice: subnet /28 riêng cho TGW ENI, NACL mở, route table riêng.</li>
+<li>Traffic từ AZ mà attachment đích không có sẽ được chuyển sang AZ ngẫu nhiên có mặt (không phí TGW thêm).</li>
+<li>PMTUD chỉ cho traffic vào từ VPC/Connect attachment; không cho VPN, DX, peering. TGW clamp MSS.</li>
+</ul>
+<h3>Phân đoạn mẫu</h3>
+<pre class="flow-diagram"><code class="language-text">RT-Prod   : assoc = VPC prod-*     ; propagate = shared, on-prem (DXGW)
+RT-Dev    : assoc = VPC dev-*      ; propagate = shared
+RT-Shared : assoc = VPC shared     ; propagate = prod-*, dev-*, on-prem
+RT-OnPrem : assoc = DXGW, VPN      ; propagate = prod-*, shared
+→ prod và dev không thấy nhau; on-prem không thấy dev.</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Appliance mode &amp; inspection VPC tập trung">
+<summary><span class="t-title">Appliance mode &amp; inspection VPC tập trung</span></summary>
+<div class="body">
+<h3>Vấn đề bất đối xứng</h3>
+<p>TGW mặc định giữ traffic trong AZ nguồn. Khi traffic giữa VPC A (AZ a) và VPC B (AZ b) đi qua firewall stateful trong inspection VPC, chiều đi vào firewall AZ a, chiều về vào firewall AZ b → firewall stateful drop.</p>
+<p><strong>Appliance mode</strong> (bật trên VPC attachment của inspection VPC): TGW dùng flow hash để chọn một AZ cho cả hai chiều trong suốt vòng đời flow.</p>
+<pre class="flow-diagram"><code class="language-text">Spoke VPC A ─┐                     ┌──► Inspection VPC (appliance mode ON)
+Spoke VPC B ─┼─► TGW RT-Spoke ─────┤      TGW subnet → Firewall/GWLBe subnet
+On-prem    ──┘   0.0.0.0/0 → Insp  │      route 10.0.0.0/8 → TGW, 0.0.0.0/0 → NAT/IGW
+                                   └──◄ TGW RT-Firewall (assoc Inspection; propagate mọi spoke)</code></pre>
+<ul>
+<li>Spoke route table: default → inspection attachment (static). Firewall route table: propagation từ mọi spoke và on-prem.</li>
+<li>Kết hợp centralized egress: NAT GW đặt trong inspection/egress VPC, giảm số NAT GW nhưng thêm phí TGW xử lý dữ liệu.</li>
+<li>Network Firewall / GWLB endpoint ở mỗi AZ của inspection VPC; route trong subnet TGW trỏ tới endpoint cùng AZ.</li>
+</ul>
+<h3>Network function attachment (mới)</h3>
+<ul>
+<li>Gắn Network Firewall hoặc GWLB endpoint service trực tiếp vào TGW; AWS tạo và quản lý buffer VPC/endpoint, appliance mode tự bật.</li>
+<li>Chỉ hỗ trợ static route trỏ tới network function attachment; chia sẻ TGW qua RAM để account security quản lý firewall.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Peering, Connect (SD-WAN) &amp; multicast">
+<summary><span class="t-title">Peering, Connect (SD-WAN) &amp; multicast</span></summary>
+<div class="body">
+<h3>TGW peering</h3>
+<ul>
+<li>Intra-Region hoặc inter-Region, khác account được; traffic inter-Region mã hóa trên backbone AWS.</li>
+<li>Chỉ <strong>static route</strong> trỏ vào peering attachment; không propagation, không ECMP. Tối đa 1 peering giữa 2 TGW; 50 peering/TGW.</li>
+<li>Kiến trúc multi-Region: mỗi Region 1 TGW, full-mesh peering, summary route mỗi Region → lý do nên cấp CIDR liên tục theo Region (IPAM).</li>
+</ul>
+<h3>Transit Gateway Connect</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>Transport</td><td>VPC attachment hoặc DX (transit VIF) attachment có sẵn</td></tr>
+<tr><td>Tunnel</td><td>GRE; mỗi Connect peer có 2 BGP session (dự phòng control plane)</td></tr>
+<tr><td>BGP</td><td>eBGP (ebgp-multihop TTL 2) hoặc iBGP; MP-BGP cho IPv6 prefix; không BFD, không graceful restart, không static route</td></tr>
+<tr><td>Inside CIDR</td><td>/29 trong 169.254.0.0/16 (một số /29 bị reserve: 169.254.0.0–5.0/29, 169.254.169.248/29); IPv6 /125 trong fd00::/8</td></tr>
+<tr><td>Outer IP phía TGW</td><td>Lấy từ TGW CIDR block (tối đa 5 block/TGW)</td></tr>
+<tr><td>Băng thông</td><td>Tới 5 Gbps/Connect peer; 4 peer/attachment (≈ 20 Gbps); ECMP khi AS_PATH và ASN giống nhau</td></tr>
+<tr><td>Route</td><td>1.000 route từ appliance; 5.000 route TGW → appliance</td></tr>
+</tbody></table></div>
+<ul>
+<li>GRE MTU phía appliance = MTU ngoài − 24 byte (ví dụ 1500 → 1476).</li>
+<li>So với VPN: không mã hóa (GRE) nhưng throughput cao hơn và không cần IPsec trên appliance SD-WAN; mã hóa do overlay SD-WAN tự đảm nhận nếu cần.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Branch SD-WAN ══ Internet/MPLS ══► SD-WAN appliance (EC2, VPC transport)
+                                        │ GRE + BGP (Connect peer)
+                                        ▼
+                                       TGW ──► các VPC ứng dụng</code></pre>
+<h3>Multicast</h3>
+<ul>
+<li>Bật khi tạo TGW; multicast domain, group member/source đăng ký tĩnh (theo ENI) hoặc qua IGMPv2; có thể share multicast domain qua RAM.</li>
+<li>Giới hạn: 1 Gbps/flow, 20 Gbps tổng mỗi AZ, PPS giảm mạnh khi &gt; 10 receiver → không phù hợp HFT.</li>
+</ul>
+<h3>Chia sẻ &amp; quan sát</h3>
+<ul>
+<li>Share TGW qua RAM; tùy chọn auto accept shared attachments.</li>
+<li>Security group referencing qua TGW (tùy chọn trên TGW và VPC attachment) cho phép SG tham chiếu SG của VPC khác cùng Region qua TGW.</li>
+<li>TGW Flow Logs, metric <code>PacketDropCountBlackhole</code>/<code>PacketDropCountNoRoute</code>; Network Manager Route Analyzer kiểm tra đường đi giữa 2 attachment (xem section Giám sát).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="AWS Cloud WAN">
+<summary><span class="t-title">AWS Cloud WAN</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<ul>
+<li><strong>Core network</strong> toàn cầu định nghĩa bằng <strong>core network policy</strong> (JSON, có version; apply qua change set).</li>
+<li><strong>Core network edge (CNE)</strong>: hiện diện ở mỗi Region khai báo; các CNE tự full-mesh; ASN lấy từ <code>asn-ranges</code> (64512–65534, 4200000000–4294967294), không đổi được sau khi tạo.</li>
+<li><strong>Segment</strong>: routing domain riêng (như VRF) trải mọi Region; mặc định attachment trong cùng segment thấy nhau.</li>
+<li>Attachment: VPC, Site-to-Site VPN, Connect, Direct Connect gateway, TGW route table (qua peering TGW ↔ CNE).</li>
+</ul>
+<h3>Policy JSON</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phần</th><th scope="col">Chức năng</th></tr></thead><tbody>
+<tr><td><code>core-network-configuration</code></td><td>Edge locations, asn-ranges, inside-cidr-blocks (Connect), vpn-ecmp-support, dns-support, security-group-referencing-support</td></tr>
+<tr><td><code>segments</code></td><td><code>isolate-attachments</code> (attachment cùng segment không thấy nhau), <code>require-attachment-acceptance</code> (mặc định true), <code>allow-filter</code>/<code>deny-filter</code>, giới hạn edge-locations</td></tr>
+<tr><td><code>attachment-policies</code></td><td>Map attachment → segment theo tag, account, Region, loại, resource-id; rule-number nhỏ xử lý trước, khớp là dừng</td></tr>
+<tr><td><code>segment-actions</code></td><td><code>share</code> (chia sẻ route giữa segment, không transitive giữa các segment trong share-with), <code>create-route</code> (static/blackhole), <code>send-via</code>, <code>send-to</code></td></tr>
+<tr><td><code>network-function-groups</code></td><td>Nhóm attachment chứa firewall cho service insertion</td></tr>
+<tr><td><code>routing-policies</code></td><td>Lọc/sửa route (drop, allow, summarize, prepend, community, MED, local-pref) — cần policy version 2025.11 trở lên</td></tr>
+</tbody></table></div>
+<h3>Service insertion</h3>
+<ul>
+<li><code>send-via</code>: east-west giữa VPC/segment qua NFG; mode <em>single-hop</em> (1 Region kiểm tra) hoặc <em>dual-hop</em> (kiểm tra ở cả edge nguồn và đích). Hai chiều tự động.</li>
+<li><code>send-to</code>: north-south ra Internet/on-prem qua NFG, không quay lại core network.</li>
+<li>Cần <code>isolate-attachments</code> nếu muốn kiểm tra traffic trong cùng segment; Inspection VPC phải bật appliance mode.</li>
+<li>Attachment thuộc segment <em>hoặc</em> NFG, không cả hai; NFG không có attachment → traffic bị blackhole.</li>
+</ul>
+<h3>TGW hay Cloud WAN?</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Transit Gateway</th><th scope="col">Cloud WAN</th></tr></thead><tbody>
+<tr><td>Phạm vi</td><td>Regional, tự peering giữa Region</td><td>Toàn cầu, mesh tự động</td></tr>
+<tr><td>Cấu hình</td><td>Route table, static route từng TGW</td><td>Policy tập trung, segment theo tag</td></tr>
+<tr><td>Phân đoạn đa Region</td><td>Tự đồng bộ route table mỗi Region</td><td>Segment nhất quán mọi Region</td></tr>
+<tr><td>Inspection đa Region</td><td>Tự thiết kế route</td><td>send-via/send-to</td></tr>
+<tr><td>Phù hợp</td><td>1–vài Region, kiểm soát chi tiết, chi phí thấp hơn</td><td>Mạng toàn cầu nhiều Region/site, muốn quản lý bằng policy</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Firewall stateful trong inspection VPC drop ngẫu nhiên traffic giữa 2 VPC khác AZ</td><td>Bật appliance mode trên attachment của inspection VPC</td><td>Không cần bật trên spoke. Bẫy: bật cross-zone trên GWLB (không giải quyết bất đối xứng của TGW).</td></tr>
+<tr><td>VPC prod và dev không được nói chuyện, cả hai dùng shared services</td><td>2 route table riêng; shared propagate vào cả hai; prod/dev chỉ propagate vào RT shared</td><td>Default route table cho tất cả nói chuyện. Bẫy: dùng NACL chặn hàng trăm CIDR.</td></tr>
+<tr><td>Route giữa 2 TGW peering không tự xuất hiện</td><td>Thêm static route trỏ peering attachment ở cả 2 phía</td><td>Peering không hỗ trợ propagation.</td></tr>
+<tr><td>Cùng prefix học qua DXGW và VPN trên TGW, muốn VPN là đường chính</td><td>Quảng bá prefix cụ thể hơn qua VPN</td><td>DXGW propagated luôn ưu tiên hơn VPN cùng CIDR; prepend không vượt qua thứ tự loại attachment.</td></tr>
+<tr><td>Kết nối SD-WAN appliance tới TGW, throughput cao, BGP</td><td>TGW Connect (GRE) trên VPC hoặc DX transport</td><td>VPN 1,25 Gbps/tunnel và cần IPsec. Connect không hỗ trợ static route/BFD.</td></tr>
+<tr><td>Mạng 8 Region, segment prod/dev/shared nhất quán, kiểm tra traffic giữa segment</td><td>Cloud WAN segments + send-via network function group</td><td>Nhiều TGW + peering + static route khó vận hành.</td></tr>
+<tr><td>Attachment mới tự vào segment theo tag nhưng prod phải được duyệt</td><td>Attachment policy theo tag + require-attachment-acceptance cho prod</td><td>Có thể override acceptance theo rule.</td></tr>
+<tr><td>Ứng dụng multicast từ on-prem cần phát tới nhiều instance</td><td>TGW multicast domain (IGMPv2/static)</td><td>VPC không hỗ trợ multicast gốc; chú ý giới hạn 1 Gbps/flow.</td></tr>
+<tr><td>Chặn một VPC CIDR cụ thể khỏi một nhóm attachment mà không gỡ propagation</td><td>Blackhole static route trong route table tương ứng</td><td>Static (blackhole) thắng propagated cùng prefix.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-transit-gateway" class="exam-tips"><h3 id="exam-tips-transit-gateway">Tóm tắt</h3><div class="body">
+<ul>
+<li>Association: 1 route table/attachment; propagation: nhiều route table.</li>
+<li>Ưu tiên TGW cùng CIDR: static &gt; prefix list &gt; VPC &gt; DXGW &gt; Connect &gt; VPN; BGP: AS_PATH → MED → eBGP.</li>
+<li>VPC attachment tới 100 Gbps/AZ; MTU 8500 (VPN 1500); 5.000 attachment, 20 route table, 10.000 route.</li>
+<li>Appliance mode cho inspection VPC stateful; network function attachment tự bật appliance mode.</li>
+<li>Peering: static route, không ECMP; Connect: GRE + BGP, 4 peer × 5 Gbps, không static/BFD.</li>
+<li>Cloud WAN: policy JSON, CNE, segment, attachment policy theo tag, share/create-route/send-via/send-to.</li>
+</ul>
+</div></aside>

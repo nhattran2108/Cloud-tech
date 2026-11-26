@@ -1,0 +1,120 @@
+<details class="topic" data-track="AWS Config chuyên sâu: rule, conformance pack, aggregator">
+<summary><span class="t-title">AWS Config chuyên sâu: rule, conformance pack, aggregator</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Configuration recorder</td><td>Ghi cấu hình resource; chọn resource type, recording frequency continuous hoặc daily (periodic)</td></tr>
+<tr><td>Delivery channel</td><td>Gửi configuration history/snapshot vào S3, thông báo qua SNS</td></tr>
+<tr><td>Config rule</td><td>Đánh giá COMPLIANT / NON_COMPLIANT / NOT_APPLICABLE</td></tr>
+<tr><td>Conformance pack</td><td>Gói nhiều rule + remediation (YAML template), deploy một lần; có sample pack theo CIS, PCI DSS, NIST, Well-Architected...</td></tr>
+<tr><td>Aggregator</td><td>Gom cấu hình + compliance nhiều account/Region (theo Organizations hoặc danh sách account) về một account; chỉ đọc</td></tr>
+<tr><td>Advanced query</td><td>SQL trên trạng thái cấu hình hiện tại (cả qua aggregator)</td></tr></tbody></table></div>
+<h3>Loại rule và cách kích hoạt</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Viết bằng</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>AWS managed rule</td><td>AWS cung cấp</td><td><code>s3-bucket-public-read-prohibited</code>, <code>restricted-ssh</code>, <code>encrypted-volumes</code>, <code>required-tags</code>, <code>approved-amis-by-id</code></td></tr>
+<tr><td>Custom Lambda rule</td><td>Lambda nhận configuration item, gọi PutEvaluations</td><td>Logic riêng phức tạp, gọi API khác</td></tr>
+<tr><td>Custom policy rule (Guard)</td><td>CloudFormation Guard DSL</td><td>Kiểm tra thuộc tính cấu hình không cần Lambda</td></tr></tbody></table></div>
+<ul><li>Trigger: <strong>configuration change</strong> (khi resource trong scope thay đổi) và/hoặc <strong>periodic</strong> (1, 3, 6, 12, 24 giờ).</li>
+<li><strong>Proactive mode</strong>: một số rule đánh giá resource <em>trước</em> khi tạo (dùng qua API/CloudFormation Hooks); <strong>detective mode</strong> là đánh giá sau.</li>
+<li>Organization rule / organization conformance pack: triển khai từ management account hoặc delegated admin tới mọi account.</li>
+<li>Remediation qua SSM Automation (xem phần EventBridge &amp; tự động khắc phục).</li></ul>
+<h3>Config vs CloudTrail</h3>
+<pre class="flow-diagram"><code class="language-text">Config     → resource ĐANG/ĐÃ cấu hình thế nào, có tuân thủ không (timeline theo resource)
+CloudTrail → AI gọi API gì, lúc nào, từ đâu
+Config timeline có liên kết tới sự kiện CloudTrail gây ra thay đổi</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Security Hub, GuardDuty, Inspector &amp; Macie">
+<summary><span class="t-title">Security Hub, GuardDuty, Inspector &amp; Macie</span></summary>
+<div class="body">
+<h3>Vai trò từng dịch vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Phát hiện gì</th><th scope="col">Nguồn dữ liệu</th></tr></thead><tbody><tr><td>GuardDuty</td><td>Mối đe dọa đang diễn ra: credential bị lạm dụng, crypto mining, kết nối C2, truy cập S3 bất thường</td><td>CloudTrail management/S3 data event, VPC Flow Logs, DNS log (không cần bật riêng), protection plan: S3, EKS, Runtime Monitoring (EKS/ECS/EC2), Malware Protection (EC2/EBS, S3), RDS, Lambda</td></tr>
+<tr><td>Inspector</td><td>Lỗ hổng phần mềm (CVE) và network reachability</td><td>EC2 (qua SSM Agent hoặc agentless snapshot), ECR image, Lambda (package và code); code security cho repo; CIS benchmark cho EC2</td></tr>
+<tr><td>Macie</td><td>Dữ liệu nhạy cảm (PII, thẻ tín dụng) trong S3; posture bucket</td><td>Quét object S3 (automated discovery hoặc job)</td></tr>
+<tr><td>Security Hub CSPM</td><td>Kiểm tra cấu hình theo standard + tổng hợp finding</td><td>Control dựa trên Config rule; finding từ GuardDuty, Inspector, Macie, Firewall Manager, IAM Access Analyzer, partner</td></tr>
+<tr><td>Detective</td><td>Điều tra nguyên nhân, đồ thị quan hệ hành vi</td><td>CloudTrail, VPC Flow Logs, GuardDuty finding, EKS audit log</td></tr></tbody></table></div>
+<h3>GuardDuty vận hành</h3>
+<ul><li>Delegated admin + auto-enable cho account mới trong org; finding có severity Low/Medium/High/Critical.</li>
+<li><strong>Extended Threat Detection</strong> (bật mặc định, không phí thêm): tương quan nhiều tín hiệu thành finding "attack sequence" mức Critical.</li>
+<li>Suppression rule (ẩn finding dự kiến), trusted IP list / threat list.</li>
+<li>Finding vào EventBridge → tự động hóa; xuất ra S3 để lưu dài hạn.</li></ul>
+<h3>Security Hub CSPM</h3>
+<ul><li>Standard: AWS Foundational Security Best Practices (FSBP), CIS AWS Foundations, PCI DSS, NIST SP 800-53, AWS Resource Tagging...</li>
+<li>Yêu cầu AWS Config bật (control dựa trên Config rule) ở mọi account/Region.</li>
+<li><strong>Central configuration</strong>: delegated admin cấu hình standard/control cho cả org bằng configuration policy; <strong>cross-Region aggregation</strong> về một Region.</li>
+<li>Finding theo định dạng ASFF; automation rule; custom action → EventBridge.</li>
+<li>Security Hub "mới" (GA 12/2025) dùng OCSF, phân tích rủi ro/exposure gần real-time, cần Security Hub CSPM và Inspector làm nền; hai dịch vụ dùng song song được.</li></ul>
+<h3>Inspector vận hành</h3>
+<ul><li>Bật ở delegated admin, quét liên tục, tự quét lại khi có CVE mới hoặc khi resource thay đổi.</li>
+<li>EC2 cần SSM Agent + managed node (hoặc chế độ agentless); ECR enhanced scanning chính là Inspector.</li>
+<li>Risk score Inspector điều chỉnh CVSS theo ngữ cảnh (reachability, exploit có sẵn).</li>
+<li>Xuất SBOM; tích hợp CI/CD qua Scan API (xem phần Artifact &amp; Testing).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Audit: CloudTrail, log bất biến &amp; bằng chứng tuân thủ">
+<summary><span class="t-title">Audit: CloudTrail, log bất biến &amp; bằng chứng tuân thủ</span></summary>
+<div class="body">
+<h3>CloudTrail cho audit</h3>
+<ul><li><strong>Organization trail</strong> từ management account (hoặc delegated admin): mọi account, mọi Region, ghi vào S3 ở Log Archive account; member account không xóa/sửa được.</li>
+<li><strong>Log file integrity validation</strong>: file digest (SHA-256, ký) mỗi giờ để chứng minh log không bị sửa/xóa (<code>aws cloudtrail validate-logs</code>).</li>
+<li>Mã hóa SSE-KMS; bucket policy chặn xóa; S3 Object Lock (compliance mode) cho bất biến; MFA delete.</li>
+<li>Data event (S3 object, Lambda invoke, DynamoDB...) bật có chọn lọc bằng advanced event selector để kiểm soát chi phí.</li>
+<li>CloudTrail Insights phát hiện tỉ lệ API/lỗi bất thường.</li>
+<li>CloudTrail Lake không nhận khách hàng mới từ 31/05/2026; phân tích dùng trail → S3 → Athena hoặc CloudWatch.</li></ul>
+<h3>Chuỗi bằng chứng</h3>
+<div class="flow"><div class="node">CloudTrail org trail + Config recorder (mọi account/Region)</div>
+<div class="arrow">↓</div>
+<div class="node">S3 Log Archive (KMS, Object Lock, lifecycle sang Glacier)</div>
+<div class="arrow">↓</div>
+<div class="node">Config aggregator + Security Hub (trạng thái compliance hiện tại)</div>
+<div class="arrow">↓</div>
+<div class="node">Audit Manager: framework (SOC 2, PCI, HIPAA...) tự thu thập evidence từ Config, Security Hub, CloudTrail</div></div>
+<h3>Dịch vụ hỗ trợ khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>AWS Artifact</td><td>Tải báo cáo tuân thủ của AWS (SOC, ISO), chấp nhận agreement (BAA)</td></tr>
+<tr><td>Firewall Manager</td><td>Áp WAF rule, Shield Advanced, security group, Network Firewall policy cho cả org, tự áp cho resource mới</td></tr>
+<tr><td>IAM Access Analyzer</td><td>Truy cập từ ngoài zone of trust, quyền không dùng</td></tr>
+<tr><td>Trusted Advisor</td><td>Kiểm tra chi phí, bảo mật, quota; có thể xem ở cấp organization</td></tr>
+<tr><td>Tag policy + Config required-tags</td><td>Tuân thủ chuẩn gắn tag</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Kiến trúc compliance tự động toàn tổ chức">
+<summary><span class="t-title">Kiến trúc compliance tự động toàn tổ chức</span></summary>
+<div class="body">
+<h3>Ba lớp kiểm soát</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Thời điểm</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Preventive</td><td>Trước/khi gọi API</td><td>SCP, RCP, declarative policy, IAM, permissions boundary</td></tr>
+<tr><td>Proactive</td><td>Trước khi provisioning qua IaC</td><td>CloudFormation Hooks, Config proactive rule, cfn-guard trong pipeline</td></tr>
+<tr><td>Detective</td><td>Sau khi resource tồn tại</td><td>Config rule, Security Hub control, GuardDuty, Inspector, Macie</td></tr>
+<tr><td>Responsive</td><td>Khi phát hiện vi phạm</td><td>Config remediation, EventBridge → Lambda/SSM/Step Functions</td></tr></tbody></table></div>
+<h3>Thiết lập chuẩn</h3>
+<pre class="flow-diagram"><code class="language-text">Management account
+└── Delegated admin: Security Tooling account
+     ├── GuardDuty (auto-enable, mọi Region)
+     ├── Security Hub CSPM (central configuration, cross-Region aggregation)
+     ├── Inspector (auto-enable EC2/ECR/Lambda)
+     ├── Config: org conformance pack + aggregator
+     └── EventBridge bus trung tâm → runbook / ticket / chat
+Log Archive account: org CloudTrail, Config delivery, VPC Flow Logs (S3 + Object Lock)</code></pre>
+<ul><li>Bật dịch vụ ở mọi Region đang dùng (kể cả Region "không dùng", để phát hiện hoạt động lạ), hoặc chặn Region không dùng bằng SCP.</li>
+<li>Control Tower tự dựng phần lớn (Log Archive, Audit, Config, CloudTrail) và thêm controls.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Áp cùng bộ rule CIS + remediation cho 100 account</td><td>Organization conformance pack (từ delegated admin)</td><td>Tạo rule từng account bằng tay không mở rộng được</td></tr>
+<tr><td>Xem trạng thái compliance của mọi account/Region ở một nơi</td><td>Config aggregator (hoặc Security Hub cross-Region aggregation)</td><td>Aggregator chỉ đọc, không tự bật Config ở account nguồn</td></tr>
+<tr><td>Chứng minh log CloudTrail không bị sửa sau khi ghi</td><td>Log file integrity validation (+ Object Lock)</td><td>Chỉ bật versioning S3 chưa chứng minh tính toàn vẹn</td></tr>
+<tr><td>Phát hiện instance đang kết nối tới địa chỉ crypto mining</td><td>GuardDuty</td><td>Inspector chỉ tìm lỗ hổng, không phát hiện hành vi</td></tr>
+<tr><td>Liệt kê CVE trong EC2 và Lambda, tự quét lại khi có CVE mới</td><td>Amazon Inspector</td><td>GuardDuty không quét lỗ hổng; Config không biết CVE</td></tr>
+<tr><td>Tìm bucket S3 chứa số thẻ tín dụng</td><td>Amazon Macie</td><td>Config chỉ xem cấu hình bucket, không xem nội dung</td></tr>
+<tr><td>Điểm compliance theo FSBP toàn org, quản lý tập trung control nào bật</td><td>Security Hub CSPM central configuration</td><td>Security Hub cần Config bật ở mọi account</td></tr>
+<tr><td>Thu thập bằng chứng tự động cho kỳ audit SOC 2</td><td>AWS Audit Manager</td><td>AWS Artifact chỉ chứa báo cáo tuân thủ của chính AWS</td></tr>
+<tr><td>Rule kiểm tra chỉ dùng AMI đã duyệt, cần đánh giá lại mỗi khi instance thay đổi</td><td>Managed rule <code>approved-amis-by-id</code> (hoặc by-tag) với trigger configuration change</td><td>Periodic trigger có độ trễ</td></tr>
+<tr><td>Ngăn (không chỉ phát hiện) tạo volume EBS không mã hóa</td><td>Bật EBS encryption by default + SCP điều kiện <code>ec2:Encrypted</code> hoặc proactive control</td><td>Config rule <code>encrypted-volumes</code> chỉ phát hiện</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compliance" class="exam-tips"><h3 id="exam-tips-compliance">Tóm tắt</h3><div class="body">
+<ul><li>Config: recorder, rule (managed/Lambda/Guard; change-triggered/periodic; proactive), conformance pack, aggregator, remediation.</li>
+<li>GuardDuty = mối đe dọa; Inspector = lỗ hổng; Macie = dữ liệu nhạy cảm S3; Security Hub CSPM = posture + tổng hợp; Detective = điều tra.</li>
+<li>Audit: org trail + log file validation + Object Lock; Audit Manager thu evidence; Artifact là báo cáo của AWS.</li>
+<li>Preventive (SCP/RCP) → proactive (Hooks) → detective (Config/Security Hub) → responsive (remediation).</li>
+<li>Delegated admin ở Security account, log ở Log Archive account.</li></ul>
+</div></aside>

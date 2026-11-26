@@ -1,0 +1,143 @@
+<details class="topic" data-track="Các cách xác thực vào Azure Storage">
+<summary><span class="t-title">Các cách xác thực vào Azure Storage</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Dịch vụ</th><th scope="col">Ưu/nhược</th></tr></thead><tbody><tr><td><strong>Microsoft Entra ID + RBAC</strong> (Storage Blob/Queue/Table Data *, Storage File Data *)</td><td>Blob, Queue, Table, Files (REST, SMB qua identity source)</td><td>Khuyến nghị: không có secret, audit theo identity, managed identity cho ứng dụng</td></tr>
+<tr><td><strong>Shared Key</strong> (access key)</td><td>Tất cả</td><td>Toàn quyền account như root — tránh dùng; có thể tắt bằng <em>Allow storage account key access = Disabled</em></td></tr>
+<tr><td><strong>Shared access signature (SAS)</strong></td><td>Tất cả</td><td>Ủy quyền giới hạn theo thời gian/quyền/IP; user delegation SAS ký bằng Entra</td></tr>
+<tr><td>Anonymous public read</td><td>Blob</td><td>Chỉ khi account cho phép và container đặt access level Blob/Container</td></tr></tbody></table></div>
+<ul><li>Tắt Shared Key → SAS ký bằng account key (account SAS, service SAS) cũng ngừng hoạt động; chỉ còn Entra ID và user delegation SAS.</li>
+<li>Portal có thể dùng key hoặc Entra để xem dữ liệu ("Authentication method: Access key / Microsoft Entra user account"); bật <em>Default to Microsoft Entra authorization in the Azure portal</em>.</li></ul>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS S3</th><th scope="col">Google Cloud Storage</th></tr></thead><tbody><tr><td>SAS / user delegation SAS</td><td>Presigned URL</td><td>Signed URL</td></tr>
+<tr><td>Access key của account</td><td>Không có khóa "root" theo bucket</td><td>HMAC key</td></tr>
+<tr><td>Storage firewall + service endpoint/private endpoint</td><td>Bucket policy + VPC endpoint</td><td>VPC Service Controls + Private Service Connect</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Storage firewall và virtual network">
+<summary><span class="t-title">Storage firewall và virtual network</span></summary>
+<div class="body">
+<h3>Public network access</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Enabled from all networks</td><td>Mặc định; mọi IP (vẫn cần xác thực)</td></tr>
+<tr><td><strong>Enabled from selected virtual networks and IP addresses</strong></td><td>Default action = Deny; chỉ cho subnet (service endpoint), IP public/dải CIDR, resource instance, trusted services</td></tr>
+<tr><td>Disabled</td><td>Chỉ truy cập qua <strong>private endpoint</strong></td></tr></tbody></table></div>
+<ul><li><strong>Virtual network rule</strong>: subnet phải bật service endpoint <code>Microsoft.Storage</code> (hoặc <code>Microsoft.Storage.Global</code> cho cross-region). VNet có thể ở subscription khác (cùng hoặc khác tenant).</li>
+<li><strong>IP rule</strong>: chỉ IP <strong>public</strong> (IPv4/IPv6); không dùng dải private RFC1918 và không áp cho client cùng region đi qua mạng nội bộ Azure (dùng VNet rule cho trường hợp đó). Dùng /31, /32 không hỗ trợ — nhập IP đơn lẻ thay vì CIDR nhỏ.</li>
+<li><strong>Resource instance rule</strong>: cho phép một resource cụ thể (vd. Synapse workspace, Data Factory) qua managed identity.</li>
+<li><strong>Exceptions</strong>: <em>Allow Azure services on the trusted services list</em> (Azure Backup, Event Grid, Monitor...), <em>Allow read access to storage logging/metrics</em>.</li>
+<li>Giới hạn mặc định: 400 IP rule và 400 VNet rule mỗi account; 200 private endpoint.</li>
+<li>Firewall áp cho mọi giao thức (REST, SMB) — kể cả portal: người dùng ngoài IP cho phép thấy lỗi "This request is not authorized" khi duyệt container.</li></ul>
+<pre><code class="language-bash">az network vnet subnet update -g rg-net --vnet-name vnet-hub -n snet-app --service-endpoints Microsoft.Storage
+az storage account update -n stcontoso01 -g rg-data --default-action Deny --bypass AzureServices Logging Metrics
+az storage account network-rule add -n stcontoso01 -g rg-data --vnet-name vnet-hub --subnet snet-app
+az storage account network-rule add -n stcontoso01 -g rg-data --ip-address 203.0.113.10
+az storage account network-rule list -n stcontoso01 -g rg-data</code></pre>
+<p>Service endpoint vs private endpoint chi tiết hơn ở section <em>NSG, ASG, Bastion, service &amp; private endpoint</em>. Tóm tắt: service endpoint giữ endpoint public nhưng chỉ cho subnet chọn; private endpoint cấp IP private trong VNet (dùng được từ on-prem qua VPN/ExpressRoute) và cần DNS <code>privatelink.blob.core.windows.net</code>.</p>
+</div>
+</details>
+<details class="topic" data-track="Shared access signature (SAS)">
+<summary><span class="t-title">Shared access signature (SAS)</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại SAS</th><th scope="col">Ký bằng</th><th scope="col">Phạm vi</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td><strong>User delegation SAS</strong></td><td>User delegation key lấy bằng Entra credentials</td><td>Blob (và ADLS)</td><td><strong>Khuyến nghị</strong>; hạn tối đa 7 ngày; quyền bị giới hạn bởi RBAC của người tạo; thu hồi bằng revoke user delegation key</td></tr>
+<tr><td><strong>Service SAS</strong></td><td>Account key</td><td>Một dịch vụ: blob, queue, table hoặc file</td><td>Có thể gắn <strong>stored access policy</strong></td></tr>
+<tr><td><strong>Account SAS</strong></td><td>Account key</td><td>Một hoặc nhiều dịch vụ, cả thao tác cấp service (vd. tạo container)</td><td>Không dùng stored access policy</td></tr></tbody></table></div>
+<h3>Tham số trong token</h3>
+<pre><code class="language-text">https://stcontoso01.blob.core.windows.net/reports/q4.pdf
+  ?sv=2025-01-05        # service version
+  &amp;sr=b                 # resource: b=blob, c=container, (account SAS: ss=bfqt, srt=sco)
+  &amp;sp=r                 # permissions: r w d l a c ...
+  &amp;st=2026-11-24T08:00Z # start
+  &amp;se=2026-11-24T16:00Z # expiry
+  &amp;sip=203.0.113.0-203.0.113.255   # dải IP cho phép (tùy chọn)
+  &amp;spr=https            # chỉ HTTPS
+  &amp;si=policy-read       # stored access policy (service SAS)
+  &amp;sig=...              # chữ ký HMAC</code></pre>
+<pre><code class="language-bash"># User delegation SAS (cần Storage Blob Data * và quyền generateUserDelegationKey)
+az storage blob generate-sas --account-name stcontoso01 -c reports -n q4.pdf \
+  --permissions r --expiry 2026-11-25T00:00Z --https-only --as-user --auth-mode login --full-uri
+
+# Service SAS cho container bằng account key
+az storage container generate-sas --account-name stcontoso01 -n reports \
+  --permissions rl --expiry 2026-12-01T00:00Z --account-key "$STORAGE_KEY"
+
+# Account SAS
+az storage account generate-sas --account-name stcontoso01 --services bf --resource-types sco \
+  --permissions rwl --expiry 2026-12-01T00:00Z --account-key "$STORAGE_KEY"</code></pre>
+<ul><li>Thu hồi SAS ad hoc (không có policy) ký bằng key: <strong>rotate/regenerate key</strong> đã ký — ảnh hưởng mọi SAS và ứng dụng dùng key đó.</li>
+<li><strong>SAS expiration policy</strong> trên account: cảnh báo/ghi log khi tạo SAS có hạn dài hơn khuyến nghị.</li>
+<li>Lỗi 403 với SAS: hết hạn, sai giờ (lệch đồng hồ — đặt start lùi vài phút), IP ngoài <code>sip</code>, thiếu permission, firewall chặn, key đã rotate.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Stored access policy và access key">
+<summary><span class="t-title">Stored access policy và access key</span></summary>
+<div class="body">
+<h3>Stored access policy</h3>
+<ul><li>Định nghĩa trên <strong>container</strong> (blob), <strong>file share</strong>, <strong>queue</strong> hoặc <strong>table</strong>: start, expiry, permissions. Service SAS tham chiếu policy bằng <code>si=</code>.</li>
+<li>Tối đa <strong>5 stored access policy</strong> mỗi container/share/queue/table.</li>
+<li>Lợi ích: sửa expiry/permission hoặc <strong>xóa policy để thu hồi</strong> mọi SAS liên kết mà không cần rotate key.</li>
+<li>Thông số đặt ở policy thì không được lặp lại trong SAS (vd. expiry đặt ở một nơi). Thay đổi policy có thể mất tới khoảng 30 giây để có hiệu lực.</li>
+<li>Không áp dụng cho account SAS và user delegation SAS.</li></ul>
+<pre><code class="language-bash">az storage container policy create --account-name stcontoso01 -c reports \
+  --name policy-read --permissions rl --expiry 2027-01-01T00:00Z --account-key "$STORAGE_KEY"
+az storage container generate-sas --account-name stcontoso01 -n reports \
+  --policy-name policy-read --account-key "$STORAGE_KEY"
+az storage container policy delete --account-name stcontoso01 -c reports --name policy-read --account-key "$STORAGE_KEY"   # thu hồi</code></pre>
+<h3>Access key</h3>
+<ul><li>Mỗi account có <strong>2 key</strong> (key1, key2) để rotate không downtime: chuyển ứng dụng sang key2 → regenerate key1 → chuyển lại → regenerate key2.</li>
+<li>Lưu key/connection string trong <strong>Azure Key Vault</strong>, không hardcode. Tốt hơn: dùng managed identity và tắt Shared Key.</li>
+<li><strong>Key expiration policy</strong> (key expiration period) nhắc rotate định kỳ; Azure Policy có thể audit.</li>
+<li>Đọc key cần action <code>Microsoft.Storage/storageAccounts/listkeys/action</code> (Owner, Contributor, Storage Account Contributor, Storage Account Key Operator Service Role). Lock ReadOnly chặn listkeys.</li></ul>
+<pre><code class="language-bash">az storage account keys list -n stcontoso01 -g rg-data -o table
+az storage account keys renew -n stcontoso01 -g rg-data --key primary
+az storage account update -n stcontoso01 -g rg-data --key-exp-days 90
+az storage account update -n stcontoso01 -g rg-data --allow-shared-key-access false</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Identity-based access cho Azure Files">
+<summary><span class="t-title">Identity-based access cho Azure Files</span></summary>
+<div class="body">
+<h3>Chọn identity source (mỗi storage account chỉ một nguồn, áp cho mọi share SMB)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Identity</th><th scope="col">Client</th><th scope="col">Yêu cầu</th></tr></thead><tbody><tr><td><strong>On-premises AD DS</strong></td><td>Hybrid user (có ở AD và đồng bộ lên Entra ID)</td><td>Domain-joined, thấy được domain controller</td><td>Join storage account vào AD (module AzFilesHybrid); sync bằng Entra Connect</td></tr>
+<tr><td><strong>Microsoft Entra Domain Services</strong></td><td>Cloud-only hoặc hybrid</td><td>VM join managed domain</td><td>Bật Domain Services; client nối mạng tới managed domain</td></tr>
+<tr><td><strong>Microsoft Entra Kerberos</strong></td><td>Hybrid hoặc cloud-only</td><td>Entra-joined / hybrid joined Windows; macOS (preview); không hỗ trợ user Linux</td><td>Không cần thấy DC; loại app storage account khỏi chính sách MFA; phù hợp FSLogix</td></tr></tbody></table></div>
+<p>Identity-based auth chỉ cho <strong>SMB</strong>; NFS share dùng network security (private endpoint/service endpoint), không dùng identity. Ứng dụng/compute có thể dùng <strong>managed identity</strong> để truy cập SMB không cần key.</p>
+<h3>Hai lớp quyền</h3>
+<div class="flow"><div class="node">1. Share-level: Azure RBAC trên share/account<br>(Storage File Data SMB Share Reader / Contributor / Elevated Contributor)</div><div class="arrow">↓ VÀ</div><div class="node">2. Directory/file-level: Windows ACL (NTFS)<br>đặt bằng File Explorer, icacls (hoặc portal/RestSetAcls cho cloud-only)</div><div class="arrow">↓</div><div class="node">Quyền hiệu lực = giao của hai lớp (hạn chế hơn thắng)</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role share-level</th><th scope="col">Quyền</th></tr></thead><tbody><tr><td>Storage File Data SMB Share Reader</td><td>Đọc</td></tr>
+<tr><td>Storage File Data SMB Share Contributor</td><td>Đọc, ghi, xóa</td></tr>
+<tr><td>Storage File Data SMB Share Elevated Contributor</td><td>Như Contributor + sửa NTFS ACL</td></tr></tbody></table></div>
+<ul><li><strong>Default share-level permission</strong>: áp cho mọi user đã xác thực mà không cần gán RBAC từng user (chọn một trong các role Reader/Contributor/Elevated Contributor) — tiện khi chỉ muốn quản lý bằng NTFS ACL.</li>
+<li>Mount bằng account key (<code>net use Z: \\account.file.core.windows.net\share /user:localhost\account &lt;key&gt;</code>) bỏ qua RBAC share-level — chỉ dành cho admin cấu hình ACL ban đầu.</li>
+<li>SMB dùng cổng <strong>TCP 445</strong>; nhiều ISP chặn cổng này → dùng VPN/ExpressRoute hoặc Azure File Sync.</li></ul>
+<pre><code class="language-bash"># Bật Microsoft Entra Kerberos
+az storage account update -n stfiles01 -g rg-data --enable-files-aadkerb true
+# Default share-level permission
+az storage account update -n stfiles01 -g rg-data --default-share-permission StorageFileDataSmbShareContributor
+# Gán share-level cho group
+az role assignment create --assignee-object-id &lt;group-id&gt; --assignee-principal-type Group \
+  --role "Storage File Data SMB Share Contributor" \
+  --scope "/subscriptions/&lt;sub&gt;/resourceGroups/rg-data/providers/Microsoft.Storage/storageAccounts/stfiles01/fileServices/default/fileshares/finance"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Chỉ VM trong subnet snet-app được truy cập storage, không cần IP private</td><td>Service endpoint Microsoft.Storage trên subnet + VNet rule, default action Deny</td><td>Private endpoint cũng được nhưng tốn chi phí/DNS; IP rule không dùng IP private</td></tr>
+<tr><td>On-prem qua VPN phải truy cập storage bằng IP private, tắt public</td><td>Private endpoint + private DNS zone, public network access Disabled</td><td>Service endpoint không áp cho traffic on-prem</td></tr>
+<tr><td>Cấp cho đối tác quyền đọc một container 7 ngày, thu hồi được bất cứ lúc nào mà không rotate key</td><td>Stored access policy + service SAS (xóa/sửa policy để thu hồi)</td><td>Account SAS ad hoc chỉ thu hồi bằng rotate key</td></tr>
+<tr><td>SAS cho blob phải ký bằng Entra, không dùng key</td><td>User delegation SAS</td><td>Service/account SAS ký bằng account key</td></tr>
+<tr><td>Đã tạo 5 stored access policy, cần thêm cái thứ 6 trên cùng container</td><td>Không được — tối đa 5; sửa/xóa policy cũ hoặc dùng container khác</td><td>Không có tăng giới hạn</td></tr>
+<tr><td>Key bị lộ</td><td>Regenerate key bị lộ (sau khi chuyển ứng dụng sang key còn lại)</td><td>Xóa SAS không thu hồi được key; đổi firewall không đủ</td></tr>
+<tr><td>User cloud-only trên máy Entra-joined truy cập file share không cần domain controller</td><td>Microsoft Entra Kerberos + share-level RBAC + NTFS ACL</td><td>AD DS yêu cầu hybrid identity và DC; Entra Domain Services cần join managed domain</td></tr>
+<tr><td>User có Storage File Data SMB Share Contributor nhưng không ghi được thư mục</td><td>Kiểm tra NTFS ACL ở directory/file</td><td>Quyền hiệu lực là giao của share-level và ACL</td></tr>
+<tr><td>Mọi user đã xác thực cần đọc share; chi tiết quản lý bằng ACL</td><td>Default share-level permission = SMB Share Reader</td><td>Gán RBAC cho từng user tốn công</td></tr>
+<tr><td>Portal báo không có quyền liệt kê blob dù là Owner, sau khi bật firewall</td><td>Thêm IP client vào firewall (hoặc truy cập từ VNet được phép)</td><td>Owner không vượt firewall data plane</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-storage-access" class="exam-tips"><h3 id="exam-tips-storage-access">Tóm tắt</h3><div class="body">
+<ul><li>Ưu tiên Entra ID + RBAC data role; có thể tắt Shared Key (kéo theo SAS ký bằng key ngừng hoạt động).</li>
+<li>Firewall: selected networks (VNet rule cần service endpoint, IP rule chỉ IP public), exceptions trusted services, hoặc Disabled + private endpoint.</li>
+<li>SAS: user delegation (Entra, blob, ≤ 7 ngày), service (một dịch vụ, có stored access policy), account (nhiều dịch vụ).</li>
+<li>Stored access policy: tối đa 5 mỗi container/share/queue/table; xóa policy để thu hồi SAS.</li>
+<li>2 access key để rotate; lưu trong Key Vault; key expiration policy.</li>
+<li>Azure Files SMB: AD DS / Entra Domain Services / Entra Kerberos; share-level RBAC + NTFS ACL; default share-level permission; cổng 445.</li></ul>
+</div></aside>

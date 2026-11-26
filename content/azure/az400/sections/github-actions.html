@@ -1,0 +1,176 @@
+<details class="topic">
+<summary><span class="t-title">Workflow: event, job, step</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">.github/workflows/ci.yml
+  on (event) ──► jobs (song song mặc định, needs để tuần tự) ──► steps (uses: action | run: shell)
+  Mỗi job chạy trên một runner riêng; chia sẻ dữ liệu qua artifact hoặc outputs</code></pre>
+<pre><code class="language-yaml">name: ci
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:              # chạy tay, có inputs
+    inputs:
+      environment:
+        type: choice
+        options: [dev, staging]
+  schedule:
+    - cron: '0 1 * * *'           # UTC
+permissions:
+  contents: read                  # nguyên tắc least privilege cho GITHUB_TOKEN
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true        # hủy run cũ khi có push mới trên cùng ref
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-dotnet@v4
+      with: { dotnet-version: 8.0.x }
+    - uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/packages.lock.json') }}
+    - run: dotnet test --configuration Release
+    - id: ver
+      run: echo "version=1.4.${{ github.run_number }}" &gt;&gt; "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@v4
+      with: { name: web, path: out/ }
+  docker:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "Build image ${{ needs.build.outputs.version }}"</code></pre>
+<ul><li>Event phổ biến: <code>push</code>, <code>pull_request</code>, <code>pull_request_target</code> (chạy trong ngữ cảnh base — nguy hiểm nếu checkout code PR), <code>workflow_dispatch</code>, <code>workflow_call</code>, <code>workflow_run</code>, <code>schedule</code>, <code>release</code>, <code>repository_dispatch</code> (gọi từ API bên ngoài).</li>
+<li>Filter: <code>branches</code>/<code>branches-ignore</code>, <code>tags</code>, <code>paths</code>/<code>paths-ignore</code>.</li>
+<li>Context: <code>github</code>, <code>env</code>, <code>vars</code> (configuration variable), <code>secrets</code>, <code>matrix</code>, <code>needs</code>, <code>runner</code>, <code>steps</code>.</li>
+<li>Ghi output/env: <code>$GITHUB_OUTPUT</code>, <code>$GITHUB_ENV</code>, tóm tắt <code>$GITHUB_STEP_SUMMARY</code>.</li>
+<li>Status function: <code>success()</code>, <code>failure()</code>, <code>always()</code>, <code>cancelled()</code>; <code>continue-on-error</code>, <code>timeout-minutes</code>.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Matrix, song song &amp; tối ưu</span></summary>
+<div class="body">
+<pre><code class="language-yaml">jobs:
+  test:
+    strategy:
+      fail-fast: false             # một tổ hợp fail không hủy các tổ hợp khác
+      max-parallel: 4
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [18, 20, 22]
+        exclude:
+          - os: windows-latest
+            node: 18
+        include:
+          - os: ubuntu-latest
+            node: 22
+            coverage: true
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node }}
+        cache: npm                  # cache tích hợp sẵn trong setup-*
+    - run: npm ci &amp;&amp; npm test</code></pre>
+<ul><li>Matrix sinh nhiều job song song; <code>include</code> thêm tổ hợp/biến, <code>exclude</code> bỏ tổ hợp.</li>
+<li><code>concurrency</code> ở cấp workflow hoặc job: tránh hai deploy cùng lúc vào một environment.</li>
+<li>Cache: <code>actions/cache</code> hoặc <code>cache:</code> của setup action; Docker layer cache với <code>docker/build-push-action</code> và cache backend.</li>
+<li>Path filter + job condition để không build lại phần không đổi (monorepo).</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tái sử dụng: reusable workflow &amp; composite action</span></summary>
+<div class="body">
+<pre><code class="language-yaml"># contoso/platform/.github/workflows/deploy-webapp.yml  (reusable workflow)
+on:
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true }
+      app-name:    { type: string, required: true }
+    secrets:
+      AZURE_CLIENT_ID: { required: true }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+    - uses: actions/download-artifact@v4
+      with: { name: web }
+    - uses: azure/login@v2
+      with:
+        client-id: ${{ secrets.AZURE_CLIENT_ID }}
+        tenant-id: ${{ vars.AZURE_TENANT_ID }}
+        subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    - uses: azure/webapps-deploy@v3
+      with:
+        app-name: ${{ inputs.app-name }}
+        package: .</code></pre>
+<pre><code class="language-yaml"># Repo ứng dụng gọi reusable workflow
+jobs:
+  deploy-staging:
+    needs: build
+    uses: contoso/platform/.github/workflows/deploy-webapp.yml@v2
+    with:
+      environment: staging
+      app-name: web-staging
+    secrets: inherit                 # hoặc truyền từng secret</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Reusable workflow</th><th scope="col">Composite action</th></tr></thead><tbody><tr><td>Đơn vị</td><td>Cả workflow (nhiều job, runner riêng)</td><td>Chuỗi step trong một job</td></tr>
+<tr><td>Gọi bằng</td><td><code>jobs.x.uses: owner/repo/.github/workflows/f.yml@ref</code></td><td><code>steps[].uses: owner/repo/path@ref</code> (file <code>action.yml</code>, <code>runs.using: composite</code>)</td></tr>
+<tr><td>Secret / environment</td><td>Nhận secret, dùng environment, log từng job</td><td>Không khai báo secret riêng (nhận qua input)</td></tr>
+<tr><td>Hợp với</td><td>Chuẩn hóa quy trình deploy toàn tổ chức</td><td>Đóng gói vài bước lặp lại (setup + build)</td></tr></tbody></table></div>
+<ul><li>Loại action: JavaScript, Docker container, composite. Ghim action bên thứ ba theo <strong>commit SHA đầy đủ</strong> (an toàn hơn tag có thể bị di chuyển).</li>
+<li>Required workflow cấp org hiện thực hiện qua <strong>ruleset</strong> "Require workflows to pass before merging".</li>
+<li>Starter/template workflow cho org nằm trong repo <code>.github</code> của org.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Environment, secret, variable &amp; deployment</span></summary>
+<div class="body">
+<ul><li><strong>Environment</strong> (Settings → Environments): <em>required reviewers</em> (tối đa 6 người/team), <em>prevent self-review</em>, <em>wait timer</em>, <em>deployment branches and tags</em> (chỉ main/release/*), custom deployment protection rule (GitHub App bên thứ ba), environment secret &amp; variable.</li>
+<li>Thứ bậc secret/variable: organization → repository → environment (environment ghi đè). Secret org giới hạn được cho repo chọn lọc.</li>
+<li>Job tham chiếu <code>environment: production</code> mới đọc được environment secret và phải qua protection rule → đây là cách tạo approval trong Actions.</li>
+<li>Lịch sử deployment hiện ở trang Deployments của repo; <code>environment.url</code> hiển thị link.</li></ul>
+<pre><code class="language-yaml">jobs:
+  deploy-prod:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://www.contoso.com
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false      # xếp hàng, không hủy deploy đang chạy
+    steps:
+    - run: echo "Đã qua required reviewers + deployment branch rule"</code></pre>
+<p><strong>So với Azure Pipelines</strong>: environment protection rule ≈ check của environment; reusable workflow ≈ template + extends; <code>needs</code> ≈ <code>dependsOn</code>; <code>concurrency</code> ≈ exclusive lock.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Deploy production cần hai người trong team Ops duyệt</td><td>Environment production với required reviewers = team Ops</td><td>Branch protection chỉ áp cho merge, không cho deploy</td></tr>
+<tr><td>20 repo dùng chung quy trình deploy có nhiều job và secret</td><td>Reusable workflow (<code>workflow_call</code>) ghim theo tag</td><td>Composite action không chứa nhiều job, không dùng environment</td></tr>
+<tr><td>Push liên tục khiến nhiều run CI cũ chạy thừa</td><td><code>concurrency</code> với <code>cancel-in-progress: true</code></td><td>Giảm matrix không giải quyết run trùng</td></tr>
+<tr><td>Test trên 3 OS × 3 phiên bản Node, một tổ hợp fail không dừng tổ hợp khác</td><td>Matrix + <code>fail-fast: false</code></td><td>Mặc định fail-fast hủy các job còn lại</td></tr>
+<tr><td>Truyền giá trị version từ job build sang job deploy</td><td><code>$GITHUB_OUTPUT</code> + <code>jobs.build.outputs</code> + <code>needs.build.outputs</code></td><td><code>$GITHUB_ENV</code> chỉ có hiệu lực trong cùng job</td></tr>
+<tr><td>Chỉ cho deploy prod từ branch main</td><td>Environment deployment branches rule</td><td>Điều kiện <code>if</code> có thể bị sửa trong PR</td></tr>
+<tr><td>Hệ thống ngoài muốn kích hoạt workflow qua API</td><td><code>repository_dispatch</code> (hoặc <code>workflow_dispatch</code> qua REST)</td><td><code>schedule</code> không phản ứng sự kiện</td></tr>
+<tr><td>Giảm rủi ro action bên thứ ba bị thay mã độc</td><td>Ghim theo full commit SHA, giới hạn action được phép ở cấp org</td><td>Ghim theo tag <code>@v1</code> vẫn có thể bị di chuyển</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Workflow: <code>on</code> → <code>jobs</code> (song song, <code>needs</code>) → <code>steps</code> (<code>uses</code>/<code>run</code>); outputs qua <code>$GITHUB_OUTPUT</code>.</li>
+<li>Matrix (include/exclude, fail-fast, max-parallel), cache, concurrency.</li>
+<li>Reusable workflow cho cả quy trình; composite action cho chuỗi step; ghim action theo SHA.</li>
+<li>Environment: required reviewers, wait timer, deployment branches, environment secret — cơ chế approval của Actions.</li>
+<li><code>permissions</code> tối thiểu cho <code>GITHUB_TOKEN</code>; cẩn trọng <code>pull_request_target</code>.</li></ul></aside>

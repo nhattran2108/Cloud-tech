@@ -1,0 +1,37 @@
+{
+  "code": "AZ-400",
+  "name": "DevOps Engineer Expert",
+  "level": "Expert",
+  "heading": "Sổ tay Microsoft DevOps Engineer Expert (AZ-400)",
+  "guide": "https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/az-400",
+  "notice": {
+    "badge": "Sắp ngừng",
+    "text": "AZ-400 và chứng chỉ DevOps Engineer Expert ngừng ngày 01/02/2027, thay bằng Agentic DevOps Engineer Expert (AZ-401, đang beta, GA dự kiến 12/2026). Nội dung bám skills measured ngày 27/07/2026.",
+    "url": "https://techcommunity.microsoft.com/blog/skills-hub-blog/new-microsoft-certified-agentic-devops-engineer-expert/4528356"
+  },
+  "domains": [
+    { "id": "process", "label": "Processes & communications", "weight": [10, 15] },
+    { "id": "source", "label": "Source control strategy", "weight": [10, 15] },
+    { "id": "pipelines", "label": "Build & release pipelines", "weight": [50, 55] },
+    { "id": "security", "label": "Security & compliance plan", "weight": [10, 15] },
+    { "id": "instrumentation", "label": "Instrumentation strategy", "weight": [5, 10] }
+  ],
+  "sections": [
+    { "hash": "boards-flow", "name": "Luồng công việc: GitHub Flow, Azure Boards & GitHub", "domain": "process", "desc": "GitHub Flow, Boards/Projects/Issues, AB#, traceability, notification, webhook, service hook, Teams" },
+    { "hash": "metrics-docs", "name": "DevOps metrics, dashboard & tài liệu", "domain": "process", "desc": "DORA, cycle/lead time, Analytics, WIQL, wiki, Mermaid, release notes, tài liệu từ Git history" },
+    { "hash": "branching-pr", "name": "Branching strategy & pull request workflow", "domain": "source", "desc": "Trunk-based, feature/release branch, branch policy, branch protection, ruleset, merge type, CODEOWNERS" },
+    { "hash": "repo-management", "name": "Quản lý repository: file lớn, scale, quyền, khôi phục", "domain": "source", "desc": "Git LFS, git-fat, Scalar, partial clone, permission, tag, reflog, xóa secret khỏi lịch sử" },
+    { "hash": "package-management", "name": "Package management & versioning", "domain": "pipelines", "desc": "Azure Artifacts feed/view/upstream, GitHub Packages, SemVer, CalVer, version pipeline artifact" },
+    { "hash": "testing-strategy", "name": "Chiến lược test, quality gate & code coverage", "domain": "pipelines", "desc": "Test pyramid, test task, publish kết quả, coverage, Azure Load Testing, Test Plans, quality gate" },
+    { "hash": "pipeline-agents", "name": "Chọn công cụ CI/CD & hạ tầng agent/runner", "domain": "pipelines", "desc": "GitHub Actions vs Azure Pipelines, hosted/self-hosted, Managed DevOps Pools, ARC, parallel job" },
+    { "hash": "azure-pipelines-yaml", "name": "Azure Pipelines YAML: trigger, stage, template, environment", "domain": "pipelines", "desc": "Trigger, stage/job/dependsOn, condition, matrix, template, variable group, environment, check" },
+    { "hash": "github-actions", "name": "GitHub Actions: workflow, reusable & environment", "domain": "pipelines", "desc": "Event, job/needs, matrix, reusable workflow, composite action, environment, concurrency, cache" },
+    { "hash": "deployment-strategies", "name": "Chiến lược triển khai & feature flag", "domain": "pipelines", "desc": "Blue-green, canary, ring, slot swap, rolling, App Configuration feature flag, hotfix, DB, container" },
+    { "hash": "iac-config", "name": "IaC & configuration management", "domain": "pipelines", "desc": "ARM/Bicep, what-if, deployment stack, Terraform, Machine Configuration, DSC, Deployment Environments" },
+    { "hash": "pipeline-maintenance", "name": "Vận hành pipeline: health, tối ưu, retention, migrate", "domain": "pipelines", "desc": "Failure rate, flaky test, cache, concurrency, retention policy, lease, migrate classic sang YAML" },
+    { "hash": "identity-access", "name": "Danh tính, quyền & access level", "domain": "security", "desc": "Service principal vs managed identity, GitHub App, GITHUB_TOKEN, PAT, service connection, role, group" },
+    { "hash": "secrets-oidc", "name": "Secret, Key Vault & OIDC workload identity federation", "domain": "security", "desc": "Key Vault, variable group liên kết, secure file, OIDC GitHub/Azure Pipelines, chống lộ secret" },
+    { "hash": "security-scanning", "name": "Security scanning: GHAS, Dependabot & Defender for Cloud", "domain": "security", "desc": "Secret Protection, Code Security, GHAzDO, CodeQL, Dependabot, container scan, license, Defender" },
+    { "hash": "monitoring-kql", "name": "Azure Monitor, Application Insights & KQL", "domain": "instrumentation", "desc": "App Insights, VM/Container insights, GitHub insights, alert pipeline, distributed tracing, KQL" }
+  ]
+}

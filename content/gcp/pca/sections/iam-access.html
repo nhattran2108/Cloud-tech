@@ -1,0 +1,99 @@
+<details class="topic" data-track="Resource hierarchy &amp; organization policy">
+<summary><span class="t-title">Resource hierarchy &amp; organization policy</span></summary>
+<div class="body">
+<h3>Cấu trúc</h3>
+<div class="flow flow-h"><span class="node">Organization (gắn domain Cloud Identity/Workspace)</span><span class="arrow">→</span><span class="node">Folder (lồng nhau)</span><span class="arrow">→</span><span class="node">Project</span><span class="arrow">→</span><span class="node">Resource</span></div>
+<ul><li><strong>Project</strong> là ranh giới quota, billing, API enablement và đơn vị cô lập cơ bản; tách project theo ứng dụng × môi trường.</li>
+<li><strong>Folder</strong> theo môi trường (prod/nonprod), business unit hoặc mức độ nhạy cảm; IAM và org policy gán ở folder được kế thừa xuống.</li>
+<li>Allow policy IAM kế thừa và <strong>cộng dồn</strong>: cấp ở org thì không thể thu hồi ở project bằng allow policy → dùng IAM deny policy hoặc cấp quyền ở mức thấp nhất cần thiết.</li></ul>
+<h3>Organization Policy Service</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Constraint (ví dụ)</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td><code>gcp.resourceLocations</code></td><td>Chỉ cho tạo resource ở region được phép (data residency)</td></tr>
+<tr><td><code>iam.allowedPolicyMemberDomains</code></td><td>Domain restricted sharing: chỉ cấp quyền cho principal thuộc tổ chức mình</td></tr>
+<tr><td><code>iam.disableServiceAccountKeyCreation</code></td><td>Cấm tạo service account key (buộc dùng impersonation/WIF)</td></tr>
+<tr><td><code>compute.vmExternalIpAccess</code></td><td>Cấm/giới hạn VM có IP public</td></tr>
+<tr><td><code>compute.requireOsLogin</code></td><td>Bắt buộc OS Login cho SSH</td></tr>
+<tr><td><code>storage.publicAccessPrevention</code></td><td>Chặn bucket public</td></tr>
+<tr><td><code>gcp.restrictNonCmekServices</code></td><td>Buộc dùng CMEK cho dịch vụ chỉ định</td></tr></tbody></table></div>
+<ul><li>Custom constraint (CEL) cho điều kiện riêng trên resource được hỗ trợ; dry-run để thử tác động trước khi enforce.</li>
+<li>Org policy giới hạn <em>cấu hình được phép</em>; IAM giới hạn <em>ai được làm gì</em>. Hai cơ chế bổ sung nhau.</li></ul>
+<p><strong>So với AWS</strong>: org policy ≈ SCP/declarative policy về mặt guardrail nhưng ràng buộc theo cấu hình resource; folder ≈ OU; project ≈ account ở mức cô lập.</p>
+</div>
+</details>
+<details class="topic" data-track="IAM: role, principal, điều kiện &amp; separation of duties">
+<summary><span class="t-title">IAM: role, principal, điều kiện &amp; separation of duties</span></summary>
+<div class="body">
+<h3>Loại role</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Khuyến nghị</th></tr></thead><tbody><tr><td>Basic (Owner, Editor, Viewer)</td><td>Rất rộng, áp cho mọi dịch vụ</td><td>Tránh trong production</td></tr>
+<tr><td>Predefined</td><td>Do Google định nghĩa theo dịch vụ/chức năng</td><td>Mặc định nên dùng</td></tr>
+<tr><td>Custom</td><td>Tập permission tự chọn, ở org hoặc project</td><td>Khi predefined quá rộng; phải tự bảo trì khi permission mới ra</td></tr></tbody></table></div>
+<h3>Công cụ kiểm soát</h3>
+<ul><li>Cấp role cho <strong>Google group</strong> thay vì từng user; quản vòng đời nhân sự ở IdP.</li>
+<li><strong>IAM Conditions</strong>: giới hạn theo thời gian, tên resource, tag (ví dụ chỉ được quản VM có tag env=dev).</li>
+<li><strong>IAM deny policy</strong>: chặn permission bất kể allow ở đâu (ví dụ cấm xóa project trừ nhóm break-glass).</li>
+<li><strong>Principal access boundary</strong>: giới hạn tập resource mà principal có thể truy cập.</li>
+<li><strong>Privileged Access Manager (PAM)</strong>: quyền cao just-in-time, có phê duyệt và thời hạn, có audit.</li>
+<li>Policy Intelligence: IAM Recommender gợi ý thu hẹp quyền dư thừa, Policy Analyzer trả lời "ai có quyền gì trên resource nào", Policy Troubleshooter giải thích vì sao bị từ chối.</li></ul>
+<h3>Separation of duties</h3>
+<ul><li>Tách người quản key (Cloud KMS Admin) khỏi người dùng key (CryptoKey Encrypter/Decrypter); key đặt ở project riêng.</li>
+<li>Tách quản trị mạng (host project Shared VPC) khỏi team ứng dụng (service project).</li>
+<li>Tách người viết code và người phê duyệt release (Cloud Deploy approval); log audit ở project do team bảo mật quản.</li>
+<li>Không ai có Owner thường trực ở org: dùng PAM hoặc tài khoản break-glass được giám sát.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Identity: Cloud Identity, federation &amp; service account">
+<summary><span class="t-title">Identity: Cloud Identity, federation &amp; service account</span></summary>
+<div class="body">
+<h3>Người dùng (workforce)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Có Active Directory, muốn user/group xuất hiện trong Google Cloud</td><td>Google Cloud Directory Sync (GCDS) đồng bộ một chiều AD → Cloud Identity; SSO qua SAML/OIDC với AD FS hoặc Entra ID (mật khẩu vẫn ở IdP)</td></tr>
+<tr><td>Không muốn đồng bộ tài khoản vào Cloud Identity, dùng IdP ngoài trực tiếp</td><td>Workforce Identity Federation (truy cập console/gcloud bằng danh tính từ IdP ngoài)</td></tr>
+<tr><td>Bảo vệ tài khoản</td><td>2-step verification/security key, chính sách phiên, context-aware access</td></tr></tbody></table></div>
+<h3>Workload (máy với máy)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Workload chạy ở đâu</th><th scope="col">Cách lấy credential</th></tr></thead><tbody><tr><td>Compute Engine, Cloud Run, Cloud Run functions</td><td>Service account gắn vào resource (metadata server cấp token ngắn hạn)</td></tr>
+<tr><td>GKE</td><td>Workload Identity Federation for GKE</td></tr>
+<tr><td>AWS, Azure, on-prem, GitHub Actions, GitLab (OIDC/SAML)</td><td>Workload Identity Federation: đổi token gốc lấy token Google ngắn hạn, không key</td></tr>
+<tr><td>Developer/CI cần quyền của service account tạm thời</td><td>Service account impersonation (role Service Account Token Creator)</td></tr></tbody></table></div>
+<ul><li>Service account key (JSON) là rủi ro lớn nhất: rò rỉ = truy cập lâu dài. Chặn bằng org policy và thay bằng các cơ chế trên.</li>
+<li>Một service account cho mỗi ứng dụng/chức năng, quyền tối thiểu; không dùng default Compute Engine service account (có Editor ở dự án cũ).</li></ul>
+<pre><code class="language-bash"># Chạy lệnh với quyền service account mà không cần key
+gcloud storage ls gs://prod-reports \
+  --impersonate-service-account=reporter@prod-prj.iam.gserviceaccount.com</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Truy cập từ xa an toàn: IAP, Chrome Enterprise Premium, context-aware access">
+<summary><span class="t-title">Truy cập từ xa an toàn: IAP, Chrome Enterprise Premium, context-aware access</span></summary>
+<div class="body">
+<h3>Zero trust (mô hình BeyondCorp)</h3>
+<ul><li><strong>Identity-Aware Proxy (IAP)</strong>: xác thực và phân quyền mỗi request tới ứng dụng web (sau LB, Cloud Run, App Engine) dựa trên danh tính, không cần VPN.</li>
+<li><strong>IAP TCP forwarding</strong>: SSH/RDP tới VM không có IP public; firewall chỉ mở dải IP của IAP.</li>
+<li><strong>Access Context Manager</strong>: định nghĩa access level (dải IP, vùng địa lý, trạng thái thiết bị qua Endpoint Verification). Áp vào IAP (context-aware access) và VPC Service Controls.</li>
+<li><strong>Chrome Enterprise Premium</strong> (tên trước đây BeyondCorp Enterprise): gói zero trust đầy đủ dựa trên IAP + Access Context Manager, thêm bảo vệ dữ liệu và chống mối đe dọa trên trình duyệt Chrome.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Nhân viên (laptop công ty, Chrome) ──HTTPS──→ External Application LB ──→ IAP
+   IAP kiểm tra: danh tính (Cloud Identity/SSO) + access level (thiết bị mã hóa, OS cập nhật, quốc gia)
+   ──→ backend (Cloud Run / GKE / VM) chỉ nhận traffic từ IAP
+Admin ──gcloud compute ssh --tunnel-through-iap──→ VM không IP public (OS Login + 2SV)</code></pre>
+<h3>So sánh nhanh với VPN</h3>
+<ul><li>VPN cấp quyền vào cả mạng; IAP cấp quyền theo từng ứng dụng và từng request, có audit log.</li>
+<li><strong>So với AWS</strong>: IAP ≈ AWS Verified Access; IAP TCP forwarding ≈ Session Manager/EC2 Instance Connect Endpoint.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Mọi resource phải nằm trong các region EU</td><td>Org policy <code>gcp.resourceLocations</code> ở org/folder</td><td>Chặn ở mức tạo resource. Bẫy: IAM condition hoặc chỉ hướng dẫn nội bộ.</td></tr>
+<tr><td>Ứng dụng trên AWS cần ghi vào BigQuery, cấm key dài hạn</td><td>Workload Identity Federation (AWS provider)</td><td>Token ngắn hạn từ danh tính AWS. Bẫy: tạo service account key lưu trong Secrets Manager.</td></tr>
+<tr><td>Pipeline GitHub Actions deploy lên Cloud Run</td><td>Workload Identity Federation với OIDC của GitHub + service account deploy</td><td>Không key. Bẫy: lưu JSON key trong GitHub secret.</td></tr>
+<tr><td>Admin cần SSH vào VM không có IP public, không VPN</td><td>IAP TCP forwarding + OS Login</td><td>Kiểm soát bằng IAM, có audit. Bẫy: bastion host IP public.</td></tr>
+<tr><td>Ứng dụng nội bộ chỉ cho nhân viên trên thiết bị công ty truy cập</td><td>IAP + access level (Access Context Manager / Chrome Enterprise Premium)</td><td>Context-aware access. Bẫy: whitelist IP văn phòng (người làm từ xa bị chặn, thiết bị lạ ở văn phòng vẫn vào).</td></tr>
+<tr><td>Kỹ sư cần quyền admin production vài giờ khi xử lý sự cố, có phê duyệt</td><td>Privileged Access Manager (just-in-time)</td><td>Quyền tạm thời, audit. Bẫy: cấp Owner thường trực.</td></tr>
+<tr><td>Role Editor ở folder đang cho team quá nhiều quyền ở một project nhạy cảm</td><td>Bỏ grant ở folder, cấp predefined role ở project cần; hoặc IAM deny policy</td><td>Allow kế thừa không thu hồi được ở cấp dưới. Bẫy: cố "bỏ quyền" bằng allow policy ở project.</td></tr>
+<tr><td>Người dùng trong AD, mật khẩu không được rời on-prem</td><td>GCDS + SAML SSO với IdP (hoặc Workforce Identity Federation)</td><td>Xác thực ở IdP. Bẫy: đồng bộ mật khẩu sang Cloud Identity.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iam-access" class="exam-tips"><h3 id="exam-tips-iam-access">Tóm tắt</h3><div class="body">
+<ul><li>Org → folder → project → resource; allow policy kế thừa và cộng dồn; deny policy để chặn tuyệt đối.</li>
+<li>Org policy: resourceLocations, allowedPolicyMemberDomains, disableServiceAccountKeyCreation, vmExternalIpAccess; dry-run trước khi enforce.</li>
+<li>Predefined role + group; IAM Conditions; PAM cho quyền just-in-time; IAM Recommender thu hẹp quyền.</li>
+<li>Workload: service account gắn resource, Workload Identity Federation (GKE, AWS/Azure/OIDC), impersonation; tránh key.</li>
+<li>User: GCDS + SSO hoặc Workforce Identity Federation.</li>
+<li>Zero trust: IAP (web + TCP forwarding), Access Context Manager, Chrome Enterprise Premium (cũ: BeyondCorp Enterprise).</li></ul>
+</div></aside>

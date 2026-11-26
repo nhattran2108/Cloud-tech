@@ -1,0 +1,174 @@
+<details class="topic" data-track="Quản lý và bảo mật object Cloud Storage">
+<summary><span class="t-title">Quản lý và bảo mật object Cloud Storage</span></summary>
+<div class="body">
+<h3>Kiểm soát truy cập</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Ghi nhớ</th></tr></thead><tbody><tr><td>Uniform bucket-level access (UBLA)</td><td>Chỉ dùng IAM (tắt ACL); khuyến nghị. Có 90 ngày để quay lại fine-grained, sau đó cố định</td></tr>
+<tr><td>Fine-grained (IAM + ACL)</td><td>ACL theo từng object — legacy, dễ lộ dữ liệu</td></tr>
+<tr><td>IAM role</td><td>Storage Object Viewer (đọc), Storage Object Creator (chỉ ghi), Storage Object User/Admin (đọc ghi xóa object), Storage Admin (cả bucket)</td></tr>
+<tr><td>Public access prevention</td><td>Chặn mọi grant cho <code>allUsers</code>/<code>allAuthenticatedUsers</code></td></tr>
+<tr><td>Signed URL</td><td>Cho người <em>không có Google account</em> đọc/ghi một object trong thời gian giới hạn (V4 tối đa 7 ngày)</td></tr>
+<tr><td>Retention policy + Bucket Lock</td><td>Object không bị xóa/ghi đè trước hạn (WORM); khóa rồi thì không giảm/bỏ được</td></tr>
+<tr><td>Object hold (event-based, temporary)</td><td>Giữ object cụ thể không bị xóa (pháp lý)</td></tr>
+<tr><td>Object Versioning</td><td>Giữ bản noncurrent khi ghi đè/xóa</td></tr>
+<tr><td>Soft delete</td><td>Object/bucket bị xóa vẫn khôi phục được trong thời gian giữ — mặc định 7 ngày, chỉnh 7–90 ngày hoặc tắt (0)</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud storage buckets update gs://media-4821 --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets add-iam-policy-binding gs://media-4821 \
+    --member="group:analysts@example.com" --role="roles/storage.objectViewer"
+
+# Signed URL 1 giờ, ký bằng service account qua impersonation (không cần key file)
+gcloud storage sign-url gs://media-4821/reports/q3.pdf --duration=1h \
+    --impersonate-service-account=signer@a-prod-4821.iam.gserviceaccount.com
+
+gcloud storage buckets update gs://audit-4821 --retention-period=7y
+gcloud storage buckets update gs://audit-4821 --lock-retention-period     # không thể hoàn tác
+gcloud storage buckets update gs://media-4821 --versioning
+gcloud storage buckets update gs://media-4821 --soft-delete-duration=30d
+
+gcloud storage ls --soft-deleted gs://media-4821/reports/
+gcloud storage restore gs://media-4821/reports/q3.pdf#1732300000000000</code></pre>
+<p>Chạy <code>gcloud storage ls -L gs://bucket/object</code> hoặc <code>gcloud storage objects describe</code> để xem storage class, generation, metadata, khóa mã hóa.</p>
+</div>
+</details>
+<details class="topic" data-track="Object Lifecycle Management">
+<summary><span class="t-title">Object Lifecycle Management</span></summary>
+<div class="body">
+<ul><li>Mỗi rule gồm <strong>một action</strong> và một hoặc nhiều <strong>condition</strong> (AND).</li>
+<li>Action: <code>Delete</code>, <code>SetStorageClass</code>, <code>AbortIncompleteMultipartUpload</code>.</li>
+<li>Condition: <code>age</code>, <code>createdBefore</code>, <code>isLive</code>, <code>numNewerVersions</code>, <code>daysSinceNoncurrentTime</code>, <code>matchesStorageClass</code>, <code>matchesPrefix</code>/<code>matchesSuffix</code>, <code>customTimeBefore</code>, kích thước object...</li>
+<li><code>SetStorageClass</code> chỉ chuyển xuống class "lạnh" hơn: Standard → Nearline → Coldline → Archive.</li>
+<li>Thay đổi cấu hình lifecycle có thể mất tới 24 giờ mới có hiệu lực.</li>
+<li>Chuyển class bằng lifecycle không bị phí early deletion; nhưng xóa object trước minimum duration của class mới vẫn bị tính (thời gian ở class cũ được cộng vào).</li></ul>
+<pre><code class="language-json">{
+  "rule": [
+    { "action": { "type": "SetStorageClass", "storageClass": "NEARLINE" },
+      "condition": { "age": 30, "matchesStorageClass": ["STANDARD"], "matchesPrefix": ["logs/"] } },
+    { "action": { "type": "SetStorageClass", "storageClass": "ARCHIVE" },
+      "condition": { "age": 365, "matchesStorageClass": ["NEARLINE"] } },
+    { "action": { "type": "Delete" },
+      "condition": { "isLive": false, "numNewerVersions": 3 } },
+    { "action": { "type": "Delete" },
+      "condition": { "daysSinceNoncurrentTime": 30 } },
+    { "action": { "type": "AbortIncompleteMultipartUpload" },
+      "condition": { "age": 7 } }
+  ]
+}</code></pre>
+<pre><code class="language-bash">gcloud storage buckets update gs://media-4821 --lifecycle-file=lifecycle.json
+gcloud storage buckets describe gs://media-4821 --format="default(lifecycle_config)"
+gcloud storage buckets update gs://media-4821 --clear-lifecycle</code></pre>
+<p>So với AWS: tương tự S3 Lifecycle, nhưng chuyển sang Archive không cần restore khi đọc.</p>
+</div>
+</details>
+<details class="topic" data-track="Truy vấn dữ liệu và theo dõi job">
+<summary><span class="t-title">Truy vấn dữ liệu và theo dõi job</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Cách truy vấn nhanh</th></tr></thead><tbody><tr><td>BigQuery</td><td>Console (BigQuery Studio), <code>bq query</code>, notebook</td></tr>
+<tr><td>Cloud SQL</td><td><code>gcloud sql connect</code>, Cloud SQL Auth Proxy + client (psql/mysql), Cloud SQL Studio</td></tr>
+<tr><td>AlloyDB</td><td>AlloyDB Auth Proxy + psql, AlloyDB Studio</td></tr>
+<tr><td>Spanner</td><td><code>gcloud spanner databases execute-sql</code>, Spanner Studio</td></tr>
+<tr><td>Bigtable</td><td>CLI <code>cbt</code>, Bigtable Studio, client library</td></tr>
+<tr><td>Firestore</td><td>Console (query builder), client library</td></tr></tbody></table></div>
+<pre><code class="language-bash">bq query --use_legacy_sql=false \
+  'SELECT status, COUNT(*) n FROM `a-prod-4821.sales.orders` WHERE order_date = "2026-11-20" GROUP BY status'
+gcloud sql connect orders-db --user=postgres --database=orders
+gcloud spanner databases execute-sql invdb --instance=inv --sql="SELECT COUNT(*) FROM Items"
+cbt -project=a-prod-4821 -instance=iot read readings count=5 prefix=device42#
+
+# Trạng thái job
+bq ls -j -a -n 20                          # job BigQuery gần đây
+bq show -j bquxjob_1234abcd                # chi tiết, lỗi, bytes processed
+bq cancel bquxjob_1234abcd
+gcloud dataflow jobs list --region=asia-southeast1 --status=active
+gcloud dataflow jobs describe JOB_ID --region=asia-southeast1
+gcloud dataflow jobs drain JOB_ID --region=asia-southeast1   # streaming: xử lý hết dữ liệu đang có rồi dừng
+gcloud dataflow jobs cancel JOB_ID --region=asia-southeast1  # dừng ngay</code></pre>
+<p>Với BigQuery có thể truy vấn lịch sử job qua <code>INFORMATION_SCHEMA.JOBS</code>; Dataflow có giao diện job graph trong console để xem bước nào chậm, lỗi.</p>
+</div>
+</details>
+<details class="topic" data-track="Backup và restore database">
+<summary><span class="t-title">Backup và restore database</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Cơ chế</th><th scope="col">Restore</th></tr></thead><tbody><tr><td>Cloud SQL</td><td>Automated backup hằng ngày + on-demand; PITR dựa trên log; final backup khi xóa instance</td><td>Restore backup vào instance mới/hiện có (cùng database version); PITR = clone sang instance mới tại thời điểm</td></tr>
+<tr><td>AlloyDB</td><td>Continuous backup &amp; recovery (PITR), backup on-demand/theo lịch</td><td>Restore ra cluster mới</td></tr>
+<tr><td>Spanner</td><td>Backup (giữ tới 1 năm), PITR trong version retention period, export</td><td>Restore vào database mới</td></tr>
+<tr><td>Firestore</td><td>Scheduled backup (daily/weekly), PITR, managed export ra Cloud Storage</td><td>Restore vào database mới</td></tr>
+<tr><td>Bigtable</td><td>Backup theo bảng trong cluster</td><td>Restore ra bảng mới</td></tr>
+<tr><td>BigQuery</td><td>Time travel (mặc định 7 ngày), fail-safe, table snapshot</td><td><code>FOR SYSTEM_TIME AS OF</code>, copy snapshot</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Cloud SQL
+gcloud sql instances patch orders-db --backup-start-time=18:00 \
+    --enable-point-in-time-recovery --retained-backups-count=14
+gcloud sql backups create --instance=orders-db --description="before-migration"
+gcloud sql backups list --instance=orders-db
+gcloud sql backups restore 1732301234567 --restore-instance=orders-db-restore --backup-instance=orders-db
+gcloud sql instances clone orders-db orders-db-pitr --point-in-time="2026-11-20T08:00:00Z"
+
+# Spanner
+gcloud spanner backups create invdb-bk --instance=inv --database=invdb --retention-period=30d --async
+gcloud spanner databases restore --source-instance=inv --source-backup=invdb-bk \
+    --destination-instance=inv --destination-database=invdb-restored
+
+# Firestore
+gcloud firestore backups schedules create --database="(default)" --recurrence=daily --retention=7d
+gcloud firestore export gs://fs-export-4821
+
+# Bigtable
+gcloud bigtable backups create readings-bk --instance=iot --cluster=iot-c1 \
+    --table=readings --retention-period=7d
+
+# AlloyDB
+gcloud alloydb backups create pg-bk --cluster=pg-cl --region=asia-southeast1</code></pre>
+<ul><li>Restore Cloud SQL ghi đè dữ liệu của instance đích; an toàn hơn là restore sang instance mới rồi chuyển ứng dụng.</li>
+<li>Xóa instance Cloud SQL: automated backup bị xóa dần; on-demand và final backup được giữ — bật final backup cho instance quan trọng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="CMEK, Database Center và ước tính chi phí">
+<summary><span class="t-title">CMEK, Database Center và ước tính chi phí</span></summary>
+<div class="body">
+<h3>Customer-managed encryption keys (CMEK)</h3>
+<ul><li>Mặc định dữ liệu được mã hóa bằng key do Google quản lý. CMEK: bạn sở hữu key trong <strong>Cloud KMS</strong> (rotation, disable, destroy, audit).</li>
+<li>Key ring/key phải ở <strong>location tương thích</strong> với resource (cùng region hoặc multi-region tương ứng).</li>
+<li><strong>Service agent</strong> của dịch vụ (Cloud Storage, Cloud SQL, BigQuery...) cần <code>roles/cloudkms.cryptoKeyEncrypterDecrypter</code> trên key.</li>
+<li>Disable/destroy key → dữ liệu không truy cập được. Rotation tạo version mới cho dữ liệu mới; dữ liệu cũ vẫn giải mã bằng version cũ.</li>
+<li>Một số dịch vụ chỉ cho chọn CMEK lúc tạo (ví dụ Cloud SQL instance). Cloud KMS Autokey có thể tự tạo key theo resource.</li></ul>
+<pre><code class="language-bash">gcloud kms keyrings create data-kr --location=asia-southeast1
+gcloud kms keys create gcs-key --keyring=data-kr --location=asia-southeast1 \
+    --purpose=encryption --rotation-period=90d --next-rotation-time=2026-12-01T00:00:00Z
+SA="$(gcloud storage service-agent --project=a-prod-4821)"
+gcloud kms keys add-iam-policy-binding gcs-key --keyring=data-kr --location=asia-southeast1 \
+    --member="serviceAccount:${SA}" --role="roles/cloudkms.cryptoKeyEncrypterDecrypter"
+gcloud storage buckets update gs://media-4821 \
+    --default-encryption-key=projects/a-prod-4821/locations/asia-southeast1/keyRings/data-kr/cryptoKeys/gcs-key</code></pre>
+<h3>Database Center</h3>
+<ul><li>Bảng điều khiển tập trung cho <strong>fleet database</strong>: inventory (engine, version), vấn đề sức khỏe (availability, backup/DR, bảo mật, compliance), khuyến nghị xử lý, chat Gemini.</li>
+<li>Hỗ trợ AlloyDB, Bigtable, Cloud SQL (MySQL/PostgreSQL/SQL Server), Firestore, Memorystore, Spanner...; BigQuery chỉ inventory. Dữ liệu không real-time (cập nhật trong vài phút tới 24 giờ).</li>
+<li>Dùng khi đề hỏi "tìm nhanh mọi instance chưa bật backup/có public IP trên nhiều project".</li></ul>
+<h3>Ước tính chi phí lưu trữ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Thành phần chi phí</th><th scope="col">Cách ước tính / tối ưu</th></tr></thead><tbody><tr><td>Cloud Storage</td><td>GB-tháng theo class + location, operation (Class A/B), retrieval, egress, early deletion</td><td>Pricing Calculator; lifecycle/Autoclass</td></tr>
+<tr><td>BigQuery</td><td>Storage (active / long-term khi bảng/partition 90 ngày không sửa — rẻ hơn), compute (on-demand theo bytes quét hoặc editions theo slot)</td><td><code>bq query --dry_run</code> xem bytes sẽ quét; partition + cluster; <code>--maximum_bytes_billed</code></td></tr>
+<tr><td>Cloud SQL / AlloyDB / Spanner</td><td>Compute (vCPU/RAM, node/processing unit), storage, backup, network</td><td>Rightsizing theo recommender, chọn edition phù hợp</td></tr>
+<tr><td>Persistent Disk / Hyperdisk</td><td>GB dung lượng (+ IOPS/throughput provisioned với Hyperdisk), snapshot</td><td>Xóa disk/snapshot idle (recommender)</td></tr></tbody></table></div>
+<pre><code class="language-bash">bq query --use_legacy_sql=false --dry_run 'SELECT * FROM `a-prod-4821.sales.orders`'
+# "Query successfully validated ... will process N bytes" → nhân với đơn giá on-demand</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Khách hàng bên ngoài (không có Google account) tải một file trong 24 giờ</td><td>Signed URL</td><td>Cấp <code>allUsers</code> làm file public vĩnh viễn</td></tr>
+<tr><td>Log phải giữ 7 năm, không ai xóa được kể cả admin</td><td>Retention policy + Bucket Lock</td><td>IAM có thể bị admin sửa; versioning không chặn xóa</td></tr>
+<tr><td>Log cũ hơn 30 ngày chuyển Nearline, sau 1 năm xóa</td><td>Lifecycle rule SetStorageClass (age 30) + Delete (age 365)</td><td>Cron job tự viết tốn công, dễ lỗi</td></tr>
+<tr><td>Bucket có versioning phình to vì bản cũ</td><td>Lifecycle Delete với <code>numNewerVersions</code> hoặc <code>daysSinceNoncurrentTime</code></td><td>Tắt versioning không xóa bản cũ đã có</td></tr>
+<tr><td>Lỡ xóa object hôm qua, bucket không bật versioning</td><td>Khôi phục từ soft delete (mặc định 7 ngày)</td><td>Không cần liên hệ support</td></tr>
+<tr><td>Ước tính chi phí truy vấn BigQuery trước khi chạy</td><td><code>--dry_run</code> (hoặc validator trong console) + Pricing Calculator</td><td>Chạy thử với LIMIT không giảm bytes quét</td></tr>
+<tr><td>Khôi phục Cloud SQL về trạng thái 10 phút trước khi xóa nhầm bảng</td><td>PITR: clone instance tại thời điểm đó</td><td>Restore backup đêm qua mất dữ liệu trong ngày</td></tr>
+<tr><td>Bucket dùng CMEK báo lỗi khi ghi</td><td>Cấp Encrypter/Decrypter cho Cloud Storage service agent; kiểm tra key không bị disable, đúng location</td><td>Cấp quyền cho user upload không đủ — service agent mới là bên gọi KMS</td></tr>
+<tr><td>Dừng job Dataflow streaming mà không mất dữ liệu đang xử lý</td><td><code>gcloud dataflow jobs drain</code></td><td><code>cancel</code> dừng ngay, có thể bỏ dở dữ liệu</td></tr>
+<tr><td>Rà soát sức khỏe, backup, bảo mật của mọi database trên nhiều project</td><td>Database Center</td><td>Mở từng instance thủ công không mở rộng được</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-data-operations" class="exam-tips"><h3 id="exam-tips-data-operations">Tóm tắt</h3><div class="body">
+<ul><li>UBLA + IAM; public access prevention; signed URL (tối đa 7 ngày) cho người ngoài; retention + Bucket Lock cho WORM; soft delete mặc định 7 ngày.</li>
+<li>Lifecycle: action Delete/SetStorageClass/AbortIncompleteMultipartUpload; chỉ chuyển xuống class lạnh hơn; hiệu lực tới 24 giờ.</li>
+<li>Truy vấn: bq, gcloud sql connect/Auth Proxy, Spanner execute-sql, cbt; job: <code>bq ls -j</code>, <code>gcloud dataflow jobs</code> (drain vs cancel).</li>
+<li>Backup: Cloud SQL automated + PITR (clone), Spanner/Firestore/Bigtable/AlloyDB restore ra resource mới.</li>
+<li>CMEK: service agent cần Encrypter/Decrypter, key cùng location. Database Center cho toàn fleet. Dry run để ước tính BigQuery.</li></ul>
+</div></aside>

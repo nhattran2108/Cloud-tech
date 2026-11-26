@@ -1,0 +1,126 @@
+<details class="topic" data-track="Logging &amp; metric cho thành phần mạng">
+<summary><span class="t-title">Logging &amp; metric cho thành phần mạng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Log (Cloud Logging)</th><th scope="col">Metric (Cloud Monitoring) đáng chú ý</th></tr></thead><tbody>
+<tr><td>Cloud VPN</td><td>Log gateway: IKE/IPsec negotiation, lỗi PSK/cipher</td><td>Tunnel established, sent/received bytes &amp; packets, dropped packets</td></tr>
+<tr><td>Cloud Router</td><td>BGP session up/down, route quota event</td><td>BGP session status, số route học/quảng bá</td></tr>
+<tr><td>Cloud Interconnect / VLAN attachment</td><td>—</td><td>Link operational status, light level Rx/Tx, lưu lượng/drop theo attachment, capacity</td></tr>
+<tr><td>Load balancer</td><td>Request log (bật trên backend service, có sample rate), status/details lỗi</td><td>Request count, latency (total/backend), backend utilization, 5xx</td></tr>
+<tr><td>Cloud Armor</td><td>Trong log request LB: rule khớp, action, preview</td><td>Request allowed/denied/previewed theo policy</td></tr>
+<tr><td>Cloud NAT</td><td>NAT log: translation, errors (hết port)</td><td>Port usage, allocated ports, dropped sent packets (OUT_OF_RESOURCES…)</td></tr>
+<tr><td>Cloud DNS</td><td>Query log qua DNS server policy</td><td>—</td></tr>
+<tr><td>Cloud NGFW</td><td>Firewall Rules Logging; threat log (Enterprise)</td><td>Firewall hit count (Firewall Insights)</td></tr>
+<tr><td>VPC Service Controls</td><td>Audit log vi phạm perimeter (kể cả dry-run)</td><td>—</td></tr>
+<tr><td>NCC</td><td>Sự kiện spoke/route</td><td>—</td></tr>
+</tbody></table></div>
+<ul>
+<li>Shared VPC: VPC Flow Logs và firewall log ghi vào project host (project chứa VPC).</li>
+<li>Tạo alerting policy cho: VPN tunnel down, BGP session down, Interconnect light level thấp, NAT OUT_OF_RESOURCES, tỷ lệ 5xx LB.</li>
+<li>Log Router/sink để giữ lâu hoặc phân tích trong BigQuery (mặc định Logging giữ 30 ngày).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="VPC Flow Logs, Firewall Rules Logging &amp; Packet Mirroring">
+<summary><span class="t-title">VPC Flow Logs, Firewall Rules Logging &amp; Packet Mirroring</span></summary>
+<div class="body">
+<h3>VPC Flow Logs</h3>
+<ul>
+<li>Bật ở: organization, VPC network, subnet, VLAN attachment, Cloud VPN tunnel.</li>
+<li>Primary sampling do host quyết định (không chỉnh); secondary sampling 0–1 (mặc định 50% qua Compute Engine API, 100% qua Network Management API).</li>
+<li>Aggregation interval mặc định 5 s (30 s, 1, 5, 10, 15 phút); metadata annotations bật mặc định; có filter để giảm volume/chi phí.</li>
+<li>Không thấy gói ingress bị firewall chặn (không được sample); egress bị chặn vẫn có thể xuất hiện (sample trước firewall egress).</li>
+<li>Pod-to-pod cùng node GKE cần bật intranode visibility.</li>
+<li><strong>Flow Analyzer</strong> (Network Intelligence Center) truy vấn flow log theo 5-tuple, không cần viết SQL.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute networks subnets update app-usc1 --region=us-central1 \
+    --enable-flow-logs --logging-aggregation-interval=interval-30-sec \
+    --logging-flow-sampling=0.5 --logging-metadata=include-all</code></pre>
+<h3>Firewall Rules Logging</h3>
+<ul>
+<li>Bật theo từng rule (VPC firewall rule hoặc rule trong firewall policy); ghi kết nối TCP/UDP khớp rule (allow/deny).</li>
+<li>Implied rule (deny ingress / allow egress) không log được → tạo rule tường minh priority thấp nhất (ví dụ 65534 deny all) và bật log.</li>
+<li>Dùng để trả lời “rule nào đã chặn/cho phép traffic này”.</li>
+</ul>
+<h3>Packet Mirroring</h3>
+<ul>
+<li>Sao chép toàn bộ gói (header + payload) từ VM chọn theo subnet, network tag hoặc instance → collector là <strong>internal passthrough NLB</strong> (instance group IDS/packet capture).</li>
+<li>Nguồn mirror phải cùng project, VPC, region; collector cùng region (cùng VPC hoặc VPC peer). Filter theo protocol, CIDR, direction.</li>
+<li>Tốn băng thông egress của VM nguồn; Google khuyến nghị Network Security Integration (out-of-band) cho triển khai mới.</li>
+<li>Khi nào dùng: cần payload (IDS, forensic). Flow Logs chỉ có metadata.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Network Intelligence Center">
+<summary><span class="t-title">Network Intelligence Center</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Module</th><th scope="col">Làm gì</th><th scope="col">Dùng khi đề nói</th></tr></thead><tbody>
+<tr><td>Network Topology</td><td>Sơ đồ VPC, hybrid, dịch vụ Google kèm metric throughput, traffic giữa region/zone</td><td>“Trực quan hóa luồng traffic, throughput giữa các thành phần”</td></tr>
+<tr><td>Connectivity Tests</td><td>Phân tích cấu hình (route, firewall, firewall policy, PBR, NAT, LB) mô phỏng đường đi; live data plane analysis gửi probe (TCP/UDP) cho một số đường</td><td>“Vì sao A không tới B”, kiểm tra sau thay đổi</td></tr>
+<tr><td>Performance Dashboard</td><td>Packet loss, latency — Google-wide (toàn mạng Google Cloud) và project-scoped</td><td>“Lỗi do mạng Google hay do ứng dụng?”</td></tr>
+<tr><td>Firewall Insights</td><td>Hit count, rule shadowed, rule quá rộng (overly permissive), rule không dùng, dự đoán bằng ML</td><td>“Dọn dẹp/thắt chặt firewall rule”</td></tr>
+<tr><td>Network Analyzer</td><td>Tự động phát hiện cấu hình sai, lỗi, cảnh báo sử dụng (ví dụ subnet gần cạn IP, route bị che, LB cấu hình sai)</td><td>“Phát hiện chủ động misconfiguration”</td></tr>
+<tr><td>Flow Analyzer</td><td>Phân tích VPC Flow Logs (top talkers, 5-tuple) qua Observability Analytics</td><td>“Ai đang dùng băng thông”</td></tr>
+<tr><td>Cloud Network Insights (AppNeta)</td><td>Probe tổng hợp chủ động theo đường đi</td><td>Giám sát path từ phía người dùng</td></tr>
+</tbody></table></div>
+<ul>
+<li>Connectivity Tests dùng Network Management API; kết quả mất 30 s – 10 phút; live data plane là chẩn đoán một lần, không thay giám sát liên tục.</li>
+<li>Live data plane không hỗ trợ Cloud VPN, GKE Pod, Google APIs, Application LB, proxy NLB, external passthrough NLB.</li>
+</ul>
+<pre><code class="language-bash">gcloud network-management connectivity-tests create web-to-db \
+    --source-instance=projects/prj/zones/us-central1-a/instances/web-1 \
+    --destination-ip-address=10.16.4.10 --destination-port=5432 \
+    --protocol=TCP
+gcloud network-management connectivity-tests describe web-to-db</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Quy trình xử lý sự cố kết nối">
+<summary><span class="t-title">Quy trình xử lý sự cố kết nối</span></summary>
+<div class="body">
+<div class="flow"><div class="node">1. Connectivity Test: route + firewall + policy có cho phép không?</div>
+<div class="arrow">↓ cấu hình OK</div>
+<div class="node">2. Firewall Rules Logging / VPC Flow Logs: gói có tới, bị deny ở đâu?</div>
+<div class="arrow">↓</div>
+<div class="node">3. Hybrid: VPN tunnel / Interconnect link / BGP session, route học được</div>
+<div class="arrow">↓</div>
+<div class="node">4. Performance Dashboard: packet loss, latency phía Google?</div>
+<div class="arrow">↓</div>
+<div class="node">5. Packet Mirroring / tcpdump: phân tích payload, MTU, TLS</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Vấn đề</th><th scope="col">Kiểm tra</th></tr></thead><tbody>
+<tr><td>VPN</td><td>Tunnel state, log IKE, PSK/cipher, NAT-T, traffic selector (Classic), pps/tunnel, MTU</td></tr>
+<tr><td>Interconnect</td><td>Light level, LACP, VLAN ID, trạng thái attachment (Partner chưa activate?), thông báo bảo trì EAD</td></tr>
+<tr><td>BGP Cloud Router</td><td>IP link-local, ASN, MD5, BFD mismatch, vượt quota prefix, route bị subnet route che, MED/priority</td></tr>
+<tr><td>Load balancer</td><td>Firewall cho health check (35.191.0.0/16, 130.211.0.0/22), proxy-only subnet, named port, LB log statusDetails</td></tr>
+<tr><td>Cloud NAT</td><td>Hết port (OUT_OF_RESOURCES) → tăng min ports/IP hoặc dynamic port allocation</td></tr>
+</tbody></table></div>
+<h3>Drain &amp; chuyển hướng traffic với Application LB</h3>
+<ul>
+<li>Capacity scaler = 0 trên backend cần bảo trì; connection draining timeout cho request đang chạy.</li>
+<li>Route rule weighted để chuyển dần sang backend service khác; gỡ backend khỏi backend service khi đã hết traffic.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Sau khi đổi firewall, VM web không tới DB; muốn biết rule nào chặn, không cần gửi traffic</td><td>Connectivity Tests</td><td>Phân tích cấu hình, chỉ ra rule/route chặn. Flow Logs không thấy gói ingress bị deny.</td></tr>
+<tr><td>Cần biết rule nào chặn kết nối thực tế trong 24 giờ qua</td><td>Bật Firewall Rules Logging (rule deny tường minh) và xem log</td><td>Implied deny không log được.</td></tr>
+<tr><td>Tìm firewall rule không bao giờ được dùng hoặc bị rule khác che</td><td>Firewall Insights</td><td>Bẫy: tự phân tích Flow Logs.</td></tr>
+<tr><td>Latency tăng, cần phân biệt sự cố mạng Google hay ứng dụng</td><td>Performance Dashboard</td><td>Có góc nhìn Google-wide và theo project.</td></tr>
+<tr><td>Đội bảo mật cần payload để IDS phân tích</td><td>Packet Mirroring (hoặc NSI out-of-band) tới collector sau internal passthrough NLB</td><td>Flow Logs chỉ có metadata 5-tuple.</td></tr>
+<tr><td>Cần biết top talkers giữa các VPC/on-prem theo thời gian</td><td>VPC Flow Logs + Flow Analyzer</td><td>Network Topology cho bức tranh tổng quan, không chi tiết 5-tuple.</td></tr>
+<tr><td>Flow Logs quá tốn chi phí</td><td>Tăng aggregation interval, giảm secondary sampling, filter, tắt bớt metadata</td><td>Bẫy: tắt hẳn Flow Logs ở subnet quan trọng.</td></tr>
+<tr><td>Muốn được cảnh báo chủ động khi subnet sắp cạn IP hoặc có route bị che</td><td>Network Analyzer</td><td>Connectivity Tests chỉ chạy khi bạn tạo test.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-monitoring-troubleshooting" class="exam-tips"><h3 id="exam-tips-monitoring-troubleshooting">Tóm tắt</h3><div class="body">
+<ul>
+<li>Log/metric: VPN (IKE, tunnel), Cloud Router (BGP), Interconnect (light level, attachment), LB (request log), Armor, NAT (port), DNS (query log), NGFW, VPC-SC (audit).</li>
+<li>Flow Logs: org/VPC/subnet/VLAN attachment/VPN tunnel; 5 s mặc định; không thấy ingress bị deny.</li>
+<li>Firewall Rules Logging theo rule; implied rule không log.</li>
+<li>Packet Mirroring: payload, collector = internal passthrough NLB, cùng region.</li>
+<li>NIC: Topology, Connectivity Tests, Performance Dashboard, Firewall Insights, Network Analyzer, Flow Analyzer.</li>
+<li>Drain ALB: capacity scaler 0 + connection draining; weighted route rule để chuyển dần.</li>
+</ul>
+</div></aside>

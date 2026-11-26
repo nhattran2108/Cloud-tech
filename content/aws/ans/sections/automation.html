@@ -1,0 +1,140 @@
+<details class="topic" data-track="Infrastructure as Code cho mạng">
+<summary><span class="t-title">Infrastructure as Code cho mạng</span></summary>
+<div class="body">
+<h3>Công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Điểm mạnh trong bài toán mạng</th></tr></thead><tbody>
+<tr><td>CloudFormation</td><td>Change set (xem trước thay đổi, phát hiện replacement), drift detection, nested stack, StackSets (service-managed với Organizations, tự deploy cho account mới trong OU).</td></tr>
+<tr><td>AWS CDK</td><td>Viết bằng ngôn ngữ lập trình, construct tái sử dụng (ví dụ VPC chuẩn công ty), synth ra CloudFormation.</td></tr>
+<tr><td>AWS CLI / SDK / API</td><td>Script vận hành, Lambda tự động hóa, thao tác không có trong console (ví dụ PHZ cross-account authorization).</td></tr>
+<tr><td>Công cụ bên thứ ba (Terraform…)</td><td>Phổ biến trong thực tế; đề thi ưu tiên dịch vụ AWS native.</td></tr>
+</tbody></table></div>
+<h3>Tránh hardcode</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hardcode</th><th scope="col">Vấn đề</th><th scope="col">Thay bằng</th></tr></thead><tbody>
+<tr><td>CIDR VPC/subnet</td><td>Trùng dải giữa account/Region khi tái sử dụng template</td><td>IPAM pool (<code>Ipv4IpamPoolId</code> + <code>Ipv4NetmaskLength</code>), <code>Fn::Cidr</code> để chia subnet</td></tr>
+<tr><td>Tên AZ</td><td>Tên AZ khác nhau giữa account; Region có số AZ khác</td><td><code>Fn::GetAZs</code>, <code>Fn::Select</code>, tham số</td></tr>
+<tr><td>ID tài nguyên (TGW, prefix list, AMI)</td><td>Khác nhau theo account/Region</td><td>SSM Parameter Store (dynamic reference), export/import, RAM share</td></tr>
+<tr><td>Secret (PSK VPN, BGP MD5)</td><td>Lộ trong template, repo</td><td>Secrets Manager dynamic reference, để AWS tự sinh</td></tr>
+<tr><td>Account ID, ARN</td><td>Không tái sử dụng được</td><td>Pseudo parameter <code>AWS::AccountId</code>, <code>AWS::Region</code></td></tr>
+</tbody></table></div>
+<ul>
+<li>Tài nguyên mạng thay thế được (replacement) như subnet, TGW attachment có thể gây gián đoạn → luôn xem change set; dùng <code>DeletionPolicy</code>/<code>UpdateReplacePolicy: Retain</code> cho tài nguyên quan trọng, stack policy chặn update nhầm.</li>
+<li>Custom resource (Lambda) cho bước chưa có resource type hoặc cần logic (ví dụ chờ accept attachment).</li>
+<li>Pipeline: CodePipeline + kiểm tra tĩnh template + Reachability Analyzer sau deploy.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tự động hóa hướng sự kiện">
+<summary><span class="t-title">Tự động hóa hướng sự kiện</span></summary>
+<div class="body">
+<div class="flow"><div class="node">Nguồn sự kiện: CloudTrail API, Network Manager event, CloudWatch alarm, Config rule, GuardDuty finding</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge rule (lọc pattern, cross-account event bus)</div>
+<div class="arrow">↓</div>
+<div class="node">Đích: Lambda, SSM Automation runbook, Step Functions, SNS</div>
+<div class="arrow">↓</div>
+<div class="node">Hành động: sửa route/SG, cập nhật prefix list, mở ticket, cảnh báo</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Ví dụ</th><th scope="col">Thiết kế</th></tr></thead><tbody>
+<tr><td>SG mở 0.0.0.0/0 cho port 22</td><td>Config managed rule (restricted-ssh) + auto remediation SSM; hoặc Firewall Manager SG policy</td></tr>
+<tr><td>VPN tunnel down</td><td>Alarm <code>TunnelState</code> → SNS/Lambda; Network Manager event cho thay đổi trạng thái</td></tr>
+<tr><td>Dải IP SaaS thay đổi</td><td>Lambda định kỳ cập nhật customer-managed prefix list → SG/route tham chiếu tự cập nhật</td></tr>
+<tr><td>Dải IP AWS thay đổi (ip-ranges.json)</td><td>Subscribe SNS topic AmazonIpSpaceChanged → Lambda cập nhật firewall/allowlist</td></tr>
+<tr><td>Route bị sửa ngoài pipeline</td><td>EventBridge bắt CreateRoute/ReplaceRoute từ CloudTrail → kiểm tra Reachability Analyzer → cảnh báo/rollback</td></tr>
+<tr><td>Failover appliance tự quản</td><td>Health check → Lambda ReplaceRoute sang ENI dự phòng (hoặc dùng VPC Route Server/GWLB thay vì script)</td></tr>
+</tbody></table></div>
+<ul>
+<li>Network Manager phát event về thay đổi topology/route của TGW, Cloud WAN và trạng thái VPN/DX — nguồn tốt cho tự động hóa hybrid.</li>
+<li>Tích hợp on-prem: CGW/SD-WAN gọi API, hoặc partner SD-WAN tích hợp Network Manager/Cloud WAN.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Quản lý tập trung multi-account: Organizations, RAM &amp; prefix list">
+<summary><span class="t-title">Quản lý tập trung multi-account: Organizations, RAM &amp; prefix list</span></summary>
+<div class="body">
+<h3>Mô hình network account</h3>
+<pre class="flow-diagram"><code class="language-text">Organization
+├── Network account: TGW/Cloud WAN, DXGW, IPAM (delegated admin), Resolver endpoints, inspection VPC
+├── Security account: Firewall Manager admin, GuardDuty, log archive
+└── Workload OU: VPC (CIDR từ IPAM), attachment TGW (auto accept), Resolver rule associate</code></pre>
+<h3>Tài nguyên mạng chia sẻ qua AWS RAM</h3>
+<ul>
+<li>Transit Gateway, TGW multicast domain, subnet (VPC sharing), customer-managed prefix list, Route 53 Resolver rules và query log config, Route 53 Profiles, IPAM pool, Cloud WAN core network, Network Firewall policy/rule group, VPC Lattice service network/service/resource configuration, Outposts…</li>
+<li>Direct Connect gateway không dùng RAM — dùng <em>association proposal</em>.</li>
+<li>Bật “sharing with AWS Organizations” để share không cần mời từng account.</li>
+</ul>
+<h3>Managed prefix list</h3>
+<ul>
+<li>Customer-managed: nhóm CIDR dùng trong SG, route table, TGW route; có version, tối đa 1.000 entry; share qua RAM.</li>
+<li>AWS-managed: S3, DynamoDB (cho gateway endpoint), CloudFront origin-facing, VPC Lattice…</li>
+<li>Tham chiếu prefix list tính <em>max entries</em> vào quota rule SG/route → đặt max entries vừa đủ.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tối ưu chi phí truyền dữ liệu">
+<summary><span class="t-title">Tối ưu chi phí truyền dữ liệu</span></summary>
+<div class="body">
+<h3>Nguyên tắc tính phí (định tính)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đường đi</th><th scope="col">Chi phí</th></tr></thead><tbody>
+<tr><td>Cùng AZ, private IP</td><td>Miễn phí</td></tr>
+<tr><td>Khác AZ cùng Region</td><td>Tính phí theo GB mỗi chiều (kể cả qua peering)</td></tr>
+<tr><td>Inter-Region</td><td>Tính phí theo GB (peering, TGW peering, replication)</td></tr>
+<tr><td>Internet inbound</td><td>Miễn phí</td></tr>
+<tr><td>Internet outbound (DTO)</td><td>Theo bậc GB; qua CloudFront thường rẻ hơn và origin AWS → CloudFront miễn phí</td></tr>
+<tr><td>Direct Connect DTO</td><td>Đơn giá thấp hơn DTO Internet + phí port-giờ</td></tr>
+<tr><td>VPC peering</td><td>Không phí giờ, không phí xử lý</td></tr>
+<tr><td>Transit Gateway</td><td>Phí attachment-giờ + phí GB xử lý</td></tr>
+<tr><td>NAT Gateway</td><td>Phí giờ + phí GB xử lý (cộng DTO nếu ra Internet)</td></tr>
+<tr><td>Gateway endpoint</td><td>Miễn phí</td></tr>
+<tr><td>Interface endpoint</td><td>Phí giờ mỗi AZ + phí GB</td></tr>
+<tr><td>Public IPv4</td><td>Phí theo giờ mỗi địa chỉ (kể cả EIP đang dùng)</td></tr>
+</tbody></table></div>
+<h3>Mẫu tối ưu</h3>
+<ul>
+<li>S3/DynamoDB từ private subnet → gateway endpoint thay NAT GW.</li>
+<li>Hai VPC trao đổi khối lượng rất lớn → peering trực tiếp thay vì TGW (bỏ phí xử lý TGW), có thể song song với TGW cho phần còn lại (peering route cụ thể hơn sẽ thắng).</li>
+<li>Giữ traffic trong AZ: NAT GW mỗi AZ, zonal DNS của endpoint/NLB, tắt cross-zone LB nếu chấp nhận được.</li>
+<li>Centralized egress/endpoint giảm số NAT GW/endpoint nhưng thêm phí TGW — tính theo khối lượng thực tế.</li>
+<li>Hybrid khối lượng lớn ổn định → DX (DTO rẻ hơn); khối lượng nhỏ/tạm thời → VPN.</li>
+<li>Giảm lặp lại dữ liệu: CloudFront cache; multicast qua TGW thay vì unicast nhiều bản cho cùng một luồng.</li>
+<li>Chuyển sang IPv6/dual-stack, gỡ EIP không dùng (IPAM public IP insights giúp tìm).</li>
+<li>Đo đạc bằng Cost Explorer (usage type DataTransfer, NatGateway-Bytes, TransitGateway-Bytes) + flow logs có az-id, traffic-path.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tối ưu tài nguyên mạng &amp; chống cạn IP">
+<summary><span class="t-title">Tối ưu tài nguyên mạng &amp; chống cạn IP</span></summary>
+<div class="body">
+<ul>
+<li>Subnet cho Auto Scaling/EKS phải tính IP tối đa khi scale-out cộng IP cho ELB, endpoint, Lambda ENI; AWS reserve 5 IP/subnet.</li>
+<li>Cạn IP: thêm secondary CIDR + subnet mới; EKS: custom networking (pod dùng subnet 100.64.0.0/10), prefix delegation (/28 prefix trên ENI) tăng mật độ pod, hoặc IPv6 cluster.</li>
+<li>Giám sát: IPAM (utilization pool, cảnh báo qua CloudWatch), metric Network Address Usage của VPC.</li>
+<li>Tiết kiệm Elastic IP/public IPv4: NAT GW dùng chung, ALB dual-stack không public IPv4, Global Accelerator BYOIP.</li>
+<li>Đặt ELB/NAT/endpoint trong subnet đủ lớn riêng để không cạnh tranh IP với workload.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Template VPC dùng lại cho 200 account gây trùng CIDR</td><td>Tham chiếu IPAM pool trong template, deploy bằng StackSets</td><td>Bẫy: tham số CIDR nhập tay — vẫn dễ trùng.</td></tr>
+<tr><td>Mọi account mới trong OU phải tự có VPC chuẩn và attachment TGW</td><td>StackSets service-managed (auto deployment) + TGW share qua RAM, auto accept</td><td>Không cần script Lambda tự viết.</td></tr>
+<tr><td>Allowlist dải IP đối tác dùng ở 300 SG nhiều account, thay đổi thường xuyên</td><td>Customer-managed prefix list share qua RAM</td><td>Sửa một chỗ, mọi SG cập nhật; chú ý max entries tính vào quota rule.</td></tr>
+<tr><td>Chi phí NAT GW cao, phần lớn là traffic tới S3 cùng Region</td><td>Gateway endpoint S3</td><td>Interface endpoint vẫn tính phí GB; chỉ cần khi on-prem/cross-VPC.</td></tr>
+<tr><td>Hai VPC trao đổi hàng trăm TB/tháng qua TGW, muốn giảm chi phí</td><td>Thêm VPC peering giữa hai VPC (route cụ thể hơn)</td><td>Peering không phí xử lý; LPM đưa traffic sang peering.</td></tr>
+<tr><td>Phát hiện và tự đóng SG mở SSH ra Internet trong toàn Organization</td><td>Firewall Manager SG policy (hoặc Config rule + SSM remediation)</td><td>GuardDuty không sửa cấu hình.</td></tr>
+<tr><td>Cảnh báo khi BGP của DX/VPN thay đổi trên mạng toàn cầu</td><td>Network Manager events → EventBridge → SNS</td><td>CloudTrail không ghi sự kiện route BGP.</td></tr>
+<tr><td>Cập nhật SG khi CloudFront đổi dải IP</td><td>Dùng AWS-managed prefix list CloudFront origin-facing</td><td>Không cần Lambda theo dõi ip-ranges.json nữa.</td></tr>
+<tr><td>Thay đổi template có thể thay thế subnet production</td><td>Xem change set (Replacement), stack policy/Retain</td><td>Deploy thẳng gây gián đoạn.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-automation" class="exam-tips"><h3 id="exam-tips-automation">Tóm tắt</h3><div class="body">
+<ul>
+<li>IaC: CloudFormation (change set, drift, StackSets), CDK, CLI/SDK; không hardcode CIDR/AZ/ID/secret.</li>
+<li>CIDR từ IPAM pool; tên AZ từ <code>Fn::GetAZs</code>; ID từ SSM Parameter Store; secret từ Secrets Manager.</li>
+<li>Event-driven: CloudTrail/Network Manager/Config → EventBridge → Lambda/SSM.</li>
+<li>RAM share: TGW, subnet, prefix list, Resolver rules, Profiles, IPAM pool, Cloud WAN, Lattice; DXGW dùng association proposal.</li>
+<li>Chi phí: cùng AZ miễn phí, cross-AZ/inter-Region tính phí; gateway endpoint miễn phí; TGW/NAT tính phí GB; peering không phí xử lý.</li>
+<li>Cạn IP: secondary CIDR, EKS custom networking/prefix delegation, IPv6.</li>
+</ul>
+</div></aside>

@@ -1,0 +1,102 @@
+<details class="topic" data-track="Bản đồ sản phẩm AI: Agent Platform &amp; đổi tên từ Vertex AI">
+<summary><span class="t-title">Bản đồ sản phẩm AI: Agent Platform &amp; đổi tên từ Vertex AI</span></summary>
+<div class="body">
+<p>Ngày 22/04/2026 Google đưa toàn bộ Vertex AI vào <strong>Gemini Enterprise Agent Platform</strong> (gọi tắt Agent Platform). Exam guide hiện tại đã dùng tên mới (mục 2.4, 2.5); tài liệu cũ và câu hỏi luyện tập có thể vẫn dùng tên Vertex AI.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tên cũ</th><th scope="col">Tên hiện tại</th></tr></thead><tbody><tr><td>Vertex AI</td><td>Agent Platform</td></tr>
+<tr><td>Vertex AI Studio</td><td>Agent Studio</td></tr>
+<tr><td>Vertex AI Agent Engine</td><td>Agent Runtime (kèm Agent Platform Sessions, Memory Bank, Code Execution)</td></tr>
+<tr><td>Vertex AI Search / Search for Commerce</td><td>Agent Search / Agent Search for Commerce</td></tr>
+<tr><td>Vertex AI RAG Engine, Vector Search</td><td>RAG Engine, Vector Search</td></tr>
+<tr><td>Vertex AI Pipelines, Feature Store, Model Registry, Workbench</td><td>Agent Platform Pipelines, Feature Store, Model Registry, Workbench</td></tr>
+<tr><td>Vertex AI Training / Prediction</td><td>Agent Platform Managed Training / Agent Platform Inference (Endpoints, Batch Inference)</td></tr>
+<tr><td>Gen AI evaluation service</td><td>Gen AI evals</td></tr>
+<tr><td>Vertex AI Model Garden</td><td>Model Garden</td></tr></tbody></table></div>
+<h3>Bốn nhóm năng lực</h3>
+<ul><li><strong>Build</strong>: Agent Development Kit (ADK, framework mã nguồn mở, không phụ thuộc model), Agent Studio (no-code), Agent Garden (mẫu agent), Model Garden (Gemini, model bên thứ ba và open model), RAG Engine, Vector Search.</li>
+<li><strong>Scale</strong>: Agent Runtime để deploy và vận hành agent, Sessions (ngữ cảnh trong phiên), Memory Bank (nhớ dài hạn giữa các phiên).</li>
+<li><strong>Govern</strong>: Agent Registry, Agent Identity (danh tính riêng cho agent), Agent Gateway (áp policy cho tool call, kết hợp Model Armor).</li>
+<li><strong>Optimize</strong>: đánh giá agent, mô phỏng hội thoại nhiều lượt, observability (log, trace).</li></ul>
+<h3>Gemini Enterprise (app) khác Agent Platform</h3>
+<ul><li><strong>Gemini Enterprise</strong>: ứng dụng cho nhân viên (tìm kiếm trên dữ liệu công ty qua connector, agent dựng sẵn và agent tự tạo, NotebookLM Enterprise). Đây là lựa chọn "buy".</li>
+<li><strong>Agent Platform</strong>: nền tảng cho developer xây, deploy, quản trị agent/model. Đây là lựa chọn "build".</li>
+<li><strong>Gemini Enterprise for CX</strong>: bộ giải pháp chăm sóc khách hàng (virtual agent, Agent Assist, insight), kế thừa dòng Contact Center AI / Customer Engagement Suite.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Chọn giải pháp AI: pre-trained API, Gemini, RAG, agent hay custom model">
+<summary><span class="t-title">Chọn giải pháp AI: pre-trained API, Gemini, RAG, agent hay custom model</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Tác vụ chuẩn: OCR, nhận diện nhãn ảnh, speech-to-text, dịch, phân tích video</td><td>Pre-trained API: Vision, Video Intelligence, Speech-to-Text, Text-to-Speech, Translation, Natural Language, Document AI</td><td>Không cần ML expertise, trả theo lượng gọi</td></tr>
+<tr><td>Tóm tắt, trích xuất, phân loại, sinh nội dung, hiểu đa phương thức (text, ảnh, audio, video)</td><td>Gemini trên Agent Platform (prompt + structured output)</td><td>Một model thay nhiều API rời; đánh giá bằng Gen AI evals</td></tr>
+<tr><td>Sinh/chỉnh ảnh, video</td><td>Imagen, Veo</td><td>Đổi nền, biến thể màu, thêm chữ</td></tr>
+<tr><td>Trả lời dựa trên tài liệu nội bộ, giảm hallucination</td><td>RAG: Agent Search (managed, có connector, ranking) hoặc RAG Engine + Vector Search (tùy biến)</td><td>Grounding có trích nguồn</td></tr>
+<tr><td>Tìm kiếm sản phẩm ngôn ngữ tự nhiên, gợi ý cho retail/media</td><td>Agent Search for Commerce, Recommendations</td><td>Sản phẩm chuyên ngành, tối ưu cho chuyển đổi</td></tr>
+<tr><td>Trợ lý thực hiện hành động nhiều bước (gọi API, tra cứu, đặt hàng)</td><td>Agent xây bằng ADK, deploy trên Agent Runtime; tool qua API/MCP; bảo vệ bằng Agent Gateway + Model Armor</td><td>Human-in-the-loop cho hành động rủi ro</td></tr>
+<tr><td>Model chưa đủ tốt cho miền hẹp (thuật ngữ y khoa, phong cách thương hiệu)</td><td>Prompt engineering → RAG → tuning (supervised fine-tuning) Gemini hoặc open model từ Model Garden</td><td>Tuning sau cùng vì tốn dữ liệu và chi phí</td></tr>
+<tr><td>Dữ liệu dạng bảng, dự đoán/forecast trong data warehouse</td><td>BigQuery ML (SQL), hoặc AutoML/Forecasting trên Agent Platform</td><td>Không cần chuyển dữ liệu ra khỏi BigQuery</td></tr>
+<tr><td>Model độc quyền, kiến trúc riêng, training quy mô lớn</td><td>Custom training (Managed Training, GKE) trên GPU/TPU</td><td>Cần team ML</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Có API dựng sẵn giải quyết đúng bài toán?</div>
+<div class="arrow">↓ Không</div>
+<div class="node">Gemini + prompt (+ structured output) đủ chưa?</div>
+<div class="arrow">↓ Cần kiến thức riêng của doanh nghiệp</div>
+<div class="node">RAG (Agent Search / RAG Engine)</div>
+<div class="arrow">↓ Vẫn thiếu chất lượng ở miền hẹp</div>
+<div class="node">Tuning model (Gemini hoặc Model Garden)</div>
+<div class="arrow">↓ Bài toán đặc thù, có dữ liệu và team</div>
+<div class="node">Custom model trên AI Hypercomputer</div></div>
+</div>
+</details>
+<details class="topic" data-track="ML workflow đầu-cuối: Pipelines, data integration, MLOps">
+<summary><span class="t-title">ML workflow đầu-cuối: Pipelines, data integration, MLOps</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Dữ liệu: BigQuery / Cloud Storage / Dataflow (chuẩn bị, feature)
+   └─→ Agent Platform Feature Store (feature dùng chung training + serving)
+Agent Platform Pipelines (Kubeflow Pipelines / TFX, serverless):
+   ingest → validate → train (Managed Training, GPU/TPU) → evaluate → đăng ký Model Registry
+   → điều kiện đạt ngưỡng → deploy Endpoint (online) hoặc Batch Inference
+Giám sát: Model Monitoring (drift, skew) → trigger retrain ; Experiments để so sánh lần chạy
+CI/CD: Cloud Build build container/pipeline, Artifact Registry lưu image</code></pre>
+<ul><li><strong>Agent Platform Pipelines</strong>: điều phối và tự động hóa vòng đời ML, lưu metadata/lineage của mỗi lần chạy, tái lập được kết quả.</li>
+<li><strong>Data integration</strong>: training đọc trực tiếp BigQuery/Cloud Storage; Dataflow cho tiền xử lý lớn; tách tập train/validation/test và ghi lại phiên bản dữ liệu.</li>
+<li>Online inference: endpoint autoscaling, traffic split giữa model version (canary); batch inference cho chấm điểm định kỳ (rẻ hơn).</li>
+<li>Thay thế cho team đã dùng Kubernetes: chạy training/serving trên GKE (GPU/TPU node pool) với nhiều quyền kiểm soát hơn nhưng nhiều vận hành hơn.</li>
+<li>Cloud Run (kể cả GPU) và Cloud Run functions cho inference nhẹ, tiền/hậu xử lý theo sự kiện.</li></ul>
+<p><strong>So với AWS</strong>: Agent Platform ≈ SageMaker AI + Bedrock + AgentCore gộp chung; Pipelines ≈ SageMaker Pipelines; Agent Runtime ≈ Bedrock AgentCore Runtime.</p>
+</div>
+</details>
+<details class="topic" data-track="AI Hypercomputer: GPU, TPU &amp; mô hình tiêu thụ">
+<summary><span class="t-title">AI Hypercomputer: GPU, TPU &amp; mô hình tiêu thụ</span></summary>
+<div class="body">
+<p><strong>AI Hypercomputer</strong> là kiến trúc tích hợp của Google cho AI: phần cứng (GPU NVIDIA, Cloud TPU), mạng và storage hiệu năng cao, phần mềm mở (JAX, PyTorch, vLLM, GKE, Slurm) và các mô hình tiêu thụ linh hoạt.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">GPU</th><th scope="col">TPU</th></tr></thead><tbody><tr><td>Hệ sinh thái</td><td>Rộng nhất (CUDA, PyTorch), model và thư viện có sẵn</td><td>Tối ưu cho JAX/TensorFlow, PyTorch qua XLA</td></tr>
+<tr><td>Phù hợp</td><td>Đa dạng workload, inference, mô phỏng đồ họa</td><td>Training/serving model lớn quy mô pod, hiệu năng/giá tốt cho phép nhân ma trận lớn</td></tr>
+<tr><td>Chạy trên</td><td>Compute Engine (A/G series), GKE, Cloud Run (GPU), Managed Training</td><td>Cloud TPU VM, GKE, Managed Training</td></tr></tbody></table></div>
+<h3>Mô hình tiêu thụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>On-demand</td><td>Linh hoạt, giá cao, có thể thiếu capacity accelerator</td><td>Thử nghiệm ngắn</td></tr>
+<tr><td>Spot</td><td>Rẻ nhất, bị thu hồi bất cứ lúc nào</td><td>Training có checkpoint, batch inference, simulation</td></tr>
+<tr><td>Dynamic Workload Scheduler flex-start</td><td>Xếp hàng chờ capacity, chạy khi đủ tài nguyên, giá giảm so với on-demand</td><td>Fine-tuning, batch, job không cần giờ bắt đầu chính xác</td></tr>
+<tr><td>DWS calendar mode</td><td>Đặt trước capacity cho khoảng thời gian xác định, không cam kết dài hạn</td><td>Đợt training lớn có lịch</td></tr>
+<tr><td>Reservation + CUD</td><td>Đảm bảo capacity, giảm giá theo cam kết 1–3 năm</td><td>Serving production ổn định</td></tr></tbody></table></div>
+<ul><li>Large-scale training: GKE hoặc Managed Training Clusters với nhiều node GPU/TPU, storage thông lượng cao (Cloud Storage FUSE, Parallelstore/Managed Lustre), checkpoint định kỳ để chịu gián đoạn.</li>
+<li>Gemini và model MaaS: chọn pay-as-you-go hoặc Provisioned Throughput (đảm bảo thông lượng cho production).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Trích văn bản từ hóa đơn scan, không có team ML</td><td>Document AI (pre-trained processor)</td><td>Managed, không cần training. Bẫy: train custom model OCR.</td></tr>
+<tr><td>Tóm tắt podcast/video dài và sinh metadata</td><td>Gemini đa phương thức trên Agent Platform</td><td>Hiểu audio/video trực tiếp. Bẫy: ghép Speech-to-Text + Natural Language + tự viết logic tóm tắt.</td></tr>
+<tr><td>Chatbot trả lời dựa trên tài liệu nội bộ, cần trích nguồn, nhanh</td><td>Agent Search (RAG managed) + Gemini</td><td>Grounding có nguồn, ít tự dựng. Bẫy: fine-tune Gemini trên tài liệu (không cập nhật được, không trích nguồn).</td></tr>
+<tr><td>Nhân viên cần trợ lý tìm kiếm trên Drive, Jira, SharePoint, không muốn phát triển</td><td>Gemini Enterprise (app) với connector</td><td>Lựa chọn buy. Bẫy: xây agent từ đầu bằng ADK.</td></tr>
+<tr><td>Agent thực hiện hoàn tiền qua API nội bộ, cần quản trị và danh tính riêng</td><td>ADK + Agent Runtime, Agent Identity, Agent Gateway + Model Armor, HITL cho hành động rủi ro</td><td>Kiểm soát tool call. Bẫy: cấp service account quyền rộng cho agent.</td></tr>
+<tr><td>Tự động hóa train → đánh giá → deploy có lineage, tái lập được</td><td>Agent Platform Pipelines + Model Registry</td><td>MLOps chuẩn. Bẫy: notebook chạy tay theo lịch cron.</td></tr>
+<tr><td>Fine-tune model mỗi tuần, không cần chạy đúng giờ, muốn rẻ và có GPU</td><td>Dynamic Workload Scheduler flex-start (hoặc Spot có checkpoint)</td><td>Giảm giá, dễ có capacity. Bẫy: reservation 3 năm cho tải không thường xuyên.</td></tr>
+<tr><td>Team dự đoán churn, dữ liệu đã nằm trong BigQuery, chỉ biết SQL</td><td>BigQuery ML</td><td>Huấn luyện bằng SQL tại chỗ. Bẫy: export dữ liệu và dựng pipeline custom training.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ai-ml-platform" class="exam-tips"><h3 id="exam-tips-ai-ml-platform">Tóm tắt</h3><div class="body">
+<ul><li>Vertex AI → Gemini Enterprise Agent Platform (22/04/2026): Agent Studio, Agent Runtime (cũ: Agent Engine), Agent Search (cũ: Vertex AI Search), Agent Platform Pipelines.</li>
+<li>Thang chọn: pre-trained API → Gemini + prompt → RAG → tuning → custom model.</li>
+<li>Gemini Enterprise (app cho nhân viên, NotebookLM Enterprise) ≠ Agent Platform (nền tảng build) ≠ Gemini Enterprise for CX (contact center).</li>
+<li>MLOps: Pipelines, Feature Store, Model Registry, Endpoint/Batch Inference, Model Monitoring.</li>
+<li>AI Hypercomputer: GPU vs TPU; on-demand, Spot, DWS flex-start, DWS calendar mode, reservation + CUD; Provisioned Throughput cho Gemini production.</li></ul>
+</div></aside>

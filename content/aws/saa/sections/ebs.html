@@ -1,0 +1,202 @@
+<details class="topic" data-track="Amazon EBS: persistent block storage">
+<summary><span class="t-title">Amazon EBS: persistent block storage</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon EBS (Elastic Block Store) là Block Storage bền vững kết nối qua mạng với EC2, dùng để lưu hệ điều hành, ứng dụng và database.</p>
+<pre class="flow-diagram"><code class="language-text">EC2 Instance
+├── EBS Root Volume (OS)
+├── EBS Data Volume (Application)
+└── EBS Data Volume (Database)</code></pre>
+<ul><li>EBS và EC2 phải nằm trong cùng AZ.</li>
+<li>Một EC2 có thể gắn nhiều EBS Volume.</li>
+<li>Dữ liệu được giữ khi EC2 Stop.</li>
+<li>Khi Terminate, việc xóa Volume phụ thuộc vào DeleteOnTermination.</li>
+<li>Tính phí theo dung lượng được cấp phát, kể cả khi EC2 đã Stop.</li></ul>
+<h3>EBS Volume Types</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>gp2</td><td>SSD, IOPS phụ thuộc dung lượng.</td><td>Workload thông thường.</td></tr>
+<tr><td>gp3</td><td>SSD, cấu hình IOPS và Throughput độc lập với dung lượng.</td><td>Boot Disk, Application.</td></tr>
+<tr><td>io1/io2</td><td>SSD, Provisioned IOPS cao và ổn định.</td><td>Database hiệu năng cao.</td></tr>
+<tr><td>st1</td><td>HDD, tối ưu đọc/ghi tuần tự.</td><td>Big Data, Logs.</td></tr>
+<tr><td>sc1</td><td>HDD, chi phí thấp.</td><td>Dữ liệu ít truy cập.</td></tr></tbody></table></div>
+<p>Chỉ các loại SSD trên hỗ trợ làm Boot Volume.</p>
+<h3>Thông số kỹ thuật</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Dung lượng</th><th scope="col">Max IOPS</th><th scope="col">Max Throughput</th></tr></thead><tbody><tr><td>gp2</td><td>1 GiB–16 TiB</td><td>16.000</td><td>250 MiB/s</td></tr>
+<tr><td>gp3</td><td>1 GiB–64 TiB</td><td>80.000</td><td>2.000 MiB/s</td></tr>
+<tr><td>io1</td><td>4 GiB–16 TiB</td><td>64.000</td><td>1.000 MiB/s</td></tr>
+<tr><td>io2 Block Express</td><td>4 GiB–64 TiB</td><td>256.000</td><td>4.000 MiB/s</td></tr>
+<tr><td>st1</td><td>125 GiB–16 TiB</td><td>500</td><td>500 MiB/s</td></tr>
+<tr><td>sc1</td><td>125 GiB–16 TiB</td><td>250</td><td>250 MiB/s</td></tr></tbody></table></div>
+<ul><li>IOPS: Số thao tác đọc/ghi mỗi giây.</li>
+<li>Throughput: Lượng dữ liệu đọc/ghi mỗi giây.</li>
+<li>gp3 Baseline: 3.000 IOPS và 125 MiB/s.</li>
+<li>Max IOPS/GiB: gp3 = 500; io1 = 50; io2 = 1.000.</li></ul>
+<p>Thông số theo tài liệu gốc ngày 13/10/2026. Hiệu năng thực tế còn phụ thuộc Instance Type và cấu hình Volume.</p>
+<h3>Elastic Volumes</h3>
+<p>Cho phép tăng dung lượng, thay đổi Volume Type, IOPS và Throughput khi EC2 đang chạy.</p>
+<div class="flow"><div class="node">EBS 100 GiB → Modify Volume → EBS 200 GiB</div>
+<div class="arrow">↓</div>
+<div class="node">Extend Filesystem</div></div>
+<p>Sau khi tăng dung lượng, có thể cần mở rộng phân vùng và Filesystem trong OS.</p>
+<h3>EBS Multi-Attach</h3>
+<p>Cho phép nhiều EC2 truy cập cùng một EBS Volume.</p>
+<pre class="flow-diagram"><code class="language-text">EC2 A ──┐
+EC2 B ──┼── EBS io1/io2
+EC2 C ──┘</code></pre>
+<p>Chỉ hỗ trợ io1/io2, tối đa 16 Nitro Instances trong cùng AZ. Cần ứng dụng và Filesystem hỗ trợ ghi đồng thời để tránh hỏng dữ liệu.</p>
+<p>Nếu nhiều EC2 cần dùng chung file qua nhiều AZ, ưu tiên EFS.</p>
+<h3>EBS RAID</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">RAID 0</th><th scope="col">RAID 1</th></tr></thead><tbody><tr><td>Cơ chế</td><td>Striping – chia dữ liệu qua nhiều ổ.</td><td>Mirroring – nhân bản dữ liệu.</td></tr>
+<tr><td>Mục đích</td><td>Tăng IOPS và Throughput.</td><td>Tăng dự phòng ổ đĩa.</td></tr>
+<tr><td>Nhược điểm</td><td>Một ổ lỗi có thể mất toàn bộ dữ liệu.</td><td>Tốn dung lượng, ít cần thiết với EBS.</td></tr></tbody></table></div>
+<p>EBS đã tự nhân bản dữ liệu trong cùng AZ. RAID không thay thế Snapshot Backup.</p>
+</div>
+</details>
+<details class="topic" data-track="EBS snapshots, AMI &amp; encryption">
+<summary><span class="t-title">EBS snapshots, AMI &amp; encryption</span></summary>
+<div class="body">
+<h3>EBS Snapshot</h3>
+<p>Bản sao dữ liệu EBS tại một thời điểm, dùng để backup, khôi phục hoặc di chuyển Volume.</p>
+<p>Snapshot hoạt động theo cơ chế Incremental: các lần sau chỉ lưu Block đã thay đổi.</p>
+<pre class="flow-diagram"><code class="language-text">Snapshot 1 → Dữ liệu ban đầu
+Snapshot 2 → Block thay đổi
+Snapshot 3 → Block thay đổi</code></pre>
+<ul><li>Không cần Detach Volume khi tạo Snapshot, nhưng cần đảm bảo dữ liệu nhất quán.</li>
+<li>Xóa Snapshot cũ không ảnh hưởng khả năng khôi phục từ Snapshot còn lại.</li>
+<li>Không lưu nội dung RAM.</li>
+<li>Snapshot được lưu trên S3 do AWS quản lý, không hiển thị trong S3 Console.</li></ul>
+<p>Di chuyển EBS sang AZ hoặc Region khác:</p>
+<div class="flow flow-h"><span class="node">Volume (AZ A)</span>
+<span class="arrow">→</span>
+<span class="node">Snapshot</span>
+<span class="arrow">→</span>
+<span class="node">Volume mới (AZ B)</span></div>
+<div class="flow"><div class="node">Volume (Region A) → Snapshot</div>
+<div class="arrow">↓ Copy Snapshot</div>
+<div class="node">Region B → Volume mới</div></div>
+<h3>Các tính năng Snapshot</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Snapshot Archive</td><td>Lưu Backup dài hạn với chi phí thấp hơn.</td></tr>
+<tr><td>Recycle Bin</td><td>Khôi phục Snapshot hoặc AMI xóa nhầm theo Retention Rule.</td></tr>
+<tr><td>Fast Snapshot Restore (FSR)</td><td>Volume mới có đầy đủ hiệu năng ngay, tránh First-read Latency.</td></tr>
+<tr><td>Snapshot Lock</td><td>Ngăn Snapshot bị xóa trong thời gian quy định.</td></tr></tbody></table></div>
+<h3>Snapshot Standard vs Archive</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard</th><th scope="col">Archive</th></tr></thead><tbody><tr><td>Cách lưu</td><td>Incremental Snapshot</td><td>Full Snapshot</td></tr>
+<tr><td>Chi phí lưu trữ</td><td>Cao hơn</td><td>Thấp hơn</td></tr>
+<tr><td>Khôi phục</td><td>Tạo Volume trực tiếp</td><td>Restore về Standard, mất 24–72 giờ</td></tr>
+<tr><td>Thời gian lưu tối thiểu</td><td>Không</td><td>90 ngày</td></tr>
+<tr><td>Dùng khi</td><td>Backup thường xuyên</td><td>Backup dài hạn, ít khôi phục</td></tr></tbody></table></div>
+<p>Archive có phí Restore và phí lưu trữ tối thiểu 90 ngày.</p>
+<h3>EBS Snapshot Lock</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Governance</td><td>Người có quyền IAM phù hợp có thể thay đổi hoặc gỡ Lock.</td></tr>
+<tr><td>Compliance</td><td>Sau thời gian Cooling-off, không thể gỡ Lock hoặc xóa Snapshot trước hạn, kể cả Root User.</td></tr></tbody></table></div>
+<h3>Amazon Machine Image (AMI)</h3>
+<p>AMI là mẫu dùng để tạo EC2 mới, chứa hệ điều hành, phần mềm, cấu hình và thông tin Disk.</p>
+<p>Với EBS-backed AMI, dữ liệu Disk được lưu trong EBS Snapshots.</p>
+<pre class="flow-diagram"><code class="language-text">EC2 đã cài đặt phần mềm
+        ↓
+    Golden AMI
+        ↓
+  Launch Template
+        ↓
+Auto Scaling Group
+        ├── EC2 A
+        └── EC2 B</code></pre>
+<p>AMI thuộc phạm vi Region, cần Copy AMI để sử dụng tại Region khác.</p>
+<h3>Amazon Data Lifecycle Manager (DLM)</h3>
+<p>Tự động tạo, giữ lại và xóa EBS Snapshots hoặc EBS-backed AMIs theo Policy.</p>
+<div class="flow"><div class="node">EBS Volume</div>
+<div class="arrow">↓ Backup mỗi ngày</div>
+<div class="node">DLM tạo Snapshot</div>
+<div class="arrow">↓ Retention: 7 ngày</div>
+<div class="node">Tự động xóa Snapshot hết hạn</div></div>
+<p>DLM hỗ trợ Schedule, Retention, Delete và Cross-Region Copy theo Policy.</p>
+<ul><li>DLM: Tự động quản lý vòng đời EBS Snapshot/AMI do DLM tạo.</li>
+<li>AWS Backup: Quản lý Backup tập trung cho nhiều AWS Service.</li></ul>
+<h3>EBS Encryption</h3>
+<p>Sử dụng AWS KMS để mã hóa Volume, Snapshot và dữ liệu truyền giữa EC2 với EBS.</p>
+<p>Không thể bật Encryption trực tiếp trên Volume chưa mã hóa.</p>
+<div class="flow"><div class="node">Unencrypted EBS</div>
+<div class="arrow">↓</div>
+<div class="node">Snapshot</div>
+<div class="arrow">↓ Copy + KMS Encryption</div>
+<div class="node">Encrypted Snapshot</div>
+<div class="arrow">↓</div>
+<div class="node">Encrypted EBS Volume</div>
+<div class="arrow">↓</div>
+<div class="node">Attach EC2</div></div>
+<p>Encryption by Default: Tự động mã hóa EBS Volume mới, được cấu hình theo từng Account và Region.</p>
+<p>Muốn chia sẻ Encrypted Snapshot sang Account khác cần Customer Managed KMS Key và quyền phù hợp. Không thể chia sẻ trực tiếp Snapshot mã hóa bằng AWS Managed Key.</p>
+</div>
+</details>
+<details class="topic" data-track="EBS vs EFS vs Instance Store">
+<summary><span class="t-title">EBS vs EFS vs Instance Store</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">EBS</th><th scope="col">EFS</th><th scope="col">Instance Store</th></tr></thead><tbody><tr><td>Kiểu Storage</td><td>Block Storage qua mạng</td><td>Shared File Storage (NFS)</td><td>Local Block Storage</td></tr>
+<tr><td>Phạm vi</td><td>Một AZ</td><td>Một hoặc nhiều AZ</td><td>Host vật lý</td></tr>
+<tr><td>Chia sẻ</td><td>Thường một EC2</td><td>Nhiều EC2</td><td>Không</td></tr>
+<tr><td>Khi EC2 Stop</td><td>Giữ dữ liệu</td><td>Giữ dữ liệu</td><td>Mất dữ liệu</td></tr>
+<tr><td>Dung lượng</td><td>Cấp phát trước</td><td>Tự động mở rộng</td><td>Theo Instance Type</td></tr>
+<tr><td>Dùng khi</td><td>OS, Database</td><td>Shared Files</td><td>Cache, Temporary Data</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">EC2 A → EBS A
+EC2 B → EBS B</code></pre>
+<pre class="flow-diagram"><code class="language-text">EC2 A ──┐
+EC2 B ──┼── EFS (Shared Files)
+EC2 C ──┘</code></pre>
+<div class="flow flow-h"><span class="node">EC2 D</span>
+<span class="arrow">→</span>
+<span class="node">Instance Store (Local Disk)</span></div>
+<h3>Amazon EFS</h3>
+<p>Amazon EFS (Elastic File System) là Managed File Storage sử dụng NFS, cho phép nhiều EC2 Linux truy cập chung dữ liệu.</p>
+<pre class="flow-diagram"><code class="language-text">EC2 (AZ A) → Mount Target A ──┐
+                             ├── EFS
+EC2 (AZ B) → Mount Target B ──┘</code></pre>
+<ul><li>Security Group mở TCP port 2049 từ Client.</li>
+<li>Tự động tăng/giảm dung lượng theo dữ liệu.</li>
+<li>Mã hóa At Rest bằng KMS, In Transit bằng TLS.</li>
+<li>Access Point giúp quản lý đường dẫn và quyền truy cập.</li></ul>
+<h3>EFS Storage Classes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Storage Class</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Standard</td><td>Dữ liệu truy cập thường xuyên.</td></tr>
+<tr><td>Infrequent Access (IA)</td><td>Dữ liệu ít truy cập, giảm chi phí lưu trữ.</td></tr>
+<tr><td>Archive</td><td>Dữ liệu hiếm truy cập, lưu trữ dài hạn.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Deployment</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Regional</td><td>Dữ liệu lưu trên nhiều AZ, khả năng chịu lỗi cao.</td></tr>
+<tr><td>One Zone</td><td>Dữ liệu lưu trong một AZ, chi phí thấp hơn.</td></tr></tbody></table></div>
+<p>Archive yêu cầu Regional EFS và Elastic Throughput.</p>
+<p>Lifecycle Management: Tự động chuyển File giữa các Storage Class theo chính sách truy cập được cấu hình.</p>
+<div class="flow flow-h"><span class="node">Standard</span>
+<span class="arrow">→</span>
+<span class="node">Infrequent Access</span>
+<span class="arrow">→</span>
+<span class="node">Archive</span></div>
+<p>IA và Archive có phí truy cập dữ liệu. Có thể cấu hình chuyển File về Standard khi được truy cập.</p>
+<h3>EFS Performance Modes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>General Purpose</td><td>Độ trễ thấp, phù hợp phần lớn ứng dụng.</td></tr>
+<tr><td>Max I/O</td><td>Hỗ trợ truy cập song song cao nhưng độ trễ cao hơn.</td></tr></tbody></table></div>
+<p>Max I/O không hỗ trợ Elastic Throughput và One Zone.</p>
+<h3>EFS Throughput Modes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Elastic</td><td>Tự động điều chỉnh Throughput theo workload.</td></tr>
+<tr><td>Provisioned</td><td>Chủ động đặt Throughput, độc lập với dung lượng.</td></tr>
+<tr><td>Bursting</td><td>Throughput phụ thuộc dung lượng và Burst Credits.</td></tr></tbody></table></div>
+<h3>Instance Store</h3>
+<p>Ổ đĩa vật lý gắn trực tiếp với Host EC2, cung cấp I/O nhanh nhưng dữ liệu không bền vững.</p>
+<pre class="flow-diagram"><code class="language-text">Reboot    → Giữ dữ liệu
+Stop      → Mất dữ liệu
+Hibernate → Mất dữ liệu
+Terminate → Mất dữ liệu
+Host lỗi  → Có thể mất dữ liệu</code></pre>
+<p>Dùng khi: Cache, Buffer, Scratch Data hoặc dữ liệu trung gian có thể tạo lại.</p>
+<h3>Trường hợp sử dụng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>Boot Disk cho EC2</td><td>EBS gp3</td></tr>
+<tr><td>Database cần IOPS cao</td><td>EBS io2</td></tr>
+<tr><td>Nhiều EC2 chạy WordPress dùng chung ảnh</td><td>EFS</td></tr>
+<tr><td>Nhiều ECS Task cần dùng chung File</td><td>EFS</td></tr>
+<tr><td>Xử lý dữ liệu tạm thời</td><td>Instance Store</td></tr>
+<tr><td>Windows Shared File qua SMB</td><td>FSx for Windows File Server</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ebs" class="exam-tips"><h3 id="exam-tips-ebs">Tóm tắt</h3><div class="body">
+<ul><li>EBS: Block Storage bền vững trong cùng AZ; gp3 cho nhu cầu thông thường, io2 cho hiệu năng cao.</li>
+<li>Snapshot: Backup EBS; Archive giảm chi phí; FSR tăng tốc khôi phục; Snapshot Lock chống xóa.</li>
+<li>AMI: Mẫu tạo EC2 mới; DLM tự động quản lý vòng đời Snapshot và AMI.</li>
+<li>EFS: Shared File Storage cho nhiều Linux Client, hỗ trợ Multi-AZ và tự mở rộng.</li>
+<li>Instance Store: Disk cục bộ hiệu năng cao, chỉ phù hợp dữ liệu tạm thời.</li></ul>
+</div></aside>

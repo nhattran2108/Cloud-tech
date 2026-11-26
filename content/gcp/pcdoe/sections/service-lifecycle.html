@@ -1,0 +1,120 @@
+<details class="topic" data-track="Vòng đời dịch vụ &amp; toil">
+<summary><span class="t-title">Vòng đời dịch vụ &amp; toil</span></summary>
+<div class="body">
+<h3>Các giai đoạn</h3>
+<div class="flow flow-h"><span class="node">Planning / design</span>
+<span class="arrow">→</span>
+<span class="node">Phát triển</span>
+<span class="arrow">→</span>
+<span class="node">Production Readiness Review</span>
+<span class="arrow">→</span>
+<span class="node">Limited availability</span>
+<span class="arrow">→</span>
+<span class="node">GA &amp; vận hành</span>
+<span class="arrow">→</span>
+<span class="node">Deprecation</span>
+<span class="arrow">→</span>
+<span class="node">Retirement</span></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giai đoạn</th><th scope="col">Việc SRE/DevOps cần làm</th></tr></thead><tbody><tr><td>Planning</td><td>Xác định SLO, dự báo capacity, chọn kiến trúc (region, multi-zone), kế hoạch quan sát</td></tr>
+<tr><td>Deployment</td><td>Pipeline tự động, chiến lược canary/rollback, runbook, dashboard, alert theo SLO</td></tr>
+<tr><td>Production Readiness Review (PRR)</td><td>Checklist: monitoring, alert, runbook, capacity, load test, backup/DR, bảo mật, dependency, on-call</td></tr>
+<tr><td>Maintenance</td><td>Patch, nâng cấp, tối ưu chi phí, giảm toil, xem lại SLO định kỳ</td></tr>
+<tr><td>Retirement</td><td>Thông báo người dùng, chuyển traffic sang dịch vụ thay thế, xử lý dữ liệu theo chính sách lưu giữ, xóa resource và quyền, gỡ alert/dashboard</td></tr></tbody></table></div>
+<h3>Toil</h3>
+<ul><li>Đặc điểm: thủ công, lặp lại, <strong>tự động hóa được</strong>, mang tính phản ứng (tactical), không tạo giá trị lâu dài, <strong>tăng tuyến tính</strong> theo quy mô dịch vụ.</li>
+<li>Mục tiêu: toil dưới <strong>50%</strong> thời gian mỗi SRE; phần còn lại cho engineering (tự động hóa, cải thiện độ tin cậy).</li>
+<li>Không phải toil: overhead hành chính (họp, đánh giá), công việc thiết kế, viết postmortem.</li>
+<li>Giảm toil: tự động hóa (Cloud Run job, Workflows, Eventarc), self-service cho developer, loại bỏ alert không cần hành động, IaC thay thao tác console.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Capacity planning: quota, reservation, Dynamic Workload Scheduler">
+<summary><span class="t-title">Capacity planning: quota, reservation, Dynamic Workload Scheduler</span></summary>
+<div class="body">
+<h3>Quota và limit</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ví dụ</th><th scope="col">Điều chỉnh</th></tr></thead><tbody><tr><td>Allocation quota</td><td>Số vCPU, IP, GPU theo region trong project</td><td>Gửi yêu cầu tăng (Cloud Quotas, console)</td></tr>
+<tr><td>Rate quota</td><td>Số request API mỗi phút</td><td>Yêu cầu tăng; client dùng retry với exponential backoff</td></tr>
+<tr><td>System limit</td><td>Giới hạn cứng của sản phẩm</td><td>Không tăng được → thiết kế lại (sharding, nhiều project)</td></tr></tbody></table></div>
+<ul><li>Quota không đảm bảo có tài nguyên: còn quota nhưng zone hết capacity vẫn có thể lỗi khi tạo VM/GPU.</li>
+<li>Theo dõi bằng metric quota của Cloud Monitoring và alert khi gần ngưỡng (ví dụ 80%); quota adjuster của Cloud Quotas có thể tự đề xuất/tăng quota theo mức dùng.</li>
+<li>Xin tăng quota <strong>trước</strong> sự kiện lớn (Black Friday, ra mắt sản phẩm); quản lý quota bằng IaC/ API nếu nhiều project.</li></ul>
+<h3>Đảm bảo capacity</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>On-demand reservation (Compute Engine)</td><td>Giữ chỗ VM/GPU ở zone cụ thể; trả tiền dù không dùng; có thể shared giữa project; kết hợp CUD để giảm giá</td></tr>
+<tr><td>Future reservation</td><td>Yêu cầu capacity cho thời điểm trong tương lai</td></tr>
+<tr><td>Dynamic Workload Scheduler — Flex-start</td><td>Xin GPU/TPU theo số lượng và thời lượng (tối đa 7 ngày), chạy khi đủ tài nguyên, giá giảm; GKE dùng qua Kueue / ProvisioningRequest</td></tr>
+<tr><td>Dynamic Workload Scheduler — Calendar mode</td><td>Đặt trước GPU/TPU cho khung thời gian xác định (ngắn hạn, không cam kết dài)</td></tr></tbody></table></div>
+<h3>Phương pháp</h3>
+<ul><li>Dự báo theo tăng trưởng tự nhiên + sự kiện đã biết; kiểm chứng bằng load test.</li>
+<li>Provision theo <strong>N+2</strong> (chịu được mất một zone/instance khi đang bảo trì một cái khác).</li>
+<li>Kiến trúc regional MIG / regional GKE / Cloud Run nhiều region phía sau global load balancer để chịu lỗi zone/region.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Autoscaling: MIG, GKE, Cloud Run">
+<summary><span class="t-title">Autoscaling: MIG, GKE, Cloud Run</span></summary>
+<div class="body">
+<h3>Managed instance group</h3>
+<ul><li>Tín hiệu: CPU utilization (mặc định), HTTP load balancing serving capacity, Cloud Monitoring metric (kể cả per-group metric như độ dài hàng đợi Pub/Sub); nhiều tín hiệu → chọn kích thước lớn nhất.</li>
+<li><strong>Schedule</strong> (tối đa 128 mỗi group): đặt min capacity theo giờ — giờ cao điểm biết trước.</li>
+<li><strong>Predictive autoscaling</strong>: dự báo từ lịch sử, scale out trước; hợp với ứng dụng khởi động lâu và có chu kỳ ngày/tuần.</li>
+<li><strong>Initialization period</strong> (mặc định 60 giây): bỏ qua số liệu của VM đang khởi động khi scale out → đặt bằng thời gian khởi động thực tế.</li>
+<li>Stabilization period (mặc định 10 phút) và <strong>scale-in controls</strong> (giới hạn số VM bị gỡ trong một cửa sổ) để tránh scale in quá nhanh.</li>
+<li>Mode: on, chỉ scale out, off. Autohealing bằng health check tách biệt với health check của load balancer.</li></ul>
+<h3>GKE</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Scale gì</th><th scope="col">Dựa trên</th></tr></thead><tbody><tr><td>HorizontalPodAutoscaler</td><td>Số Pod</td><td>CPU/memory, custom/external metric (ví dụ Pub/Sub backlog)</td></tr>
+<tr><td>VerticalPodAutoscaler</td><td>Request CPU/memory của Pod</td><td>Mức dùng lịch sử; chế độ khuyến nghị để rightsizing</td></tr>
+<tr><td>Cluster autoscaler</td><td>Số node trong node pool</td><td><strong>Request</strong> của Pod pending, không phải utilization thực; profile <code>balanced</code> (mặc định) hoặc <code>optimize-utilization</code></td></tr>
+<tr><td>Node auto-provisioning / ComputeClass</td><td>Tạo/xóa node pool phù hợp</td><td>Yêu cầu workload; ComputeClass ưu tiên Spot rồi fallback on-demand</td></tr>
+<tr><td>Autopilot</td><td>Google quản lý node</td><td>Tính tiền theo request của Pod</td></tr></tbody></table></div>
+<p>Không chạy HPA và VPA cùng trên một metric CPU/memory cho cùng workload. Pod có annotation <code>safe-to-evict: "false"</code>, PDB quá chặt, Pod không có controller sẽ chặn scale down.</p>
+<h3>Cloud Run</h3>
+<ul><li>Scale theo CPU utilization (target 60%) và concurrency (target 60% của max concurrency).</li>
+<li>Max concurrency mặc định 80 (console) hoặc 80 × số vCPU (gcloud/Terraform), tối đa 1000; đặt 1 khi mỗi request ngốn hết tài nguyên hoặc code không thread-safe.</li>
+<li><code>--min-instances</code> giảm cold start (tốn tiền khi không có traffic); <code>--max-instances</code> bảo vệ dependency (DB connection) và chi phí.</li>
+<li>Instance idle có thể được giữ tới 15 phút; request chờ trong hàng quá lâu khi không có instance → HTTP 429.</li></ul>
+<pre><code class="language-bash">gcloud run services update web --region=us-central1 \
+  --min-instances=2 --max-instances=50 --concurrency=80 --cpu=2 --memory=1Gi</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Feedback loop cải tiến liên tục">
+<summary><span class="t-title">Feedback loop cải tiến liên tục</span></summary>
+<div class="body">
+<h3>DORA metrics</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Metric</th><th scope="col">Đo</th><th scope="col">Nhóm</th></tr></thead><tbody><tr><td>Deployment frequency</td><td>Tần suất deploy thành công lên production</td><td>Throughput</td></tr>
+<tr><td>Change lead time</td><td>Từ commit tới chạy trên production</td><td>Throughput</td></tr>
+<tr><td>Change fail rate</td><td>Tỉ lệ deploy gây lỗi cần khắc phục</td><td>Stability</td></tr>
+<tr><td>Failed deployment recovery time</td><td>Thời gian khôi phục sau deploy lỗi</td><td>Stability</td></tr></tbody></table></div>
+<p>Nguồn dữ liệu: lịch sử Cloud Build/Cloud Deploy, sự kiện Git, incident → đưa vào BigQuery + dashboard. Mục tiêu là cải thiện xu hướng của chính team, không dùng để so sánh/xếp hạng cá nhân.</p>
+<h3>Vòng lặp phản hồi</h3>
+<pre class="flow-diagram"><code class="language-text">Telemetry (SLO, error budget, DORA, chi phí)
+   ↓
+Review định kỳ (SLO review hàng tháng/quý, ops review)
+   ↓
+Quyết định: chỉnh SLO, ưu tiên reliability hay tính năng, giảm toil
+   ↓
+Action item từ postmortem → backlog có owner + hạn
+   ↓
+Thay đổi được triển khai → đo lại</code></pre>
+<ul><li>Shift-left: test, quét bảo mật, kiểm tra policy chạy sớm trong pipeline để phản hồi nhanh cho developer.</li>
+<li>Theo dõi tỉ lệ hoàn thành action item của postmortem; sự cố lặp lại là dấu hiệu vòng lặp bị đứt.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>SRE dành 70% thời gian xử lý ticket thủ công lặp lại</td><td>Xác định toil, tự động hóa/self-service, đặt trần 50%</td><td>Tuyển thêm người làm toil tăng tuyến tính, không bền vững</td></tr>
+<tr><td>Sự kiện sale biết trước, ứng dụng VM khởi động 10 phút</td><td>MIG schedule-based autoscaling (hoặc predictive) + xin quota trước</td><td>Chỉ dựa CPU autoscaling sẽ scale quá muộn</td></tr>
+<tr><td>MIG scale out liên tục vì VM mới khởi động có CPU cao</td><td>Tăng initialization period bằng thời gian khởi động thực</td><td>Tăng target CPU che giấu vấn đề</td></tr>
+<tr><td>Pod pending nhưng cluster autoscaler không thêm node</td><td>Kiểm tra max node của pool, quota, request vượt kích thước node, ràng buộc affinity</td><td>Autoscaler dựa trên request chứ không phải CPU thực tế</td></tr>
+<tr><td>Cloud Run bị cold start ảnh hưởng latency p99</td><td><code>--min-instances</code> (cân nhắc chi phí), giảm thời gian khởi động</td><td>Giảm concurrency làm tăng số instance và cold start</td></tr>
+<tr><td>Cloud Run làm cạn connection của Cloud SQL khi traffic tăng</td><td>Đặt <code>--max-instances</code> và pool kết nối hợp lý</td><td>Tăng max connection DB vô hạn không giải quyết gốc</td></tr>
+<tr><td>Training job cần 64 GPU trong 3 ngày, chấp nhận chờ đến khi có tài nguyên</td><td>Dynamic Workload Scheduler Flex-start</td><td>Reservation dài hạn đắt khi chỉ dùng ngắn</td></tr>
+<tr><td>Cần chắc chắn có GPU vào đúng tuần ra mắt</td><td>Calendar mode / future reservation</td><td>Quota cao không đảm bảo capacity</td></tr>
+<tr><td>Ban lãnh đạo muốn đo hiệu quả cải tiến DevOps</td><td>DORA metrics từ dữ liệu pipeline và incident</td><td>Đếm số dòng code hay số commit không phản ánh hiệu quả giao hàng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-service-lifecycle" class="exam-tips"><h3 id="exam-tips-service-lifecycle">Tóm tắt</h3><div class="body">
+<ul><li>Vòng đời: planning → PRR → GA → maintenance → deprecation/retirement; toil dưới 50%.</li>
+<li>Quota ≠ capacity; reservation, future reservation, DWS Flex-start (tối đa 7 ngày) và Calendar mode cho GPU/TPU.</li>
+<li>MIG: CPU/LB/metric/schedule, predictive, initialization period 60 giây, scale-in controls.</li>
+<li>GKE: HPA, VPA, cluster autoscaler (theo request), NAP/ComputeClass, Autopilot. Cloud Run: target 60%, concurrency tối đa 1000, min/max instances.</li>
+<li>Feedback loop: DORA metrics, SLO review, action item postmortem.</li></ul>
+</div></aside>

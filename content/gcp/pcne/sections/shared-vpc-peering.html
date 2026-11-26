@@ -1,0 +1,119 @@
+<details class="topic" data-track="Shared VPC: host project, service project &amp; IAM">
+<summary><span class="t-title">Shared VPC: host project, service project &amp; IAM</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul>
+<li><strong>Host project</strong> chứa VPC dùng chung; <strong>service project</strong> gắn vào host để tạo VM, GKE, LB… dùng subnet của host.</li>
+<li>Host và service project phải cùng Organization. Một project không thể vừa là host vừa là service; một service project chỉ gắn được <strong>một</strong> host project; một org có thể có nhiều host project (ví dụ prod, non-prod).</li>
+<li>Đội mạng giữ quyền subnet, route, firewall, hybrid; đội ứng dụng chỉ dùng subnet được cấp.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Organization
+└── Folder Networking
+    ├── host-prod (Shared VPC prod-vpc)
+    │     ├── subnet app-usc1   → networkUser: SA/nhóm của svc-shop
+    │     ├── subnet data-usc1  → networkUser: svc-data
+    │     └── Cloud Router + Interconnect, firewall policy
+    ├── svc-shop  (VM, GKE, LB) → dùng subnet app-usc1
+    └── svc-data  (Dataflow, Cloud SQL client) → dùng subnet data-usc1</code></pre>
+<h3>Role cần nhớ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Vai trò</th><th scope="col">Role</th><th scope="col">Cấp ở đâu</th></tr></thead><tbody>
+<tr><td>Shared VPC Admin</td><td><code>roles/compute.xpnAdmin</code> + <code>roles/resourcemanager.projectIamAdmin</code></td><td>Organization hoặc folder</td></tr>
+<tr><td>Service Project Admin</td><td><code>roles/compute.networkUser</code></td><td>Cả host project (mọi subnet) hoặc từng subnet (least privilege)</td></tr>
+<tr><td>Network Admin (host)</td><td><code>roles/compute.networkAdmin</code></td><td>Host project — quản lý mạng, không firewall</td></tr>
+<tr><td>Security Admin (host)</td><td><code>roles/compute.securityAdmin</code></td><td>Host project — firewall rule, SSL cert</td></tr>
+</tbody></table></div>
+<ul>
+<li>Service account chạy workload (ví dụ Google APIs service agent cho MIG, GKE service agent) cũng cần <code>networkUser</code> trên subnet tương ứng.</li>
+<li>Billing: tài nguyên và egress của VM tính cho service project; VPN gateway tính cho host; traffic qua VLAN attachment tính cho project sở hữu attachment.</li>
+<li>Load balancer: thường đặt toàn bộ thành phần LB trong service project; có thể tách frontend/backend giữa các project (cross-project service referencing) với Application LB.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute shared-vpc enable host-prod
+gcloud compute shared-vpc associated-projects add svc-shop \
+    --host-project=host-prod
+gcloud compute networks subnets add-iam-policy-binding app-usc1 \
+    --region=us-central1 --project=host-prod \
+    --member="group:shop-devs@example.com" \
+    --role="roles/compute.networkUser"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="VPC Network Peering: route exchange &amp; giới hạn">
+<summary><span class="t-title">VPC Network Peering: route exchange &amp; giới hạn</span></summary>
+<div class="body">
+<h3>Đặc điểm cốt lõi</h3>
+<ul>
+<li>Kết nối nội bộ giữa hai VPC (cùng hoặc khác project/org), latency và throughput như trong cùng VPC; phải tạo cấu hình ở <strong>cả hai phía</strong>.</li>
+<li><strong>Không transitive</strong>: A–B và A–C không cho B–C nói chuyện.</li>
+<li>Subnet range không được trùng/chứa nhau; peering thất bại nếu có trùng.</li>
+<li>Firewall rule/policy không được chia sẻ; network tag và service account của VPC peer không dùng được trong firewall rule (secure tag trong network firewall policy thì có thể).</li>
+<li>Internal DNS của Compute Engine không phân giải qua peering → dùng Cloud DNS peering zone hoặc gắn private zone cho cả hai VPC.</li>
+<li>Client trong VPC peer truy cập được internal LB của VPC kia (cần global access nếu khác region).</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại route</th><th scope="col">Mặc định</th><th scope="col">Điều khiển</th></tr></thead><tbody>
+<tr><td>Subnet route IPv4 private</td><td>Luôn trao đổi</td><td>Không tắt được</td></tr>
+<tr><td>Subnet route PUPI</td><td>Export có, import không</td><td><code>--export-subnet-routes-with-public-ip</code>, <code>--import-subnet-routes-with-public-ip</code></td></tr>
+<tr><td>Static + dynamic route (custom)</td><td>Không</td><td><code>--export-custom-routes</code> / <code>--import-custom-routes</code></td></tr>
+<tr><td>Static route có network tag, route tới default internet gateway</td><td>Không bao giờ</td><td>—</td></tr>
+<tr><td>Static route next hop internal passthrough NLB</td><td>Theo custom routes</td><td>Export được</td></tr>
+<tr><td>IPv6 (subnet và custom)</td><td>Không</td><td><code>--stack-type=IPV4_IPV6</code></td></tr>
+<tr><td>Policy-based route</td><td>Không bao giờ</td><td>—</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash"># hub (có Interconnect) export dynamic route on-prem cho spoke
+gcloud compute networks peerings create hub-to-app \
+    --network=hub-vpc --peer-project=app-prj --peer-network=app-vpc \
+    --export-custom-routes
+gcloud compute networks peerings create app-to-hub \
+    --network=app-vpc --peer-project=net-prj --peer-network=hub-vpc \
+    --import-custom-routes</code></pre>
+<h3>Hub-and-spoke với peering + hybrid</h3>
+<ul>
+<li>Spoke học route on-prem: hub <code>--export-custom-routes</code>, spoke <code>--import-custom-routes</code>.</li>
+<li>On-prem học dải spoke: Cloud Router ở hub dùng <strong>custom advertisement</strong> để quảng bá subnet của spoke (mặc định chỉ quảng bá subnet của hub).</li>
+<li>Spoke ↔ spoke không đi qua hub (không transitive) → dùng NCC, NVA + ILB next hop, hoặc VPN.</li>
+<li>Quota peering: giới hạn hiệu lực tính trên cả <em>peering group</em> (ví dụ tổng số instance, subnet route) → mesh lớn dễ chạm quota.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Chọn Shared VPC, peering, NCC hay PSC">
+<summary><span class="t-title">Chọn Shared VPC, peering, NCC hay PSC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Shared VPC</th><th scope="col">VPC Network Peering</th><th scope="col">NCC VPC spoke</th><th scope="col">Private Service Connect</th></tr></thead><tbody>
+<tr><td>Mô hình</td><td>Một VPC, nhiều project</td><td>1:1 giữa hai VPC</td><td>Hub, mesh/star, transitive</td><td>Consumer → service (L4)</td></tr>
+<tr><td>Cùng org</td><td>Bắt buộc</td><td>Không cần</td><td>Không cần (spoke khác project cần accept)</td><td>Không cần</td></tr>
+<tr><td>Trùng IP</td><td>Không áp dụng</td><td>Không cho phép</td><td>Không (trừ Private NAT)</td><td>Cho phép</td></tr>
+<tr><td>Tách quản trị</td><td>Đội mạng tập trung</td><td>Mỗi VPC tự quản</td><td>Mỗi VPC tự quản, hub tập trung</td><td>Producer/consumer độc lập</td></tr>
+<tr><td>Filter route</td><td>—</td><td>Chỉ bật/tắt custom routes</td><td>Include/exclude export ranges</td><td>—</td></tr>
+<tr><td>Phù hợp</td><td>Doanh nghiệp, governance tập trung</td><td>Ít VPC, cần hiệu năng tối đa</td><td>Nhiều VPC cần nối với nhau và hybrid</td><td>Chia sẻ một service, SaaS, managed service</td></tr>
+</tbody></table></div>
+<ul>
+<li>Có thể kết hợp: nhiều Shared VPC (prod/non-prod) nối nhau qua NCC; service publish qua PSC.</li>
+<li><strong>So với AWS:</strong> Shared VPC ~ VPC sharing qua RAM (nhưng GCP chia sẻ cả VPC global); peering tương tự (không transitive); NCC ~ Transit Gateway/Cloud WAN; PSC ~ PrivateLink.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Đội app chỉ được tạo VM trong subnet A của host project, không thấy subnet khác</td><td>Cấp <code>compute.networkUser</code> ở cấp subnet A</td><td>Cấp ở project cho phép mọi subnet. Bẫy: cấp networkAdmin.</td></tr>
+<tr><td>Đội mạng tập trung quản lý firewall/route, nhiều team độc lập triển khai app, cùng org</td><td>Shared VPC</td><td>Peering khiến mỗi team tự quản mạng và không transitive.</td></tr>
+<tr><td>VPC A peer với B và C; B không ping được C</td><td>Peering không transitive → peer B–C trực tiếp hoặc dùng NCC</td><td>Bật export/import custom routes không giúp vì subnet route peer không được export tiếp.</td></tr>
+<tr><td>Spoke peer với hub có Interconnect nhưng VM spoke không tới on-prem</td><td>Hub export custom routes, spoke import custom routes; Cloud Router hub quảng bá dải spoke</td><td>Dynamic route là custom route, mặc định không trao đổi qua peering.</td></tr>
+<tr><td>Hai VPC của hai công ty có subnet trùng, cần expose một API nội bộ</td><td>Private Service Connect</td><td>Peering từ chối CIDR trùng.</td></tr>
+<tr><td>Firewall rule ở VPC A dùng target tag “web” nhưng nguồn là VM có tag “frontend” ở VPC peer B không hoạt động</td><td>Dùng dải IP nguồn của B (hoặc secure tag trong network firewall policy)</td><td>Network tag/service account không xuyên peering.</td></tr>
+<tr><td>Subnet PUPI của VPC A không thấy được từ VPC B đã peer</td><td>Bật <code>--import-subnet-routes-with-public-ip</code> ở B</td><td>PUPI mặc định export nhưng không import.</td></tr>
+<tr><td>Project đã là service project của host-prod, muốn dùng thêm subnet ở host-dev</td><td>Không được; một service project chỉ gắn một host — tách project hoặc dùng NCC/peering</td><td>Bẫy: attach thêm host thứ hai.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-shared-vpc-peering" class="exam-tips"><h3 id="exam-tips-shared-vpc-peering">Tóm tắt</h3><div class="body">
+<ul>
+<li>Shared VPC: cùng org; host ≠ service; service project gắn 1 host; xpnAdmin ở org/folder.</li>
+<li>networkUser ở cấp subnet cho least privilege; cấp cả cho service account workload.</li>
+<li>Billing theo project chứa tài nguyên; VPN tính cho host.</li>
+<li>Peering: không transitive, không CIDR trùng, cấu hình hai phía, firewall/tag không chia sẻ.</li>
+<li>Subnet route luôn trao đổi; custom route cần export/import; route có tag và route default internet gateway không bao giờ trao đổi.</li>
+<li>PUPI: export mặc định, import phải bật; IPv6 cần stack type IPV4_IPV6.</li>
+<li>Hub-spoke peering + hybrid: export/import custom routes + custom advertisement trên Cloud Router.</li>
+<li>CIDR trùng → PSC; nhiều VPC transitive → NCC.</li>
+</ul>
+</div></aside>

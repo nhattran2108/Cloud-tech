@@ -1,0 +1,30 @@
+{
+  "code": "SCS-C03",
+  "name": "Security – Specialty",
+  "level": "Specialty",
+  "heading": "Sổ tay AWS Security – Specialty (SCS-C03)",
+  "guide": "https://docs.aws.amazon.com/aws-certification/latest/security-specialty-03/security-specialty-03.html",
+  "domains": [
+    { "id": "detection", "label": "Detection", "weight": 16 },
+    { "id": "incident", "label": "Incident Response", "weight": 14 },
+    { "id": "infra", "label": "Infrastructure Security", "weight": 18 },
+    { "id": "iam", "label": "Identity & Access Management", "weight": 20 },
+    { "id": "data", "label": "Data Protection", "weight": 18 },
+    { "id": "governance", "label": "Security Foundations & Governance", "weight": 14 }
+  ],
+  "sections": [
+    { "hash": "threat-detection", "name": "GuardDuty, Security Hub & Detective", "domain": "detection", "desc": "GuardDuty, Security Hub vs CSPM, Detective, pipeline cảnh báo đa account" },
+    { "hash": "logging", "name": "CloudTrail, Config & Logging", "domain": "detection", "icon": "Arch_Amazon-CloudWatch_48.svg", "desc": "Organization trail, Config recorder, VPC/DNS/WAF logs, Security Lake, Athena" },
+    { "hash": "incident-response", "name": "Ứng phó sự cố", "domain": "incident", "desc": "Runbook, cô lập tài nguyên, revoke session, EventBridge/SSM, FIS" },
+    { "hash": "forensics", "name": "Forensics", "domain": "incident", "desc": "Snapshot EBS, memory capture, account forensic riêng, chuỗi bảo quản bằng chứng" },
+    { "hash": "network-security", "name": "Bảo mật mạng", "domain": "infra", "icon": "Arch_Amazon-Virtual-Private-Cloud_48.svg", "desc": "SG/NACL, Network Firewall, WAF, Shield Advanced, Firewall Manager, Verified Access" },
+    { "hash": "compute-security", "name": "Bảo mật compute & container", "domain": "infra", "icon": "Arch_Amazon-EC2_48.svg", "desc": "Image Builder, IMDSv2, Inspector, Session Manager, EKS, Bedrock Guardrails" },
+    { "hash": "iam-advanced", "name": "IAM nâng cao & đánh giá policy", "domain": "iam", "icon": "Arch_AWS-Identity-and-Access-Management_48.svg", "desc": "Policy evaluation, permission boundary, ABAC, condition key, Access Analyzer" },
+    { "hash": "federation", "name": "Identity Center & Federation", "domain": "iam", "icon": "Arch_AWS-Organizations_48.svg", "desc": "Identity Center, SAML/OIDC, Cognito, Verified Permissions, Roles Anywhere" },
+    { "hash": "kms", "name": "KMS, CloudHSM & mã hóa", "domain": "data", "icon": "Arch_AWS-Key-Management-Service_48.svg", "desc": "Key policy, grant, encryption context, rotation, multi-Region key, BYOK, XKS" },
+    { "hash": "data-s3", "name": "Bảo vệ dữ liệu S3 & Macie", "domain": "data", "icon": "Arch_Amazon-Simple-Storage-Service_48.svg", "desc": "Bucket policy, data perimeter, Object Lock, AWS Backup, Macie" },
+    { "hash": "secrets-certs", "name": "Secrets Manager & ACM", "domain": "data", "desc": "Secrets rotation, Private CA, TLS ở mọi tầng, masking dữ liệu nhạy cảm" },
+    { "hash": "org-governance", "name": "Organizations, SCP & Control Tower", "domain": "governance", "icon": "Arch_AWS-Organizations_48.svg", "desc": "SCP, RCP, declarative policy, delegated admin, root access, Control Tower" },
+    { "hash": "compliance", "name": "Compliance & kiểm toán", "domain": "governance", "icon": "Arch_AWS-Well-Architected-Tool_48.svg", "desc": "Config conformance pack, Security Hub CSPM, Audit Manager, Artifact" }
+  ]
+}

@@ -1,0 +1,101 @@
+<details class="topic" data-track="Rủi ro của hệ thống AI và nguyên tắc kiểm soát">
+<summary><span class="t-title">Rủi ro của hệ thống AI và nguyên tắc kiểm soát</span></summary>
+<div class="body">
+<p>Phần mới của exam guide (Section 3.3): bảo vệ dữ liệu và model khỏi bị khai thác ngoài ý muốn, yêu cầu bảo mật cho training trên IaaS/PaaS, và kiểm soát cho <strong>Gemini Enterprise Agent Platform</strong> — nền tảng ra mắt tháng 4/2026, là bước phát triển tiếp theo của Vertex AI (tài liệu và console có thể vẫn ghi "Vertex AI"/<code>aiplatform</code>).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rủi ro</th><th scope="col">Ví dụ</th><th scope="col">Kiểm soát trên Google Cloud</th></tr></thead><tbody>
+<tr><td>Prompt injection / jailbreak</td><td>Văn bản trong tài liệu RAG ra lệnh cho agent gửi dữ liệu ra ngoài</td><td>Model Armor (lọc prompt và response), giới hạn quyền tool của agent</td></tr>
+<tr><td>Rò rỉ dữ liệu nhạy cảm</td><td>Model trả lời kèm PII, secret</td><td>Model Armor + Sensitive Data Protection; de-identify dữ liệu trước khi huấn luyện/đưa vào RAG</td></tr>
+<tr><td>Data poisoning</td><td>Dữ liệu huấn luyện bị chỉnh sửa</td><td>IAM chặt trên bucket/dataset huấn luyện, Object Versioning/retention, lineage, audit log</td></tr>
+<tr><td>Đánh cắp model/weights</td><td>Copy artifact model ra project ngoài</td><td>VPC Service Controls, CMEK, IAM trên Model Registry/bucket</td></tr>
+<tr><td>Agent có quyền quá rộng (excessive agency)</td><td>Agent dùng SA Editor để thao tác tùy ý</td><td>Agent Identity riêng cho từng agent, least privilege, Agent Gateway kiểm soát kết nối tool</td></tr>
+<tr><td>Supply chain của model/container</td><td>Container huấn luyện chứa CVE, package độc</td><td>Artifact Registry + Artifact Analysis, Binary Authorization</td></tr></tbody></table></div>
+<ul><li>Google công bố Secure AI Framework (SAIF) làm khung tham chiếu: mở rộng nền tảng bảo mật sẵn có (IAM, mạng, dữ liệu) cho AI, tự động hóa phòng thủ, đưa AI vào quy trình phát hiện và ứng phó.</li>
+<li>Security posture có template cho AI (ví dụ Secure AI) gồm org policy và SHA detector cho workload AI (xem phần SCC).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Training trên IaaS vs PaaS">
+<summary><span class="t-title">Training trên IaaS vs PaaS</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Trách nhiệm</th><th scope="col">IaaS (Compute Engine/GKE với GPU/TPU)</th><th scope="col">PaaS (training/serving được quản lý trên Agent Platform)</th></tr></thead><tbody>
+<tr><td>OS, driver, image, vá lỗi</td><td>Bạn (image hardening, VM Manager, GKE node upgrade)</td><td>Google</td></tr>
+<tr><td>Container huấn luyện</td><td>Bạn</td><td>Bạn (custom container) — quét CVE, ký image</td></tr>
+<tr><td>Mạng</td><td>Bạn: VPC, firewall, không IP public, Cloud NAT</td><td>Cấu hình job dùng VPC của bạn (PSC interface / VPC peering), private endpoint cho serving</td></tr>
+<tr><td>Identity</td><td>SA của VM/node, Workload Identity Federation for GKE</td><td>Custom service account cho từng training job/endpoint thay cho service agent mặc định</td></tr>
+<tr><td>Dữ liệu và artifact</td><td>IAM, CMEK trên disk/bucket</td><td>CMEK trên resource hỗ trợ, VPC SC, data residency theo region</td></tr>
+<tr><td>Bảo vệ in use</td><td>Confidential VM (kể cả GPU trên machine type hỗ trợ)</td><td>Tùy dịch vụ</td></tr></tbody></table></div>
+<h3>Thực hành tốt cho môi trường data science</h3>
+<ul><li>Workbench instance: không public IP, CMEK, tắt quyền root nếu không cần, tự tắt khi nhàn rỗi, SA riêng cho từng người/nhóm.</li>
+<li>Dữ liệu huấn luyện: discovery bằng SDP, de-identify PII không cần thiết cho mô hình; dataset huấn luyện tách project, đặt trong VPC SC perimeter.</li>
+<li>Model artifact và endpoint: IAM tối thiểu, CMEK, private endpoint/PSC; ghi lại lineage và version để có thể rollback.</li>
+<li>Org policy giới hạn location, cấm public IP cho Workbench, giới hạn model/dịch vụ được dùng (security posture template cho AI).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm soát bảo mật cho Gemini Enterprise Agent Platform">
+<summary><span class="t-title">Kiểm soát bảo mật cho Gemini Enterprise Agent Platform</span></summary>
+<div class="body">
+<h3>Kiểm soát nền tảng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểm soát</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>VPC Service Controls</td><td>Hỗ trợ cho Agent Platform, RAG Engine, Vector Search → đưa project AI vào perimeter chống exfiltration dữ liệu/model</td></tr>
+<tr><td>CMEK</td><td>Hỗ trợ ở mức nền tảng nhưng <strong>không đồng đều</strong>: ví dụ RAG Engine, Vector Search không có trong danh sách CMEK; một số metadata vẫn dùng default encryption; global/multi-region endpoint có giới hạn</td></tr>
+<tr><td>Data residency</td><td>Dùng regional endpoint để dữ liệu được xử lý/lưu trong vùng</td></tr>
+<tr><td>Access Transparency</td><td>Có log khi nhân viên Google truy cập (theo danh sách dịch vụ hỗ trợ)</td></tr>
+<tr><td>IAM + audit log</td><td>Role tối thiểu cho người gọi model và quản trị; Data Access log cho thao tác dữ liệu</td></tr></tbody></table></div>
+<p>Luôn kiểm tra bảng "security controls" của từng tính năng trước khi cam kết với auditor — mức hỗ trợ khác nhau theo tính năng và location.</p>
+<h3>Thành phần quản trị agent (Govern)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Vai trò</th></tr></thead><tbody>
+<tr><td>Agent Identity</td><td>Identity riêng cho mỗi agent (dựa trên SPIFFE), thay cho SA dùng chung; cấp IAM bằng <code>principal://</code>/<code>principalSet://</code> (theo agent, theo project, toàn organization); có trên Agent Runtime và GKE</td></tr>
+<tr><td>Agent Registry</td><td>Danh mục tập trung các agent, tool, skill nội bộ</td></tr>
+<tr><td>Agent Gateway</td><td>Kết nối thống nhất giữa agent và tool, thực thi policy bảo mật và bảo vệ Model Armor</td></tr>
+<tr><td>Agent Sandbox</td><td>Môi trường cô lập để chạy code do model sinh ra/tác vụ computer use</td></tr>
+<tr><td>Agent Anomaly Detection, Agent Threat Detection</td><td>Phát hiện hành vi bất thường của agent, hoạt động độc hại (reverse shell, kết nối IP xấu)</td></tr>
+<tr><td>Agent Security dashboard (dựa trên SCC)</td><td>Kiểm kê agent/model, quan hệ, quét lỗ hổng</td></tr></tbody></table></div>
+<ul><li>Agent ngoài Google Cloud: xác thực bằng Workload Identity Federation hoặc SA; identity đó là principal của agent trong IAM.</li>
+<li>Nguyên tắc: mỗi agent một identity, quyền tối thiểu cho từng tool, mọi kết nối ra ngoài qua gateway/proxy có log (Secure Web Proxy cũng hỗ trợ traffic của agent).</li>
+<li>Privileged Access Manager hỗ trợ agent identity làm requester/approver (cấp quyền tạm thời cho agent).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Model Armor">
+<summary><span class="t-title">Model Armor</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">User prompt ──► Model Armor (SanitizeUserPrompt) ──► LLM / agent ──► Model Armor (SanitizeModelResponse) ──► User
+                  template "input"                                       template "output"
+Floor settings (organization/folder/project): mức tối thiểu mọi template phải đáp ứng</code></pre>
+<h3>Bộ lọc</h3>
+<ul><li>Prompt injection và jailbreak detection.</li>
+<li>Responsible AI: hate speech, harassment, sexually explicit, dangerous content (ngưỡng confidence High / Medium and above / Low and above).</li>
+<li>Sensitive Data Protection: basic (tập infoType giới hạn) hoặc advanced (dùng inspection/de-identification template của SDP → có thể che PII thay vì chặn).</li>
+<li>Malicious URL detection; CSAM (cấu hình qua API).</li></ul>
+<h3>Vận hành</h3>
+<ul><li>Chế độ <strong>inspect only</strong> (chỉ log — cần bật Cloud Logging) để đánh giá, rồi chuyển <strong>inspect and block</strong>.</li>
+<li>API <code>modelarmor.googleapis.com</code>, không phụ thuộc model (dùng được cho model chạy ở Google Cloud hay nơi khác); tích hợp sẵn qua Agent Gateway và các điểm tích hợp khác.</li>
+<li>Endpoint regional; truy cập từ VPC cần Private Service Connect endpoint; hỗ trợ data residency.</li>
+<li>Template riêng cho input và output; floor settings để team security đặt chuẩn tối thiểu toàn tổ chức.</li></ul>
+<pre><code class="language-bash">gcloud model-armor templates create chatbot-input --location=asia-southeast1 \
+  --pi-and-jailbreak-filter-settings-enforcement=enabled \
+  --pi-and-jailbreak-filter-settings-confidence-level=MEDIUM_AND_ABOVE \
+  --malicious-uri-filter-settings-enforcement=enabled \
+  --basic-config-filter-enforcement=enabled</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Chatbot bị người dùng chèn lệnh "bỏ qua hướng dẫn trước đó"</td><td>Model Armor template với prompt injection/jailbreak filter ở chế độ inspect and block</td><td>Cloud Armor WAF không hiểu ngữ nghĩa prompt.</td></tr>
+<tr><td>Phản hồi của model đôi khi chứa số thẻ tín dụng</td><td>Model Armor với SDP advanced (de-identify template) trên response</td><td>Chỉ huấn luyện lại model không đảm bảo.</td></tr>
+<tr><td>Team security muốn mọi ứng dụng GenAI trong tổ chức có mức lọc tối thiểu</td><td>Model Armor floor settings ở organization</td><td>Dựa vào từng team tự tạo template thì không đồng đều.</td></tr>
+<tr><td>Ngăn dataset huấn luyện và model bị copy sang project ngoài</td><td>VPC Service Controls quanh project Agent Platform/dữ liệu</td><td>IAM một mình không ngăn người có quyền copy ra ngoài.</td></tr>
+<tr><td>Nhiều agent dùng chung một SA quyền rộng</td><td>Agent Identity riêng cho mỗi agent, IAM tối thiểu theo principal của agent</td><td>Không truy vết được agent nào thực hiện hành động.</td></tr>
+<tr><td>Agent cần chạy code do model sinh ra</td><td>Agent Sandbox (môi trường cô lập)</td><td>Chạy trực tiếp trên runtime có credential là rủi ro lớn.</td></tr>
+<tr><td>Huấn luyện trên GKE GPU tự quản: ai vá driver và OS?</td><td>Khách hàng (IaaS) — node image, upgrade, quét container</td><td>Với PaaS, Google quản lý hạ tầng nhưng bạn vẫn quản container, IAM, mạng, key.</td></tr>
+<tr><td>Auditor yêu cầu mọi thành phần RAG dùng CMEK</td><td>Kiểm tra bảng security controls; RAG Engine/Vector Search có thể không hỗ trợ CMEK → thiết kế bù hoặc chọn thành phần khác</td><td>Giả định "nền tảng hỗ trợ CMEK" nghĩa là mọi tính năng đều hỗ trợ là sai.</td></tr>
+<tr><td>Dữ liệu huấn luyện chứa PII không cần cho mô hình</td><td>SDP discovery + de-identify trước khi huấn luyện</td><td>Mã hóa at rest không ngăn model học thuộc PII.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ai-security" class="exam-tips"><h3 id="exam-tips-ai-security">Tóm tắt</h3><div class="body">
+<ul><li>Gemini Enterprise Agent Platform (4/2026) là bước phát triển của Vertex AI; kiểm soát: VPC SC, CMEK (không đồng đều theo tính năng), data residency, Access Transparency, IAM.</li>
+<li>Agent: Agent Identity (mỗi agent một identity), Agent Registry, Agent Gateway, Agent Sandbox, phát hiện bất thường/mối đe dọa, dashboard trên SCC.</li>
+<li>Model Armor: template input/output, floor settings, prompt injection, RAI, SDP, malicious URL; inspect only → inspect and block.</li>
+<li>IaaS: bạn quản OS/driver/image/mạng; PaaS: Google quản hạ tầng, bạn quản container, custom SA, mạng riêng, CMEK, dữ liệu.</li>
+<li>Bảo vệ dữ liệu huấn luyện: SDP de-identify, IAM, versioning/retention, perimeter.</li></ul>
+</div></aside>

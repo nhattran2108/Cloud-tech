@@ -1,0 +1,231 @@
+<details class="topic" data-track="Amazon EC2 fundamentals &amp; launch configuration">
+<summary><span class="t-title">Amazon EC2 fundamentals &amp; launch configuration</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon EC2 (Elastic Compute Cloud) cung cấp máy chủ ảo trên AWS, cho phép tùy chỉnh CPU, RAM, hệ điều hành, storage và phần mềm.</p>
+<p>AWS quản lý hạ tầng vật lý; người dùng quản lý OS, bản vá, ứng dụng và dữ liệu.</p>
+<p>Mỗi EC2 nằm trong một AZ. Muốn chịu lỗi AZ, cần triển khai nhiều EC2 trên nhiều AZ.</p>
+<h3>Cấu hình khi tạo EC2</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>AMI</td><td>Mẫu hệ điều hành và phần mềm ban đầu.</td></tr>
+<tr><td>Instance Type</td><td>Xác định CPU, RAM, Network và I/O.</td></tr>
+<tr><td>VPC / Subnet</td><td>Xác định vị trí và môi trường mạng.</td></tr>
+<tr><td>Security Group</td><td>Kiểm soát traffic vào/ra.</td></tr>
+<tr><td>IAM Role</td><td>Cấp quyền gọi AWS API cho ứng dụng.</td></tr>
+<tr><td>Storage</td><td>Lưu trữ dữ liệu bằng EBS, EFS hoặc Instance Store.</td></tr>
+<tr><td>Key Pair</td><td>Dùng để xác thực khi đăng nhập SSH.</td></tr>
+<tr><td>User Data</td><td>Script cài đặt và cấu hình khi khởi động máy.</td></tr></tbody></table></div>
+<p>User Data: Trên Linux, mặc định chạy với quyền root ở lần boot đầu tiên. Không lưu secret trực tiếp; sử dụng Secrets Manager hoặc Parameter Store.</p>
+<pre class="flow-diagram"><code class="language-text">Kiến trúc có khả năng mở rộng
+User → ALB → Auto Scaling Group
+              ├── EC2 (AZ A)
+              └── EC2 (AZ B)</code></pre>
+<ul><li>Launch Template: Lưu cấu hình tạo EC2 nhất quán.</li>
+<li>CloudWatch: Theo dõi tài nguyên và tải hệ thống.</li>
+<li>Auto Scaling Group: Tự động điều chỉnh số lượng EC2.</li></ul>
+<h3>CloudWatch Monitoring</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Basic Monitoring</td><td>Miễn phí, metrics mỗi 5 phút; Status Check mỗi 1 phút.</td></tr>
+<tr><td>Detailed Monitoring</td><td>Trả phí, EC2 metrics mỗi 1 phút.</td></tr>
+<tr><td>CloudWatch Agent</td><td>Thu thập RAM, Swap, Disk Space và Application Logs bên trong OS.</td></tr></tbody></table></div>
+<p>Basic và Detailed Monitoring không tự thu thập mức sử dụng RAM hoặc dung lượng filesystem.</p>
+<h3>Các khái niệm liên quan</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>AWS Local Zones</td><td>Mở rộng Region, đưa Compute/Storage đến gần người dùng để giảm độ trễ.</td></tr>
+<tr><td>Swap Space</td><td>Sử dụng Disk làm bộ nhớ tạm khi RAM đầy, chậm hơn RAM.</td></tr>
+<tr><td>Apache Tomcat</td><td>Web Container chạy ứng dụng Java Servlet/JSP trên EC2, Beanstalk hoặc Container.</td></tr></tbody></table></div>
+<p>Phân biệt: EC2 quản lý máy chủ; Lambda chạy code theo Event; Fargate chạy Container mà không cần quản lý Host.</p>
+</div>
+</details>
+<details class="topic" data-track="EC2 instance types, lifecycle &amp; Hibernate">
+<summary><span class="t-title">EC2 instance types, lifecycle &amp; Hibernate</span></summary>
+<div class="body">
+<h3>Instance Types</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Family</th><th scope="col">Workload phù hợp</th></tr></thead><tbody><tr><td>T / M – General Purpose</td><td>Web, API, Dev/Test; T sử dụng CPU Credits.</td></tr>
+<tr><td>C – Compute Optimized</td><td>Xử lý CPU, encoding, batch.</td></tr>
+<tr><td>R / X – Memory Optimized</td><td>In-memory Database, dữ liệu lớn trong RAM.</td></tr>
+<tr><td>I / D – Storage Optimized</td><td>Xử lý dữ liệu cần Disk I/O cao.</td></tr>
+<tr><td>P / G – Accelerated Computing</td><td>GPU, Machine Learning, đồ họa.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Ví dụ: m5.2xlarge</span>
+<span class="arrow">→</span>
+<span class="node">Family M, thế hệ 5, kích thước 2xlarge.</span></div>
+<h3>EC2 Lifecycle</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thao tác</th><th scope="col">RAM</th><th scope="col">EBS</th><th scope="col">Instance Store</th></tr></thead><tbody><tr><td>Reboot</td><td>Mất</td><td>Giữ</td><td>Giữ</td></tr>
+<tr><td>Stop</td><td>Mất</td><td>Giữ</td><td>Mất</td></tr>
+<tr><td>Hibernate</td><td>Lưu trạng thái</td><td>Giữ</td><td>Mất</td></tr>
+<tr><td>Terminate</td><td>Mất</td><td>Tùy cấu hình</td><td>Mất</td></tr></tbody></table></div>
+<ul><li>Stop vẫn tính phí EBS.</li>
+<li>Stop/Start thường làm thay đổi Public IPv4 tự cấp.</li>
+<li>Terminate xóa EBS nếu bật DeleteOnTermination.</li></ul>
+<h3>Hibernate</h3>
+<p>Lưu nội dung RAM vào EBS Root Volume để khôi phục trạng thái ứng dụng khi Start lại.</p>
+<div class="flow"><div class="node">RAM → Encrypted EBS Root Volume</div>
+<div class="arrow">↓</div>
+<div class="node">Stop</div>
+<div class="arrow">↓</div>
+<div class="node">Start</div>
+<div class="arrow">↓</div>
+<div class="node">Khôi phục RAM</div></div>
+<p>Điều kiện: bật Hibernate khi tạo EC2, Instance Type và AMI được hỗ trợ, Root Volume mã hóa và đủ dung lượng lưu RAM.</p>
+<p>Giới hạn: 60 ngày Hibernate, đồng thời cần đáp ứng giới hạn của OS và Instance Type.</p>
+<p>Dùng khi: ứng dụng mất nhiều thời gian khởi động hoặc nạp dữ liệu vào RAM.</p>
+</div>
+</details>
+<details class="topic" data-track="EC2 networking, Security Groups &amp; IAM">
+<summary><span class="t-title">EC2 networking, Security Groups &amp; IAM</span></summary>
+<div class="body">
+<h3>Security Group (SG)</h3>
+<p>Firewall ảo gắn với ENI, kiểm soát Inbound và Outbound Traffic.</p>
+<ul><li>Stateful: Response Traffic tự động được phép đi qua.</li>
+<li>Chỉ hỗ trợ Allow Rule, không có Deny Rule.</li>
+<li>Nhiều Security Group được kết hợp quyền.</li>
+<li>SG mới mặc định chặn Inbound và cho phép Outbound.</li></ul>
+<div class="flow"><div class="node">Internet → ALB SG (HTTPS 443)</div>
+<div class="arrow">↓</div>
+<div class="node">EC2 SG (chỉ nhận từ ALB SG)</div>
+<div class="arrow">↓</div>
+<div class="node">DB SG (chỉ nhận từ EC2 SG)</div></div>
+<p>Tham chiếu Security Group thay vì IP giúp không phải cập nhật Rule khi ASG thay đổi EC2.</p>
+<h3>EC2 Networking</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Private IP</td><td>Giao tiếp trong mạng riêng.</td></tr>
+<tr><td>Public IP</td><td>Giao tiếp với Internet nếu có đường mạng phù hợp.</td></tr>
+<tr><td>Elastic IP (EIP)</td><td>Public IPv4 cố định, có thể gắn lại sang tài nguyên khác.</td></tr>
+<tr><td>ENI</td><td>Card mạng ảo chứa Private IP, MAC và Security Group.</td></tr></tbody></table></div>
+<p>ENI phụ có thể chuyển giữa các EC2 trong cùng AZ. Public IPv4 có tính phí; hạn mức EIP mặc định thường là 5 mỗi Region.</p>
+<pre class="flow-diagram"><code class="language-text">Public EC2  → Internet Gateway → Internet
+Private EC2 → NAT Gateway      → Internet
+Private EC2 → VPC Endpoint     → AWS Service</code></pre>
+<p>Public EC2 cần Public IP, Route và Security Rule phù hợp.</p>
+<h3>ENA vs EFA</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">ENA</th><th scope="col">EFA</th></tr></thead><tbody><tr><td>Tên đầy đủ</td><td>Elastic Network Adapter</td><td>Elastic Fabric Adapter</td></tr>
+<tr><td>Mục đích</td><td>Enhanced Networking thông thường</td><td>HPC, Distributed ML</td></tr>
+<tr><td>Hiệu năng</td><td>Bandwidth và PPS cao</td><td>Độ trễ thấp giữa các node</td></tr>
+<tr><td>Cơ chế</td><td>Network Stack của OS</td><td>Hỗ trợ OS-bypass qua Libfabric</td></tr></tbody></table></div>
+<p>EFA phù hợp workload nhiều EC2 cần trao đổi dữ liệu liên tục, yêu cầu Instance Type, OS và thư viện tương thích.</p>
+<h3>IAM Role cho EC2</h3>
+<p>Cho phép ứng dụng trong EC2 gọi AWS API mà không lưu Access Key dài hạn.</p>
+<div class="flow"><div class="node">EC2 Application</div>
+<div class="arrow">↓</div>
+<div class="node">Instance Profile / IAM Role</div>
+<div class="arrow">↓</div>
+<div class="node">IMDSv2 → Temporary Credentials</div>
+<div class="arrow">↓</div>
+<div class="node">S3 / DynamoDB / SQS</div></div>
+<p>Security Group quản lý kết nối mạng; IAM Role quản lý quyền gọi API. Ứng dụng cần cả quyền IAM và đường mạng phù hợp.</p>
+<p>Ví dụ: Private EC2 đọc S3 bằng IAM Role kết hợp S3 VPC Endpoint.</p>
+</div>
+</details>
+<details class="topic" data-track="EC2 purchasing &amp; placement strategies">
+<summary><span class="t-title">EC2 purchasing &amp; placement strategies</span></summary>
+<div class="body">
+<h3>EC2 Purchasing Options</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>On-Demand</td><td>Không cam kết</td><td>Workload ngắn hạn, khó dự đoán</td></tr>
+<tr><td>Reserved Instances (RI)</td><td>Cam kết 1 hoặc 3 năm</td><td>Workload ổn định</td></tr>
+<tr><td>Savings Plans</td><td>Cam kết chi tiêu USD/giờ trong 1 hoặc 3 năm</td><td>Giảm chi phí dài hạn</td></tr>
+<tr><td>Spot Instances</td><td>Giá thấp, có thể bị thu hồi</td><td>Batch, CI, Worker</td></tr>
+<tr><td>Capacity Reservation</td><td>Giữ Capacity tại một AZ</td><td>Cần đảm bảo có chỗ chạy EC2</td></tr>
+<tr><td>Dedicated Instance</td><td>Hardware cách ly với Account khác</td><td>Yêu cầu cách ly phần cứng</td></tr>
+<tr><td>Dedicated Host</td><td>Kiểm soát máy chủ vật lý</td><td>BYOL, License theo Socket/Core</td></tr></tbody></table></div>
+<h3>Reserved Instances</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Standard RI</td><td>Giảm giá nhiều hơn, ít linh hoạt khi đổi cấu hình.</td></tr>
+<tr><td>Convertible RI</td><td>Giảm giá ít hơn, linh hoạt đổi Family, OS, Tenancy.</td></tr>
+<tr><td>Regional RI</td><td>Giảm giá trong Region, không giữ Capacity.</td></tr>
+<tr><td>Zonal RI</td><td>Giảm giá và giữ Capacity cho cấu hình khớp trong một AZ.</td></tr></tbody></table></div>
+<p>Standard/Convertible là Offering Class; Regional/Zonal là Scope.</p>
+<h3>Savings Plans</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Phạm vi</th></tr></thead><tbody><tr><td>Compute Savings Plans</td><td>Linh hoạt Family, Region; hỗ trợ EC2, Fargate và Lambda.</td></tr>
+<tr><td>EC2 Instance Savings Plans</td><td>Cố định Instance Family và Region; linh hoạt Size, OS, Tenancy.</td></tr></tbody></table></div>
+<p>Giảm giá khác với giữ Capacity:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Giảm giá</th><th scope="col">Giữ Capacity</th></tr></thead><tbody><tr><td>Regional RI</td><td>Có</td><td>Không</td></tr>
+<tr><td>Zonal RI</td><td>Có</td><td>Có</td></tr>
+<tr><td>Savings Plans</td><td>Có</td><td>Không</td></tr>
+<tr><td>Capacity Reservation</td><td>Không tự giảm giá</td><td>Có</td></tr></tbody></table></div>
+<p>Có thể kết hợp Capacity Reservation với RI hoặc Savings Plans phù hợp.</p>
+<h3>Spot Instances</h3>
+<p>Sử dụng Capacity còn trống của AWS với giá thấp nhưng có thể bị thu hồi, thường nhận thông báo trước khoảng 2 phút.</p>
+<p>Thiết kế chịu gián đoạn bằng Checkpoint, Retry, nhiều Instance Type/AZ và lưu dữ liệu bên ngoài EC2.</p>
+<h3>Placement Groups</h3>
+<p>Kiểm soát cách bố trí EC2 trên hạ tầng vật lý.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Cách bố trí</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Cluster</td><td>Các máy gần nhau trong một AZ</td><td>HPC, Latency thấp, Throughput cao</td></tr>
+<tr><td>Spread</td><td>Các máy nằm trên Hardware riêng biệt</td><td>Máy quan trọng cần cách ly lỗi phần cứng</td></tr>
+<tr><td>Partition</td><td>Chia thành các nhóm Rack độc lập</td><td>Kafka, HDFS, Cassandra</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Cluster</span>
+<span class="arrow">→</span>
+<span class="node">[EC2 EC2 EC2]</span></div>
+<div class="flow flow-h"><span class="node">Spread</span>
+<span class="arrow">→</span>
+<span class="node">[EC2] [EC2] [EC2]</span></div>
+<div class="flow flow-h"><span class="node">Partition</span>
+<span class="arrow">→</span>
+<span class="node">[EC2 EC2] [EC2 EC2] [EC2 EC2]</span></div>
+<p>Spread hỗ trợ tối đa 7 Running Instances/AZ với Rack-level Spread. Partition hỗ trợ tối đa 7 Partition/AZ.</p>
+</div>
+</details>
+<details class="topic" data-track="EC2 Storage Options">
+<summary><span class="t-title">EC2 Storage Options</span></summary>
+<div class="body">
+<h3>Các loại Storage</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Storage</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>EBS</td><td>Block Storage, cùng AZ với EC2, lưu dữ liệu bền vững.</td><td>OS, Application, Database</td></tr>
+<tr><td>Instance Store</td><td>Disk vật lý trên Host, I/O nhanh, dữ liệu tạm thời.</td><td>Cache, Scratch Data</td></tr>
+<tr><td>EFS</td><td>Shared File Storage, nhiều EC2 Linux cùng Mount.</td><td>Shared Files, WordPress Upload</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">EC2 A → EBS A
+EC2 B → EBS B</code></pre>
+<pre class="flow-diagram"><code class="language-text">EC2 A ──┐
+        ├── EFS (Shared Storage)
+EC2 B ──┘</code></pre>
+<div class="flow flow-h"><span class="node">EC2 C</span>
+<span class="arrow">→</span>
+<span class="node">Instance Store (Local Disk)</span></div>
+<h3>EBS Volume Types</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>gp2</td><td>General Purpose SSD, IOPS phụ thuộc dung lượng.</td></tr>
+<tr><td>gp3</td><td>General Purpose SSD, baseline 3.000 IOPS và 125 MiB/s; điều chỉnh IOPS/Throughput độc lập dung lượng.</td></tr>
+<tr><td>io1 / io2</td><td>Provisioned IOPS SSD, phù hợp Database hiệu năng cao.</td></tr>
+<tr><td>st1</td><td>HDD, tối ưu Throughput và I/O tuần tự.</td></tr>
+<tr><td>sc1</td><td>HDD chi phí thấp, dữ liệu ít truy cập.</td></tr></tbody></table></div>
+<p>Boot Volume sử dụng SSD. EBS vẫn tính phí khi EC2 Stop.</p>
+<h3>EBS Features</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Multi-Attach</td><td>io1/io2 kết nối tối đa 16 EC2 Nitro trong cùng AZ; cần ứng dụng/filesystem hỗ trợ truy cập đồng thời.</td></tr>
+<tr><td>Encryption</td><td>Sử dụng KMS để mã hóa Volume, Snapshot và dữ liệu truyền giữa EC2–EBS.</td></tr>
+<tr><td>Snapshot</td><td>Backup EBS theo thời điểm, các lần sau chỉ lưu Block thay đổi.</td></tr>
+<tr><td>Snapshot Archive</td><td>Giảm chi phí lưu Snapshot; khôi phục khoảng 24–72 giờ.</td></tr>
+<tr><td>Recycle Bin</td><td>Khôi phục Snapshot xóa nhầm, thời gian giữ từ 1 ngày đến 1 năm.</td></tr>
+<tr><td>Fast Snapshot Restore</td><td>Loại bỏ độ trễ khi đọc Block lần đầu từ Volume tạo từ Snapshot.</td></tr></tbody></table></div>
+<p>Chuyển EBS sang AZ khác:</p>
+<div class="flow"><div class="node">EBS (AZ A) → Snapshot</div>
+<div class="arrow">↓</div>
+<div class="node">EBS mới (AZ B)</div>
+<div class="arrow">↓</div>
+<div class="node">Attach vào EC2</div></div>
+<p>Mã hóa EBS chưa được mã hóa:</p>
+<div class="flow"><div class="node">Unencrypted EBS → Snapshot</div>
+<div class="arrow">↓</div>
+<div class="node">Encrypted EBS mới</div>
+<div class="arrow">↓</div>
+<div class="node">Attach EC2</div></div>
+<p>Snapshot vs AMI: Snapshot backup dữ liệu EBS; AMI là mẫu hệ điều hành, phần mềm và cấu hình dùng để tạo EC2 mới.</p>
+<h3>Instance Store</h3>
+<p>Disk cục bộ gắn với Host vật lý của EC2, có hiệu năng I/O cao nhưng không lưu dữ liệu bền vững.</p>
+<p>Dữ liệu được giữ khi Reboot nhưng mất khi Stop, Hibernate, Terminate hoặc Host gặp sự cố.</p>
+<h3>Amazon EFS</h3>
+<p>Managed File Storage sử dụng NFS, cho phép nhiều EC2 Linux truy cập chung dữ liệu và tự động mở rộng dung lượng.</p>
+<pre class="flow-diagram"><code class="language-text">EC2 (AZ A) → Mount Target A ──┐
+                             ├── EFS
+EC2 (AZ B) → Mount Target B ──┘</code></pre>
+<p>Security Group cho phép TCP 2049. Mã hóa At Rest bằng KMS và In Transit bằng TLS.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Regional</td><td>Lưu trữ trên nhiều AZ.</td></tr>
+<tr><td>One Zone</td><td>Lưu trữ trong một AZ, chi phí thấp hơn.</td></tr>
+<tr><td>General Purpose</td><td>Tối ưu độ trễ thấp.</td></tr>
+<tr><td>Elastic Throughput</td><td>Tự động điều chỉnh Throughput.</td></tr>
+<tr><td>Provisioned Throughput</td><td>Chủ động cấu hình Throughput.</td></tr>
+<tr><td>Bursting Throughput</td><td>Throughput phụ thuộc dung lượng và Credits.</td></tr>
+<tr><td>Storage Classes</td><td>Standard, Infrequent Access (IA), Archive.</td></tr>
+<tr><td>Lifecycle Policy</td><td>Tự động chuyển Storage Class theo thời gian không truy cập.</td></tr></tbody></table></div>
+<p>Archive yêu cầu Regional EFS và Elastic Throughput. IA/Archive có phí truy cập dữ liệu.</p>
+<p>Chi tiết: EBS.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ec2" class="exam-tips"><h3 id="exam-tips-ec2">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chủ đề</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>EC2</td><td>Máy chủ ảo cho phép kiểm soát OS và phần mềm.</td></tr>
+<tr><td>Lifecycle</td><td>Stop mất RAM, Hibernate lưu RAM, Terminate xóa Instance.</td></tr>
+<tr><td>Networking &amp; IAM</td><td>SG quản lý Traffic; IAM Role quản lý quyền API.</td></tr>
+<tr><td>Purchasing</td><td>RI/Savings Plans giảm giá; Spot chịu gián đoạn; Capacity Reservation giữ Capacity.</td></tr>
+<tr><td>Placement Groups</td><td>Cluster tối ưu hiệu năng; Spread cách ly Hardware; Partition dành cho hệ phân tán.</td></tr>
+<tr><td>Storage</td><td>EBS lưu trữ bền vững; EFS dùng chung; Instance Store lưu dữ liệu tạm.</td></tr></tbody></table></div>
+</div></aside>

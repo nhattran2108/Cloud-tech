@@ -1,0 +1,157 @@
+<details class="topic" data-track="Threat model &amp; các lớp bảo vệ mạng">
+<summary><span class="t-title">Threat model &amp; các lớp bảo vệ mạng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mối đe dọa / luồng</th><th scope="col">Dịch vụ phù hợp</th></tr></thead><tbody>
+<tr><td>DDoS L3/L4 (SYN flood, UDP reflection)</td><td>Shield Standard (tự động), Shield Advanced; kiến trúc edge (CloudFront, GA, Route 53)</td></tr>
+<tr><td>Tấn công L7 (SQLi, XSS, bot, HTTP flood)</td><td>AWS WAF trên CloudFront/ALB/API Gateway</td></tr>
+<tr><td>Inbound/outbound/east-west cần IPS, lọc domain, stateful</td><td>AWS Network Firewall hoặc GWLB + appliance bên thứ ba</td></tr>
+<tr><td>Data exfiltration qua DNS, domain độc hại</td><td>Route 53 Resolver DNS Firewall</td></tr>
+<tr><td>Kiểm soát cổng/nguồn tại instance</td><td>Security Group</td></tr>
+<tr><td>Chặn dải IP ở mức subnet (deny)</td><td>Network ACL</td></tr>
+<tr><td>Truy cập dịch vụ AWS riêng tư, giới hạn tài nguyên</td><td>VPC endpoint + endpoint policy</td></tr>
+<tr><td>Quản lý tập trung nhiều account</td><td>AWS Firewall Manager</td></tr>
+</tbody></table></div>
+<h3>Security Group vs NACL</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Security Group</th><th scope="col">Network ACL</th></tr></thead><tbody>
+<tr><td>Phạm vi</td><td>ENI</td><td>Subnet</td></tr>
+<tr><td>Trạng thái</td><td>Stateful (connection tracking)</td><td>Stateless — phải mở chiều về (ephemeral 1024–65535)</td></tr>
+<tr><td>Rule</td><td>Chỉ allow; tham chiếu SG khác, prefix list</td><td>Allow và deny, đánh số, xử lý từ số nhỏ, dừng ở rule khớp đầu tiên</td></tr>
+<tr><td>Quota</td><td>60 rule in/out mỗi SG (tăng được), 5 SG/ENI (tới 16); tích ≤ 1.000</td><td>20 rule mỗi chiều (tối đa 40)</td></tr>
+</tbody></table></div>
+<ul>
+<li>Thay đổi SG không cắt kết nối đang được track; NACL áp dụng ngay cho mọi gói.</li>
+<li>Kiến trúc tham chiếu: perimeter/inspection VPC cho ingress/egress; ba tầng (public ALB → app private → DB isolated) với SG tham chiếu SG; mạng không tin cậy (đối tác, Internet) luôn đi qua điểm kiểm tra.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="AWS Network Firewall">
+<summary><span class="t-title">AWS Network Firewall</span></summary>
+<div class="body">
+<h3>Thành phần &amp; triển khai</h3>
+<ul>
+<li>Firewall (gắn VPC, mỗi AZ một firewall endpoint trong <strong>firewall subnet</strong> riêng), firewall policy, rule group (stateless / stateful), VPC endpoint association (thêm endpoint ở VPC khác dùng chung firewall).</li>
+<li>Firewall endpoint không lọc traffic của chính subnet chứa nó → không đặt workload trong firewall subnet.</li>
+<li>Traffic chỉ được kiểm tra nếu route table đưa qua endpoint; giữ đối xứng hai chiều, cùng AZ.</li>
+</ul>
+<h3>Động cơ lọc (Classic policy)</h3>
+<div class="flow"><div class="node">Stateless engine (từng gói, theo priority): pass / drop / forward to stateful</div>
+<div class="arrow">↓ forward</div>
+<div class="node">Stateful engine (Suricata): 5-tuple, domain list (TLS SNI, HTTP Host), Suricata rules, managed threat signatures</div>
+<div class="arrow">↓</div>
+<div class="node">Logging: alert log, flow log, TLS log → S3 / CloudWatch Logs / Firehose</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rule order</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Action order (mặc định cũ)</td><td>pass → drop → reject → alert, trong mỗi nhóm theo keyword priority. Rule pass luôn được xét trước.</td></tr>
+<tr><td>Strict order (khuyến nghị)</td><td>Rule group theo priority, rule trong group theo thứ tự viết; chọn default action: drop all / drop established / application drop established…; alert all / alert established.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Allowlist domain với strict order: dùng <em>drop established</em> (hoặc application drop established) vì cần handshake TCP hoàn tất mới thấy SNI/Host.</li>
+<li><strong>TLS inspection</strong>: giải mã/tái mã hóa bằng certificate trong ACM để soi payload HTTPS (inbound dùng cert server, outbound dùng CA).</li>
+<li>Domain filtering không giải mã chỉ dựa trên SNI/Host — không thấy URL path.</li>
+<li>Tính năng mới (2025–2026): Next Generation policy (firewall engine + IPS engine), NAT/Proxy firewall (explicit proxy), automated internet firewall ở IGW. Đề ANS-C01 chủ yếu dựa trên mô hình classic.</li>
+</ul>
+<h3>Mô hình triển khai</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Mô tả</th><th scope="col">Khi chọn</th></tr></thead><tbody>
+<tr><td>Distributed</td><td>Firewall trong từng VPC, route IGW ↔ firewall ↔ subnet</td><td>VPC độc lập, ít VPC, tránh điểm tập trung</td></tr>
+<tr><td>Centralized (TGW)</td><td>Inspection VPC + TGW appliance mode, hoặc native TGW attachment</td><td>Nhiều VPC, east-west + egress tập trung</td></tr>
+<tr><td>Combined</td><td>Ingress phân tán, east-west/egress tập trung</td><td>Ứng dụng public ở nhiều VPC</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Distributed ingress/egress trong 1 VPC:
+IGW (edge RT: app subnet → fw endpoint) ⇄ Firewall subnet (RT: 0/0 → IGW)
+                                        ⇄ App subnet (RT: 0/0 → fw endpoint cùng AZ)
+Egress có NAT: App → NAT GW (public subnet) → fw endpoint → IGW</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Kiểm soát egress &amp; appliance bên thứ ba">
+<summary><span class="t-title">Kiểm soát egress &amp; appliance bên thứ ba</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu egress</th><th scope="col">Giải pháp</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Chỉ cho ra một số domain HTTPS</td><td>Network Firewall stateful domain allowlist</td><td>Dựa trên SNI, không cần giải mã.</td></tr>
+<tr><td>Chặn truy vấn domain độc hại</td><td>DNS Firewall</td><td>Không chặn kết nối trực tiếp bằng IP.</td></tr>
+<tr><td>Lọc theo URL đầy đủ, xác thực người dùng proxy</td><td>Explicit proxy (ví dụ fleet proxy sau NLB) hoặc Network Firewall TLS inspection</td><td>Proxy cần cấu hình phía client.</td></tr>
+<tr><td>Dùng NGFW của vendor đang có (license, đội vận hành)</td><td>GWLB + appliance (Marketplace) + GWLB endpoint</td><td>Scale tự động, giữ đối xứng; xem section Load balancing.</td></tr>
+<tr><td>IP nguồn cố định ra đối tác</td><td>NAT GW với EIP (sau firewall)</td><td>Firewall không đổi IP nguồn (routed mode).</td></tr>
+</tbody></table></div>
+<ul>
+<li>Inter-VPC: SG (kể cả SG referencing qua peering cùng Region/TGW), NACL, Network Firewall trong inspection VPC, endpoint policy cho dịch vụ AWS.</li>
+<li>Không có NAT/IGW + chỉ có endpoint = mẫu VPC “isolated” cho compliance.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="AWS WAF &amp; AWS Shield">
+<summary><span class="t-title">AWS WAF &amp; AWS Shield</span></summary>
+<div class="body">
+<h3>AWS WAF</h3>
+<ul>
+<li>Gắn web ACL (protection pack) vào CloudFront (global, tạo ở us-east-1), ALB, API Gateway REST, AppSync, Cognito user pool, App Runner, Verified Access.</li>
+<li>Rule: IP set, geo match, rate-based (giới hạn request/khoảng thời gian theo IP hoặc key tùy chọn), regex, size, SQLi/XSS, managed rule groups (AWS, Marketplace), Bot Control, Fraud Control, CAPTCHA/Challenge.</li>
+<li>Capacity theo WCU; mặc định đến 1.500 WCU nằm trong giá chuẩn.</li>
+<li>Logging: CloudWatch Logs, S3, Firehose (tên đích bắt đầu bằng <code>aws-waf-logs-</code>); sampled requests trên console; metric CloudWatch theo rule.</li>
+<li>Count mode để thử rule trước khi block.</li>
+</ul>
+<h3>Shield Standard vs Advanced</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Shield Standard</th><th scope="col">Shield Advanced</th></tr></thead><tbody>
+<tr><td>Chi phí</td><td>Miễn phí, tự bật</td><td>Phí thuê bao hàng tháng (cam kết 1 năm) + data transfer; một phí cho cả Organization (consolidated billing)</td></tr>
+<tr><td>Tài nguyên</td><td>Mọi khách hàng</td><td>CloudFront, Route 53 hosted zone, Global Accelerator, ELB, Elastic IP (EC2, NLB…)</td></tr>
+<tr><td>Phát hiện</td><td>L3/L4 phổ biến</td><td>Phát hiện theo từng tài nguyên, health-based detection (Route 53 health check), metric/báo cáo chi tiết</td></tr>
+<tr><td>L7</td><td>Không</td><td>Automatic application layer DDoS mitigation (cần web ACL; thêm rule group 150 WCU)</td></tr>
+<tr><td>Hỗ trợ con người</td><td>Không</td><td>Shield Response Team (cần gói Business hoặc Enterprise Support); proactive engagement (cần health check)</td></tr>
+<tr><td>Tài chính</td><td>—</td><td>Cost protection cho chi phí scale do DDoS; phí WAF chuẩn cho tài nguyên được bảo vệ đã bao gồm</td></tr>
+<tr><td>Protection group</td><td>—</td><td>Gom tài nguyên để phát hiện/giảm thiểu theo nhóm</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Firewall Manager, audit &amp; cảnh báo tự động">
+<summary><span class="t-title">Firewall Manager, audit &amp; cảnh báo tự động</span></summary>
+<div class="body">
+<h3>AWS Firewall Manager</h3>
+<ul>
+<li>Điều kiện: AWS Organizations, tài khoản admin Firewall Manager, AWS Config bật ở các account/Region áp dụng.</li>
+<li>Loại policy: AWS WAF, Shield Advanced, Security Group (common, content audit, usage audit), Network Firewall, Route 53 Resolver DNS Firewall, firewall bên thứ ba (Marketplace), Network ACL.</li>
+<li>Phạm vi theo OU/account/tag; tài nguyên và account mới tự áp policy; auto remediation hoặc chỉ báo cáo non-compliant.</li>
+<li>SG usage audit: tìm SG thừa/không dùng; content audit: chặn rule nguy hiểm (ví dụ 0.0.0.0/0 port 3389).</li>
+</ul>
+<h3>Audit &amp; phát hiện</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Vai trò</th></tr></thead><tbody>
+<tr><td>AWS Config</td><td>Lịch sử cấu hình SG/NACL/route, managed rule (ví dụ restricted-ssh, vpc-flow-logs-enabled), conformance pack</td></tr>
+<tr><td>CloudTrail</td><td>Ai đổi gì (API) — điều tra sự cố cấu hình mạng</td></tr>
+<tr><td>GuardDuty</td><td>Phát hiện mối đe dọa từ flow logs, DNS logs, CloudTrail (không cần tự bật flow logs)</td></tr>
+<tr><td>Security Hub</td><td>Gom finding, kiểm tra tiêu chuẩn (CIS, AWS FSBP)</td></tr>
+<tr><td>Trusted Advisor</td><td>Kiểm tra SG mở không hạn chế, EIP không dùng…</td></tr>
+<tr><td>Network Access Analyzer</td><td>Chứng minh không có đường truy cập trái ý định</td></tr>
+</tbody></table></div>
+<div class="flow flow-h"><span class="node">GuardDuty / Security Hub finding</span>
+<span class="arrow">→</span>
+<span class="node">EventBridge</span>
+<span class="arrow">→</span>
+<span class="node">Lambda (cô lập instance: đổi SG, thêm NACL deny / Network Firewall rule)</span>
+<span class="arrow">→</span>
+<span class="node">SNS cảnh báo</span></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Chỉ cho phép EC2 truy cập <code>*.amazonaws.com</code> và vài domain đối tác qua HTTPS, managed service</td><td>Network Firewall stateful domain list (allowlist) + default drop established</td><td>SG không lọc theo domain. DNS Firewall không chặn kết nối bằng IP trực tiếp.</td></tr>
+<tr><td>Chặn ngay một IP đang tấn công một subnet</td><td>NACL deny rule (số nhỏ)</td><td>SG không có deny.</td></tr>
+<tr><td>Kiểm tra traffic east-west giữa 100 VPC bằng IPS managed</td><td>Network Firewall trong inspection VPC (hoặc TGW attachment) + TGW appliance mode</td><td>Firewall mỗi VPC tốn kém, không kiểm tra được giữa VPC nếu không đổi route.</td></tr>
+<tr><td>Doanh nghiệp bắt buộc dùng NGFW của vendor đang có</td><td>GWLB + GWLB endpoint</td><td>Network Firewall không chạy phần mềm vendor.</td></tr>
+<tr><td>HTTP flood từ hàng nghìn IP vào ALB</td><td>WAF rate-based rule (+ Shield Advanced tự động L7 nếu có)</td><td>Shield Standard không xử lý L7. NACL không scale với nghìn IP.</td></tr>
+<tr><td>Cần chuyên gia AWS hỗ trợ trong lúc DDoS và hoàn chi phí scale</td><td>Shield Advanced + Business/Enterprise Support (SRT, cost protection)</td><td>SRT yêu cầu gói support.</td></tr>
+<tr><td>Áp WAF và SG baseline cho mọi account mới tự động</td><td>Firewall Manager (cần Organizations + Config)</td><td>StackSets không tự khắc phục drift/vi phạm.</td></tr>
+<tr><td>Firewall endpoint không lọc traffic giữa hai instance cùng subnet firewall</td><td>Đặt workload ở subnet khác; firewall subnet chỉ chứa endpoint</td><td>Endpoint không lọc traffic của subnet chứa nó.</td></tr>
+<tr><td>Rule domain không hoạt động với strict order + drop all</td><td>Đổi default action sang drop established</td><td>Drop all chặn handshake trước khi thấy SNI.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-firewall" class="exam-tips"><h3 id="exam-tips-network-firewall">Tóm tắt</h3><div class="body">
+<ul>
+<li>SG stateful/allow-only/ENI; NACL stateless/allow+deny/subnet, nhớ ephemeral port.</li>
+<li>Network Firewall: endpoint/AZ trong firewall subnet riêng; stateless → stateful (Suricata); domain list theo SNI/Host; TLS inspection với ACM.</li>
+<li>Strict order + drop established cho allowlist domain; action order: pass → drop → reject → alert.</li>
+<li>Triển khai: distributed, centralized (TGW appliance mode / native attachment), combined.</li>
+<li>GWLB cho appliance vendor; DNS Firewall cho domain query; WAF cho L7.</li>
+<li>Shield Advanced: CloudFront, Route 53, GA, ELB, EIP; SRT (Business/Enterprise), cost protection, health-based detection, auto L7 mitigation.</li>
+<li>Firewall Manager: Organizations + Config; WAF, Shield, SG, Network Firewall, DNS Firewall, NACL, third-party.</li>
+</ul>
+</div></aside>

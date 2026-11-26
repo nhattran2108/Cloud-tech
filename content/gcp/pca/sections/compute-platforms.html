@@ -1,0 +1,110 @@
+<details class="topic" data-track="Chọn nền tảng compute">
+<summary><span class="t-title">Chọn nền tảng compute</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Bạn quản lý</th><th scope="col">Chọn khi</th><th scope="col">Không hợp khi</th></tr></thead><tbody><tr><td>Compute Engine</td><td>OS, patch, scaling (qua MIG)</td><td>Lift-and-shift, phần mềm cần OS/kernel cụ thể, license theo máy, GPU tùy chỉnh</td><td>Muốn giảm vận hành tối đa</td></tr>
+<tr><td>GKE Standard</td><td>Node pool, cấu hình node (Google quản control plane)</td><td>Cần kiểm soát node (machine type đặc biệt, DaemonSet đặc thù, GPU/TPU tùy chỉnh)</td><td>Team nhỏ, không có kỹ năng Kubernetes</td></tr>
+<tr><td>GKE Autopilot</td><td>Chỉ workload (Pod); Google quản node, trả theo resource request của Pod</td><td>Muốn API Kubernetes, ít vận hành, bảo mật mặc định chặt</td><td>Workload cần quyền privileged/sửa node</td></tr>
+<tr><td>Cloud Run (service, job, worker pool)</td><td>Container image</td><td>HTTP/gRPC stateless, event-driven, batch job; scale to zero</td><td>Cần GPU/hạ tầng tùy biến sâu, protocol không phải HTTP cho service, tiến trình chạy rất lâu cần trạng thái cục bộ</td></tr>
+<tr><td>Cloud Run functions</td><td>Một hàm (source code)</td><td>Glue code nhỏ theo sự kiện (file mới, message Pub/Sub, webhook)</td><td>Ứng dụng nhiều endpoint, logic lớn</td></tr>
+<tr><td>Google Cloud VMware Engine</td><td>VM vSphere (Google quản hạ tầng VMware)</td><td>Chuyển nhanh môi trường VMware giữ nguyên công cụ</td><td>Ứng dụng mới cloud-native</td></tr>
+<tr><td>Bare Metal Solution</td><td>Máy chủ vật lý</td><td>Oracle/workload cần bare metal, license gắn phần cứng</td><td>Workload thông thường</td></tr></tbody></table></div>
+<p>Cloud Run functions là tên hiện tại của Cloud Functions (thế hệ 2), chạy trên hạ tầng Cloud Run. App Engine vẫn tồn tại nhưng đề mới thiên về Cloud Run cho ứng dụng serverless container.</p>
+<div class="flow"><div class="node">Có cần kiểm soát OS/kernel, license theo máy?</div>
+<div class="arrow">↓ Có → Compute Engine (MIG). Không ↓</div>
+<div class="node">Container HTTP/event stateless, muốn scale to zero?</div>
+<div class="arrow">↓ Có → Cloud Run. Không / cần Kubernetes API ↓</div>
+<div class="node">Cần tùy biến node?</div>
+<div class="arrow">↓ Có → GKE Standard. Không → GKE Autopilot</div></div>
+<p><strong>So với AWS</strong>: Cloud Run ≈ App Runner/Fargate nhưng scale to zero theo request; Autopilot ≈ EKS Auto Mode; Cloud Run functions ≈ Lambda.</p>
+</div>
+</details>
+<details class="topic" data-track="Compute Engine: machine type, Spot, MIG &amp; patch">
+<summary><span class="t-title">Compute Engine: machine type, Spot, MIG &amp; patch</span></summary>
+<div class="body">
+<h3>Chọn machine</h3>
+<ul><li>Họ máy: general-purpose (E2 tiết kiệm, N2/N4, C3/C4 hiệu năng cao), compute-optimized (H-series cho HPC), memory-optimized (M-series cho SAP HANA, in-memory DB), accelerator-optimized (A-series GPU cho AI, G-series GPU cho inference/đồ họa).</li>
+<li><strong>Custom machine type</strong>: chọn số vCPU và RAM tùy ý (trên các họ hỗ trợ) khi kích cỡ chuẩn lãng phí; extended memory khi cần nhiều RAM trên mỗi vCPU.</li>
+<li><strong>Sole-tenant node</strong>: phần cứng riêng cho tuân thủ hoặc BYOL theo core vật lý.</li>
+<li>Rightsizing recommendation (Recommender) dựa trên dữ liệu sử dụng thực tế.</li></ul>
+<h3>Spot vs standard (compute volatility)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard VM</th><th scope="col">Spot VM</th></tr></thead><tbody><tr><td>Giá</td><td>On-demand, áp được CUD và SUD</td><td>Giảm tới 91% so với on-demand; không áp được flexible CUD</td></tr>
+<tr><td>Gián đoạn</td><td>Không; live migration khi bảo trì host</td><td>Có thể bị thu hồi bất cứ lúc nào; thông báo 0 hoặc 120 giây (cấu hình khi tạo); không live migrate</td></tr>
+<tr><td>Thời gian chạy tối đa</td><td>Không giới hạn</td><td>Không giới hạn (preemptible VM cũ giới hạn 24 giờ)</td></tr>
+<tr><td>SLA</td><td>Có</td><td>Không có SLA</td></tr>
+<tr><td>Dùng cho</td><td>Production, stateful</td><td>Batch, CI, rendering, simulation, training có checkpoint, node pool GKE phụ</td></tr></tbody></table></div>
+<h3>Managed instance group (MIG)</h3>
+<ul><li>Instance template (bất biến) → MIG zonal hoặc <strong>regional</strong> (trải nhiều zone).</li>
+<li>Autohealing bằng health check; autoscaling theo CPU, LB utilization, metric Cloud Monitoring, schedule; predictive autoscaling cho tải có chu kỳ.</li>
+<li>Rolling update/canary: đổi template cho một phần instance, <code>maxSurge</code>/<code>maxUnavailable</code>; stateful MIG giữ disk/IP cho workload stateful.</li>
+<li>Kết hợp Spot và standard: hai MIG (hoặc instance flexibility) sau cùng LB để giảm chi phí mà vẫn có nền ổn định.</li></ul>
+<h3>Cấu hình &amp; patch</h3>
+<ul><li><strong>VM Manager</strong>: OS patch management (lịch patch, báo cáo tuân thủ), OS inventory, OS policy.</li>
+<li>Golden image: build image bằng pipeline (Packer/Cloud Build), image family để MIG luôn lấy bản mới nhất; immutable infrastructure thay vì patch tại chỗ.</li>
+<li>OS Login (gắn SSH với IAM) và IAP TCP forwarding thay cho SSH key và IP public.</li></ul>
+<pre><code class="language-bash">gcloud compute instance-templates create web-v2 \
+  --machine-type=n4-standard-4 --image-family=web-golden --image-project=img-prj \
+  --no-address --shielded-secure-boot
+gcloud compute instance-groups managed rolling-action start-update web-mig \
+  --region=asia-southeast1 --version=template=web-v1 \
+  --canary-version=template=web-v2,target-size=10%</code></pre>
+</div>
+</details>
+<details class="topic" data-track="GKE: cluster, mạng &amp; vận hành">
+<summary><span class="t-title">GKE: cluster, mạng &amp; vận hành</span></summary>
+<div class="body">
+<h3>Thiết kế cluster</h3>
+<ul><li><strong>Regional cluster</strong> cho production (control plane nhiều zone); zonal cho dev/test.</li>
+<li><strong>Release channel</strong> (Rapid/Regular/Stable/Extended) + maintenance window/exclusion để kiểm soát nâng cấp; surge hoặc blue-green node pool upgrade.</li>
+<li>Từ 09/2025 GKE là một offering duy nhất (không còn tier Standard/Enterprise); các tính năng trước đây thuộc GKE Enterprise (fleet, Config Sync, Policy Controller, Cloud Service Mesh...) dùng cùng GKE hoặc là sản phẩm riêng. Chế độ cluster vẫn là Autopilot hoặc Standard.</li></ul>
+<h3>Mạng container</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa thiết kế</th></tr></thead><tbody><tr><td>VPC-native cluster (alias IP)</td><td>Pod lấy IP từ secondary range của subnet → định tuyến trực tiếp trong VPC, tới on-prem qua Interconnect. Phải quy hoạch dải pod/service đủ lớn, không trùng on-prem.</td></tr>
+<tr><td>Private nodes / control plane endpoint riêng</td><td>Node không có IP public; egress Internet qua Cloud NAT.</td></tr>
+<tr><td>Gateway API / Ingress</td><td>Tạo Google Cloud Load Balancer (external/internal Application LB); container-native load balancing qua NEG trỏ thẳng tới Pod.</td></tr>
+<tr><td>Multi-cluster Gateway</td><td>Một LB phân traffic tới nhiều cluster ở nhiều region (fleet).</td></tr>
+<tr><td>Network policy</td><td>Giới hạn traffic Pod-Pod (GKE Dataplane V2).</td></tr>
+<tr><td>Shared VPC</td><td>Cluster ở service project dùng subnet của host project do team mạng quản lý.</td></tr></tbody></table></div>
+<h3>Bảo mật &amp; quản lý nhiều cluster</h3>
+<ul><li><strong>Workload Identity Federation for GKE</strong>: Pod dùng Kubernetes service account được ánh xạ quyền IAM, không cần key JSON.</li>
+<li>Binary Authorization: chỉ cho deploy image đã ký/được attest.</li>
+<li><strong>Fleet</strong>: nhóm cluster (GKE, cluster on-prem Google Distributed Cloud, cluster attached ở cloud khác) để quản lý chung: Config Sync (GitOps), Policy Controller (policy-as-code), Cloud Service Mesh (mTLS, traffic management).</li>
+<li>Chi phí: Spot node pool cho workload chịu gián đoạn, cluster autoscaler, Autopilot tránh trả tiền node trống.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Serverless: Cloud Run &amp; networking">
+<summary><span class="t-title">Serverless: Cloud Run &amp; networking</span></summary>
+<div class="body">
+<h3>Mô hình Cloud Run</h3>
+<ul><li><strong>Service</strong>: nhận request HTTP/gRPC/WebSocket, autoscale theo request và concurrency (nhiều request đồng thời trên một instance), scale to zero; min instances để tránh cold start.</li>
+<li><strong>Job</strong>: chạy đến khi xong (batch, migration dữ liệu), song song nhiều task.</li>
+<li><strong>Worker pool</strong>: workload nền không nhận request (ví dụ consumer kéo message).</li>
+<li>Revision bất biến; <strong>traffic splitting</strong> theo phần trăm giữa revision và tag URL để test → canary/rollback tức thì.</li>
+<li>GPU cho Cloud Run hỗ trợ inference model nhỏ/vừa serverless.</li></ul>
+<h3>Networking cho serverless</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Cách làm</th></tr></thead><tbody><tr><td>Cloud Run gọi tài nguyên IP nội bộ (Memorystore, VM, Cloud SQL private IP, on-prem qua Interconnect)</td><td><strong>Direct VPC egress</strong> (khuyến nghị: không cần connector, chi phí chỉ egress, latency thấp, tag/firewall theo service) hoặc Serverless VPC Access connector (cũ hơn, có VM connector tính phí)</td></tr>
+<tr><td>Chỉ cho phép gọi từ VPC/nội bộ</td><td>Ingress setting <code>internal</code> hoặc <code>internal-and-cloud-load-balancing</code>; internal Application LB với serverless NEG</td></tr>
+<tr><td>Public có WAF, CDN, custom domain, multi-region</td><td>Global external Application LB + serverless NEG + Cloud Armor + Cloud CDN</td></tr>
+<tr><td>Chỉ người dùng nội bộ đã xác thực</td><td>IAP trên LB, hoặc yêu cầu IAM invoker</td></tr>
+<tr><td>Egress IP cố định cho đối tác whitelist</td><td>Direct VPC egress (route all traffic) + Cloud NAT với IP tĩnh</td></tr></tbody></table></div>
+<p>Direct VPC egress dùng nhiều IP trong subnet hơn và scale từ 0 chậm hơn connector một chút: cần subnet đủ lớn.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Job render/simulation chịu gián đoạn, có checkpoint, cần rẻ nhất</td><td>Spot VM (MIG hoặc GKE Spot node pool)</td><td>Giảm tới 91%. Bẫy: CUD (cam kết 1–3 năm cho tải biến động) hoặc Spot cho database production.</td></tr>
+<tr><td>Ứng dụng cần 6 vCPU và 40 GB RAM, size chuẩn gần nhất lãng phí</td><td>Custom machine type</td><td>Trả đúng nhu cầu. Bẫy: chọn size lớn hơn kế tiếp.</td></tr>
+<tr><td>Container HTTP stateless, tải thất thường, muốn trả 0 khi không có request</td><td>Cloud Run service</td><td>Scale to zero. Bẫy: GKE Standard với node luôn chạy.</td></tr>
+<tr><td>Cloud Run cần gọi Memorystore private IP, chi phí và latency thấp</td><td>Direct VPC egress</td><td>Không connector, chi phí chỉ egress. Bẫy: mở IP public cho Redis.</td></tr>
+<tr><td>Pod trên GKE cần đọc BigQuery, chính sách cấm service account key</td><td>Workload Identity Federation for GKE</td><td>Credential ngắn hạn, không key. Bẫy: mount key JSON vào Secret.</td></tr>
+<tr><td>Muốn Kubernetes nhưng không muốn quản node, trả theo Pod</td><td>GKE Autopilot</td><td>Google quản node. Bẫy: GKE Standard + cluster autoscaler (vẫn quản node).</td></tr>
+<tr><td>Patch OS định kỳ cho 2.000 VM, cần báo cáo tuân thủ</td><td>VM Manager OS patch management</td><td>Lịch patch tập trung. Bẫy: script cron trên từng VM.</td></tr>
+<tr><td>Triển khai phiên bản VM mới cho 10% instance trước</td><td>MIG rolling update với canary version</td><td>Rollout có kiểm soát, rollback bằng template cũ. Bẫy: tạo MIG mới và đổi DNS thủ công.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compute-platforms" class="exam-tips"><h3 id="exam-tips-compute-platforms">Tóm tắt</h3><div class="body">
+<ul><li>Compute Engine (kiểm soát OS) → GKE Standard (tùy biến node) → Autopilot (chỉ Pod) → Cloud Run (container, scale to zero) → Cloud Run functions (hàm theo sự kiện).</li>
+<li>Spot VM: tới 91% rẻ hơn, thông báo 0/120 giây, không SLA, không giới hạn 24 giờ như preemptible cũ.</li>
+<li>Regional MIG: autohealing, autoscaling, rolling/canary update bằng instance template; VM Manager cho patch.</li>
+<li>GKE: regional cluster, VPC-native, private nodes + Cloud NAT, Workload Identity Federation, fleet + Config Sync/Policy Controller; từ 09/2025 không còn tier Enterprise.</li>
+<li>Cloud Run: Direct VPC egress (khuyến nghị) thay connector; ingress internal; global LB + serverless NEG cho WAF/CDN/multi-region.</li></ul>
+</div></aside>

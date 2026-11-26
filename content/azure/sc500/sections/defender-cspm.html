@@ -1,0 +1,108 @@
+<details class="topic" data-track="Foundational CSPM vs Defender CSPM">
+<summary><span class="t-title">Foundational CSPM vs Defender CSPM</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Năng lực</th><th scope="col">Foundational CSPM (miễn phí)</th><th scope="col">Defender CSPM (trả phí)</th></tr></thead><tbody>
+<tr><td>Recommendation theo MCSB, secure score, asset inventory</td><td>Có</td><td>Có</td></tr>
+<tr><td>Multicloud (AWS, GCP) recommendation cơ bản</td><td>Có</td><td>Có</td></tr>
+<tr><td><strong>Attack path analysis</strong>, <strong>cloud security explorer</strong> (security graph)</td><td>—</td><td>Có</td></tr>
+<tr><td>Agentless scanning VM, container posture, secret scanning</td><td>—</td><td>Có</td></tr>
+<tr><td>Data-aware security posture (sensitive data discovery)</td><td>—</td><td>Có</td></tr>
+<tr><td>AI security posture management</td><td>—</td><td>Có</td></tr>
+<tr><td>Permissions management (CIEM), code-to-cloud mapping, governance rules nâng cao</td><td>—</td><td>Có</td></tr>
+<tr><td>Critical assets protection, risk prioritization</td><td>—</td><td>Có</td></tr></tbody></table></div>
+<h3>Xác định và xử lý rủi ro</h3>
+<ul><li><strong>Secure score</strong>: tỷ lệ control đạt; mỗi security control gồm nhiều recommendation, chỉ được điểm khi mọi resource healthy.</li>
+<li><strong>Risk-based recommendation</strong> (Defender CSPM): ưu tiên theo khả năng khai thác, exposure Internet, dữ liệu nhạy cảm, critical asset.</li>
+<li><strong>Attack path</strong>: chuỗi từ entry point (VM lộ Internet có CVE) → lateral movement (managed identity có quyền) → target (storage chứa dữ liệu nhạy cảm).</li>
+<li><strong>Cloud security explorer</strong>: query đồ thị (ví dụ "VM lộ Internet có lỗ hổng high và có quyền đọc Key Vault").</li>
+<li><strong>Inventory</strong>: lọc resource theo plan, recommendation, tag; export bằng Azure Resource Graph.</li>
+<li>Governance rules: gán owner + due date tự động cho recommendation; email nhắc.</li></ul>
+<pre><code class="language-text">// Azure Resource Graph: recommendation unhealthy theo severity
+securityresources
+| where type == "microsoft.security/assessments"
+| where properties.status.code == "Unhealthy"
+| summarize count() by tostring(properties.metadata.severity), tostring(properties.displayName)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Đánh giá compliance theo framework">
+<summary><span class="t-title">Đánh giá compliance theo framework</span></summary>
+<div class="body">
+<ul><li>Dashboard <strong>Regulatory compliance</strong>: MCSB mặc định; thêm standard (PCI DSS 4.0, ISO 27001, NIST 800-53, CIS benchmark, SOC 2, HIPAA…) cho Azure subscription, AWS account, GCP project.</li>
+<li>Mỗi control map tới assessment tự động; có control cần manual attestation.</li>
+<li>Download compliance report; audit report của Microsoft (Service Trust Portal) cho phần trách nhiệm của Microsoft.</li>
+<li>Custom standard (gom recommendation built-in/custom); custom recommendation bằng KQL cho đa cloud.</li>
+<li>Continuous export compliance và recommendation sang Log Analytics/Event Hubs để báo cáo lịch sử.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Workload protection plans">
+<summary><span class="t-title">Workload protection plans</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Plan</th><th scope="col">Bảo vệ chính</th></tr></thead><tbody>
+<tr><td>Defender for Servers (P1/P2)</td><td>EDR qua MDE, MDVM, agentless scanning, JIT, FIM</td></tr>
+<tr><td>Defender for Storage</td><td>Activity monitoring, malware scanning, sensitive data threat detection</td></tr>
+<tr><td>Defender for Databases</td><td>Azure SQL, SQL on machines, OSS relational, Cosmos DB</td></tr>
+<tr><td>Defender for Containers</td><td>Runtime, VA image, K8s posture, gating</td></tr>
+<tr><td>Defender for App Service</td><td>Tấn công nhắm vào web app, dangling DNS</td></tr>
+<tr><td>Defender for Key Vault</td><td>Truy cập vault bất thường</td></tr>
+<tr><td>Defender for Resource Manager</td><td>Thao tác control plane đáng ngờ (công cụ tấn công, permission bất thường)</td></tr>
+<tr><td>Defender for APIs</td><td>API trên APIM: posture + runtime anomaly</td></tr>
+<tr><td>Defender for AI Services</td><td>Jailbreak, data leakage với model Azure OpenAI/Foundry</td></tr></tbody></table></div>
+<ul><li>Bật ở subscription (hoặc connector AWS/GCP); một số plan override theo resource. Cần role Security Admin/Owner để bật.</li>
+<li>Alert hợp nhất vào Microsoft Defender XDR (incident), stream sang Sentinel bằng tenant-based Defender for Cloud connector hoặc XDR connector.</li>
+<li>Auto provisioning/settings &amp; monitoring: AMA/MDE/Defender sensor, vulnerability assessment.</li></ul>
+<pre><code class="language-bash">az security pricing list -o table
+az security pricing create -n KeyVaults --tier Standard
+az security pricing create -n Arm --tier Standard
+az security pricing create -n Api --tier Standard</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Kết nối AWS và GCP, cấu hình Defender Vulnerability Management">
+<summary><span class="t-title">Kết nối AWS và GCP, cấu hình Defender Vulnerability Management</span></summary>
+<div class="body">
+<h3>Multicloud connector</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cloud</th><th scope="col">Cách onboard</th><th scope="col">Phạm vi</th></tr></thead><tbody>
+<tr><td>AWS</td><td>Tạo connector trong Defender for Cloud → chạy CloudFormation template tạo IAM role (OIDC trust, không lưu access key)</td><td>Single account hoặc management account (organization), tự onboard account mới</td></tr>
+<tr><td>GCP</td><td>Connector → chạy script Cloud Shell/Terraform tạo workload identity pool + service account</td><td>Single project hoặc organization</td></tr>
+<tr><td>On-prem/khác</td><td>Azure Arc (server, Kubernetes, SQL)</td><td>Từng máy/cluster</td></tr></tbody></table></div>
+<ul><li>Chọn plan cho connector: CSPM (foundational/Defender CSPM), Servers (EC2/Compute Engine — auto-provision Arc + MDE), Containers (EKS/GKE), Databases (RDS).</li>
+<li>Standard compliance dành riêng: AWS Foundational Security Best Practices, CIS AWS/GCP.</li>
+<li>So với AWS/GCP: Defender for Cloud ≈ AWS Security Hub + GuardDuty + Inspector; Security Command Center của Google Cloud.</li></ul>
+<h3>Microsoft Defender Vulnerability Management (MDVM) cho Azure VM</h3>
+<ul><li>Defender for Servers dùng MDVM làm giải pháp vulnerability assessment tích hợp (sensor MDE) và/hoặc agentless scanning.</li>
+<li>Cài đặt: Environment settings → Defender plans → Servers → Settings → <strong>Vulnerability assessment for machines</strong> = Microsoft Defender Vulnerability Management; bật Agentless scanning for machines.</li>
+<li>Kết quả: recommendation "Machines should have vulnerability findings resolved", software inventory, CVE theo VM; MDVM premium (P2) thêm security baseline assessment, browser extension, blocking vulnerable app.</li>
+<li>Remediation: Azure Update Manager, Intune; disable finding theo rule (CVE/severity) khi chấp nhận rủi ro.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Defender External Attack Surface Management (EASM)">
+<summary><span class="t-title">Defender External Attack Surface Management (EASM)</span></summary>
+<div class="body">
+<ul><li>Tạo resource <strong>Defender EASM</strong> trong Azure; nhập <strong>discovery seed</strong> (domain, IP block, host, email contact, ASN) hoặc chọn tổ chức từ danh sách dựng sẵn.</li>
+<li>Microsoft crawl Internet, xây <strong>inventory</strong> tài sản public: domain, host, page, SSL certificate, IP, ASN, WHOIS — trạng thái Approved inventory / Candidate / Dependency / Monitor only / Requires investigation.</li>
+<li><strong>Attack surface insights</strong>: CVE theo công nghệ phát hiện, certificate hết hạn, port nhạy cảm mở (RDP, SMB, DB), domain sắp hết hạn, công nghệ lỗi thời.</li>
+<li>Phát hiện "shadow IT" (tài sản chưa biết), tài sản ở cloud khác/on-prem — không cần agent.</li>
+<li>Tích hợp: data connection tới Log Analytics/Azure Data Explorer; Security Copilot plugin; Defender CSPM dùng thông tin internet exposure.</li></ul>
+<div class="flow flow-h"><div class="node">Seeds</div><div class="arrow">→</div><div class="node">Discovery (recursive)</div><div class="arrow">→</div><div class="node">Inventory (approve)</div><div class="arrow">→</div><div class="node">Insights/CVE</div><div class="arrow">→</div><div class="node">Remediate + giám sát liên tục</div></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Tìm chuỗi tấn công từ VM lộ Internet tới storage chứa PII</td><td>Defender CSPM attack path analysis</td><td>Foundational CSPM không có attack path.</td></tr>
+<tr><td>Truy vấn "container có CVE critical và chạy với identity có quyền ghi subscription"</td><td>Cloud security explorer (Defender CSPM)</td><td>Secure score không hỗ trợ truy vấn đồ thị.</td></tr>
+<tr><td>Báo cáo tuân thủ CIS cho AWS account</td><td>AWS connector + thêm standard CIS AWS trong Regulatory compliance</td><td>Security Hub không đưa vào dashboard Defender.</td></tr>
+<tr><td>Onboard 200 AWS account, tự động thêm account mới</td><td>Connector ở management account (organization) qua CloudFormation StackSet</td><td>Tạo connector từng account tốn công và bỏ sót account mới.</td></tr>
+<tr><td>Phát hiện domain và IP công khai mà IT không biết</td><td>Defender EASM với discovery seed</td><td>Inventory của Defender for Cloud chỉ thấy resource đã kết nối.</td></tr>
+<tr><td>Giao recommendation cho đúng owner kèm hạn chót</td><td>Governance rules</td><td>Workflow automation chỉ phản ứng sự kiện, không theo dõi due date.</td></tr>
+<tr><td>Chọn giải pháp quét lỗ hổng tích hợp cho VM Azure</td><td>Microsoft Defender Vulnerability Management (+ agentless scanning)</td><td>Qualys tích hợp cũ đã ngừng; tự cài scanner bên thứ ba khó quản lý.</td></tr>
+<tr><td>Phát hiện thao tác ARM đáng ngờ (công cụ như MicroBurst) trên subscription</td><td>Defender for Resource Manager</td><td>Defender for Servers chỉ nhìn trong VM.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Foundational CSPM miễn phí (MCSB, secure score); Defender CSPM: attack path, explorer, agentless, data/AI posture, CIEM.</li>
+<li>Regulatory compliance: thêm standard, custom standard, continuous export.</li>
+<li>Workload plans: Servers, Storage, Databases, Containers, App Service, Key Vault, ARM, APIs, AI Services.</li>
+<li>AWS: CloudFormation + IAM role OIDC, org-level; GCP: workload identity pool; on-prem: Arc.</li>
+<li>MDVM là VA tích hợp; bật agentless scanning; P2 có MDVM premium.</li>
+<li>EASM: seed → discovery → inventory → insights; thấy shadow IT không cần agent.</li></ul></aside>

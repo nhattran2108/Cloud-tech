@@ -1,0 +1,233 @@
+<details class="topic" data-track="Cấu trúc ARM template">
+<summary><span class="t-title">Cấu trúc ARM template</span></summary>
+<div class="body">
+<p>Azure Resource Manager (ARM) là lớp control plane mọi công cụ đều gọi (portal, CLI, PowerShell, SDK). ARM template là file JSON <strong>declarative</strong>, idempotent: deploy lại cùng template cho cùng kết quả.</p>
+<pre><code class="language-json">{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "storageName": { "type": "string", "minLength": 3, "maxLength": 24 },
+    "location":    { "type": "string", "defaultValue": "[resourceGroup().location]" },
+    "skuName":     { "type": "string", "defaultValue": "Standard_LRS",
+                     "allowedValues": [ "Standard_LRS", "Standard_ZRS", "Standard_GRS" ] },
+    "adminPassword": { "type": "securestring" }
+  },
+  "variables": {
+    "containerName": "reports",
+    "fullName": "[toLower(concat(parameters('storageName'), uniqueString(resourceGroup().id)))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[variables('fullName')]",
+      "location": "[parameters('location')]",
+      "sku": { "name": "[parameters('skuName')]" },
+      "kind": "StorageV2",
+      "properties": { "minimumTlsVersion": "TLS1_2", "allowBlobPublicAccess": false }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/default/{1}', variables('fullName'), variables('containerName'))]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts', variables('fullName'))]" ]
+    }
+  ],
+  "outputs": {
+    "blobEndpoint": { "type": "string",
+      "value": "[reference(variables('fullName')).primaryEndpoints.blob]" }
+  }
+}</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phần</th><th scope="col">Bắt buộc</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td><code>$schema</code>, <code>contentVersion</code></td><td>Có</td><td>Phiên bản ngôn ngữ template; version của template do bạn đặt</td></tr>
+<tr><td><code>parameters</code></td><td>Không</td><td>Giá trị truyền vào lúc deploy: type (string, securestring, int, bool, object, secureObject, array), defaultValue, allowedValues, min/max</td></tr>
+<tr><td><code>variables</code></td><td>Không</td><td>Giá trị tính toán dùng lại</td></tr>
+<tr><td><code>functions</code></td><td>Không</td><td>User-defined function</td></tr>
+<tr><td><code>resources</code></td><td><strong>Có</strong></td><td>Danh sách resource: type, apiVersion, name, location, properties, dependsOn, condition, copy</td></tr>
+<tr><td><code>outputs</code></td><td>Không</td><td>Giá trị trả về sau deploy</td></tr></tbody></table></div>
+<h3>Hàm hay gặp</h3>
+<ul><li><code>resourceGroup().location</code>, <code>subscription().subscriptionId</code>, <code>uniqueString()</code>, <code>concat()</code>, <code>format()</code>, <code>toLower()</code>.</li>
+<li><code>resourceId()</code> lấy ID; <code>reference()</code> đọc thuộc tính runtime (tạo phụ thuộc ngầm); <code>listKeys()</code> đọc key.</li>
+<li><code>copy</code> để tạo nhiều bản (<code>copyIndex()</code>); <code>condition</code> để deploy có điều kiện.</li>
+<li><code>dependsOn</code> quyết định thứ tự; resource không phụ thuộc được deploy song song.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Bicep">
+<summary><span class="t-title">Bicep</span></summary>
+<div class="body">
+<p>Bicep là DSL gọn hơn, biên dịch (transpile) sang ARM JSON; hỗ trợ mọi resource type/API version ngay khi ARM hỗ trợ; không cần quản lý state (khác Terraform).</p>
+<pre><code class="language-text">@minLength(3)
+@maxLength(11)
+param storagePrefix string
+param location string = resourceGroup().location
+@allowed([ 'Standard_LRS', 'Standard_ZRS', 'Standard_GRS' ])
+param skuName string = 'Standard_LRS'
+@secure()
+param adminPassword string
+
+var storageName = toLower('${storagePrefix}${uniqueString(resourceGroup().id)}')
+
+resource sa 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: storageName
+  location: location
+  sku: { name: skuName }
+  kind: 'StorageV2'
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    allowBlobPublicAccess: false
+  }
+}
+
+resource blobSvc 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: sa
+  name: 'default'
+}
+
+resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = [for name in [ 'reports', 'logs' ]: {
+  parent: blobSvc
+  name: name
+}]
+
+// Tham chiếu resource có sẵn
+resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' existing = {
+  name: 'vnet-hub'
+  scope: resourceGroup('rg-net')
+}
+
+module web './modules/webapp.bicep' = if (skuName != 'Standard_LRS') {
+  name: 'webDeploy'
+  params: { location: location }
+}
+
+output blobEndpoint string = sa.properties.primaryEndpoints.blob</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">ARM JSON</th><th scope="col">Bicep</th></tr></thead><tbody><tr><td><code>"parameters": {...}</code></td><td><code>param name type = default</code> + decorator <code>@allowed</code>, <code>@secure()</code>, <code>@minLength</code></td></tr>
+<tr><td><code>"variables"</code></td><td><code>var</code></td></tr>
+<tr><td><code>dependsOn</code> thủ công</td><td>Phụ thuộc ngầm khi tham chiếu symbolic name (<code>sa.id</code>, <code>parent: sa</code>); <code>dependsOn</code> chỉ khi cần</td></tr>
+<tr><td><code>copy</code></td><td>Vòng lặp <code>[for x in list: {...}]</code></td></tr>
+<tr><td><code>condition</code></td><td><code>if (expr)</code></td></tr>
+<tr><td>Linked/nested template</td><td><code>module</code></td></tr>
+<tr><td><code>[concat(a, b)]</code></td><td>String interpolation <code>'${a}${b}'</code></td></tr>
+<tr><td><code>reference()</code>/<code>resourceId()</code></td><td><code>sa.properties.x</code> / <code>sa.id</code>; <code>existing</code> cho resource có sẵn</td></tr></tbody></table></div>
+<ul><li><code>targetScope = 'subscription'</code> (hoặc <code>managementGroup</code>, <code>tenant</code>) để deploy resource group, policy, role assignment ở scope cao.</li>
+<li>Parameter file: <code>.bicepparam</code> (<code>using './main.bicep'</code> rồi <code>param x = ...</code>) hoặc JSON parameters file.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Sửa template có sẵn: đọc hiểu và chỉnh">
+<summary><span class="t-title">Sửa template có sẵn: đọc hiểu và chỉnh</span></summary>
+<div class="body">
+<h3>Đọc đề kiểu "template này tạo gì?"</h3>
+<ol><li>Xem <code>resources[].type</code> → loại resource; <code>name</code> có thể là biểu thức — tính ra giá trị thật.</li>
+<li>Xem <code>location</code>: mặc định thường là <code>resourceGroup().location</code> (vị trí RG, không phải vị trí người deploy).</li>
+<li><code>copy.count</code> / vòng <code>for</code> → số bản tạo ra; <code>copyIndex(1)</code> bắt đầu từ 1.</li>
+<li><code>condition</code>/<code>if</code> → resource có được tạo không với tham số đã cho.</li>
+<li><code>allowedValues</code> → giá trị ngoài danh sách làm deploy thất bại ngay ở bước validate.</li>
+<li><code>dependsOn</code>/tham chiếu → thứ tự tạo.</li></ol>
+<h3>Ví dụ sửa thường gặp</h3>
+<pre><code class="language-json">"parameters": {
+  "vmCount": { "type": "int", "defaultValue": 2, "minValue": 1, "maxValue": 5 },
+  "vmSize":  { "type": "string", "defaultValue": "Standard_D2s_v5",
+               "allowedValues": [ "Standard_B2s", "Standard_D2s_v5", "Standard_D4s_v5" ] }
+},
+"resources": [
+  {
+    "type": "Microsoft.Network/networkInterfaces",
+    "apiVersion": "2024-05-01",
+    "name": "[format('nic-web-{0}', copyIndex(1))]",
+    "location": "[resourceGroup().location]",
+    "copy": { "name": "nicLoop", "count": "[parameters('vmCount')]" },
+    "properties": { "ipConfigurations": [ { "name": "ipconfig1", "properties": {
+      "subnet": { "id": "[resourceId('rg-net', 'Microsoft.Network/virtualNetworks/subnets', 'vnet-hub', 'snet-web')]" },
+      "privateIPAllocationMethod": "Dynamic" } } ] }
+  }
+]</code></pre>
+<ul><li>Thêm SKU cho phép → sửa <code>allowedValues</code>; đổi mặc định → <code>defaultValue</code>; thêm tag → thuộc tính <code>tags</code> trên resource.</li>
+<li>Secret: dùng <code>securestring</code>/<code>@secure()</code> và tham chiếu <strong>Key Vault</strong> trong parameter file (Key Vault phải bật <em>Azure Resource Manager for template deployment</em>), không hardcode.</li></ul>
+<pre><code class="language-json">{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "adminPassword": {
+      "reference": {
+        "keyVault": { "id": "/subscriptions/&lt;sub&gt;/resourceGroups/rg-sec/providers/Microsoft.KeyVault/vaults/kv-contoso" },
+        "secretName": "vmAdminPassword"
+      }
+    }
+  }
+}</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Deploy: scope, mode, what-if">
+<summary><span class="t-title">Deploy: scope, mode, what-if</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Scope</th><th scope="col">CLI</th><th scope="col">PowerShell</th><th scope="col">Ví dụ resource</th></tr></thead><tbody><tr><td>Resource group</td><td><code>az deployment group create</code></td><td><code>New-AzResourceGroupDeployment</code></td><td>VM, VNet, storage</td></tr>
+<tr><td>Subscription</td><td><code>az deployment sub create</code></td><td><code>New-AzSubscriptionDeployment</code></td><td>Resource group, policy assignment, budget</td></tr>
+<tr><td>Management group</td><td><code>az deployment mg create</code></td><td><code>New-AzManagementGroupDeployment</code></td><td>Policy definition, role assignment</td></tr>
+<tr><td>Tenant</td><td><code>az deployment tenant create</code></td><td><code>New-AzTenantDeployment</code></td><td>Management group</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode (scope RG)</th><th scope="col">Hành vi</th></tr></thead><tbody><tr><td><strong>Incremental</strong> (mặc định)</td><td>Thêm/cập nhật resource trong template; <strong>giữ nguyên</strong> resource có trong RG nhưng không có trong template</td></tr>
+<tr><td><strong>Complete</strong></td><td><strong>Xóa</strong> resource trong RG không có trong template (nguy hiểm). Microsoft khuyến nghị dùng <em>deployment stacks</em> thay cho complete mode</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Validate + xem trước thay đổi
+az deployment group validate -g rg-web --template-file main.bicep --parameters storagePrefix=web
+az deployment group what-if -g rg-web --template-file main.bicep --parameters @main.parameters.json
+
+# Deploy (Bicep được CLI tự biên dịch)
+az deployment group create -g rg-web --name deploy-2026-11 \
+  --template-file main.bicep --parameters main.bicepparam
+az deployment group create -g rg-web --template-uri https://raw.example.com/azuredeploy.json \
+  --parameters storageName=stweb skuName=Standard_ZRS --mode Incremental
+
+# Subscription scope: tạo RG
+az deployment sub create --location southeastasia --template-file rg.bicep
+
+# PowerShell
+New-AzResourceGroupDeployment -ResourceGroupName rg-web -TemplateFile ./main.bicep -storagePrefix web -WhatIf</code></pre>
+<ul><li>Deployment history lưu tối đa 800 deployment mỗi RG (tự xóa cũ). Tên deployment trùng → ghi đè bản ghi history.</li>
+<li>Lỗi phổ biến: tên storage account đã tồn tại toàn cầu, quota vCPU, SKU không có ở region, resource provider chưa register, policy Deny.</li>
+<li><strong>Template spec</strong>: lưu template như resource Azure, chia sẻ bằng RBAC, có version. <strong>Deployment stacks</strong>: quản lý nhóm resource như một đơn vị, có <em>deny settings</em> chống sửa/xóa ngoài stack.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Export template và chuyển ARM sang Bicep">
+<summary><span class="t-title">Export template và chuyển ARM sang Bicep</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách export</th><th scope="col">Nguồn</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Resource group / resource &gt; <strong>Export template</strong></td><td>Trạng thái <em>hiện tại</em> của resource</td><td>Snapshot; nhiều giá trị hardcode, có thể thiếu resource type không hỗ trợ export; tối đa 200 resource mỗi lần; xuất được dạng ARM JSON hoặc Bicep (portal)</td></tr>
+<tr><td>Deployment history &gt; deployment &gt; <strong>Template</strong></td><td>Template <em>đã dùng</em> để deploy</td><td>Giữ parameter, biểu thức gốc; không phản ánh thay đổi thủ công sau đó</td></tr>
+<tr><td>Màn hình tạo resource &gt; <strong>Download a template for automation</strong></td><td>Cấu hình đang nhập trên portal</td><td>Lấy template trước khi tạo</td></tr></tbody></table></div>
+<pre><code class="language-bash">az group export --name rg-web &gt; rg-web.json
+az deployment group export --resource-group rg-web --name deploy-2026-11 &gt; deployed.json
+
+# ARM JSON → Bicep (best effort; cần rà soát lại)
+az bicep decompile --file rg-web.json          # tạo rg-web.bicep
+# Bicep → ARM JSON
+az bicep build --file main.bicep                # tạo main.json
+az bicep install &amp;&amp; az bicep upgrade
+
+# PowerShell
+Export-AzResourceGroup -ResourceGroupName rg-web -Path ./rg-web.json</code></pre>
+<ul><li>Decompile không đảm bảo hoàn hảo: có thể sinh cảnh báo, tên symbolic xấu, cần sửa tay. Không có "chuyển ngược tự động 100%".</li>
+<li>VS Code + Bicep extension: IntelliSense, <em>Paste JSON as Bicep</em>, visualizer.</li></ul>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>ARM template / Bicep</td><td>CloudFormation (JSON/YAML) / CDK</td><td>Infrastructure Manager (Terraform)</td></tr>
+<tr><td>what-if</td><td>Change set</td><td>terraform plan</td></tr>
+<tr><td>Deployment stacks</td><td>CloudFormation stack (drift, termination protection)</td><td>Terraform state</td></tr>
+<tr><td>Template spec</td><td>Service Catalog product</td><td>Private Terraform module registry</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Xem template sẽ thay đổi gì trước khi deploy</td><td><code>az deployment group what-if</code> (hoặc <code>-WhatIf</code>)</td><td><code>validate</code> chỉ kiểm tra cú pháp/tham số, không liệt kê thay đổi</td></tr>
+<tr><td>Deploy template xong, resource cũ không có trong template vẫn còn</td><td>Đúng — mode mặc định Incremental</td><td>Muốn xóa phải Complete mode (hoặc deployment stack)</td></tr>
+<tr><td>Template tạo resource group</td><td>Deploy ở scope subscription (<code>az deployment sub create</code>, <code>targetScope='subscription'</code>)</td><td>Deploy group scope cần RG có sẵn</td></tr>
+<tr><td>Template có <code>"location": "[resourceGroup().location]"</code>, RG ở East Asia, deploy từ máy ở Mỹ</td><td>Resource tạo ở East Asia</td><td>Vị trí người chạy lệnh không ảnh hưởng</td></tr>
+<tr><td>Truyền password admin an toàn cho template</td><td>Parameter <code>securestring</code> + Key Vault reference trong parameter file</td><td>defaultValue lộ password trong template/history</td></tr>
+<tr><td>Muốn chuyển template JSON có sẵn sang Bicep</td><td><code>az bicep decompile</code> rồi rà soát</td><td><code>az bicep build</code> là chiều Bicep → JSON</td></tr>
+<tr><td>Muốn template chính xác đã dùng lần deploy trước kèm parameter</td><td>Export từ deployment history</td><td>Export template của RG phản ánh trạng thái hiện tại, hardcode giá trị</td></tr>
+<tr><td>Template có <code>copy count = 3</code>, name <code>vm-[copyIndex()]</code></td><td>Tạo vm-0, vm-1, vm-2</td><td>copyIndex bắt đầu từ 0 nếu không truyền offset</td></tr>
+<tr><td>Deploy báo giá trị SKU không hợp lệ dù SKU tồn tại ở region</td><td>Thêm SKU vào <code>allowedValues</code></td><td>Không liên quan quota hay policy</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-arm-bicep" class="exam-tips"><h3 id="exam-tips-arm-bicep">Tóm tắt</h3><div class="body">
+<ul><li>ARM JSON: $schema, contentVersion, parameters, variables, functions, <strong>resources</strong> (bắt buộc), outputs; dependsOn, copy, condition.</li>
+<li>Bicep: param/var/resource/module/output, decorator, phụ thuộc ngầm, vòng for, <code>existing</code>; transpile sang ARM.</li>
+<li>Scope: group/sub/mg/tenant; mode Incremental (mặc định) vs Complete (xóa resource thừa); what-if trước khi deploy.</li>
+<li>Secret: securestring/@secure + Key Vault reference.</li>
+<li>Export: từ RG/resource (trạng thái hiện tại) hoặc deployment history (template gốc); <code>az bicep decompile</code> JSON → Bicep, <code>az bicep build</code> Bicep → JSON.</li></ul>
+</div></aside>

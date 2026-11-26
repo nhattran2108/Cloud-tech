@@ -1,0 +1,164 @@
+<details class="topic">
+<summary><span class="t-title">Tính năng, use case &amp; SKU</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Client ─▶ Frontend IP (public / private / cả hai)
+          └▶ Listener (port, HTTP/HTTPS, cert, host name: basic | multi-site, wildcard)
+              └▶ Routing rule (basic | path-based, priority) ── redirect / rewrite set
+                  └▶ Backend settings (protocol, port, affinity, timeout, host override, probe)
+                      └▶ Backend pool (NIC, IP, FQDN, VMSS, App Service, AKS…)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Trạng thái / đặc điểm</th></tr></thead><tbody>
+<tr><td>Standard / WAF (v1)</td><td><strong>Retired 28/4/2026</strong>, không còn hỗ trợ – phải migrate lên v2</td></tr>
+<tr><td>Standard_v2</td><td>Production: autoscale, zone-redundant, static VIP, header/URL rewrite, Key Vault cert, mTLS, Private Link, private-only deployment, TCP/TLS proxy; SLA 99,95%</td></tr>
+<tr><td>WAF_v2</td><td>Standard_v2 + Web Application Firewall (WAF policy)</td></tr>
+<tr><td>Basic (preview)</td><td>Cho lưu lượng thấp: ít listener/rule, không URL rewrite, mTLS, Private Link, AGIC</td></tr>
+</tbody></table></div>
+<h3>Use case điển hình</h3>
+<ul>
+<li>Định tuyến theo <strong>URL path</strong> (<code>/images/*</code> → pool A, <code>/api/*</code> → pool B) và <strong>host name</strong> (multi-site: tới 100+ site trên một gateway).</li>
+<li>TLS offload / end-to-end TLS, redirect HTTP → HTTPS, cookie-based session affinity, connection draining, WebSocket, HTTP/2.</li>
+<li>WAF regional cho web app (OWASP), ingress cho AKS (AGIC hoặc Application Gateway for Containers).</li>
+<li>Không dùng cho: UDP/không phải HTTP (dùng Load Balancer; TCP/TLS proxy L4 chỉ ở v2), cache/CDN toàn cầu (Front Door).</li>
+</ul>
+<h3>Yêu cầu subnet &amp; NSG (v2)</h3>
+<ul>
+<li>Subnet riêng (khuyến nghị /24), chỉ chứa Application Gateway; không trộn v1 và v2.</li>
+<li>NSG trên subnet phải cho phép inbound <code>GatewayManager</code> port 65200–65535 (không cần với private-only deployment), <code>AzureLoadBalancer</code>, và traffic client tới listener; không chặn outbound Internet.</li>
+<li>UDR trên subnet chỉ hỗ trợ một số kịch bản (không forced tunneling 0.0.0.0/0 về NVA trừ khi dùng private deployment).</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Autoscale vs manual &amp; backend pool</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Cấu hình</th><th scope="col">Khi dùng</th></tr></thead><tbody>
+<tr><td>Autoscale</td><td>Minimum instance (0–125) và maximum (tới 125); scale theo capacity unit</td><td>Lưu lượng biến động; đặt minimum ≥ 2 để HA và tránh thời gian scale-out khi tải đột biến</td></tr>
+<tr><td>Manual (fixed capacity)</td><td>Số instance cố định (1–125)</td><td>Tải ổn định, dự đoán được, muốn chi phí cố định</td></tr>
+</tbody></table></div>
+<ul>
+<li>Giá v2 theo thời gian chạy + capacity unit tiêu thụ (compute, kết nối, throughput).</li>
+<li>Zone redundancy: instance trải tối thiểu hai zone (ở region có zone).</li>
+</ul>
+<h3>Backend pool</h3>
+<ul>
+<li>Thành viên: NIC, IP (kể cả on-prem qua VPN/ER, VNet peer), FQDN, VMSS, App Service (multi-tenant) – có thể không cùng VNet nếu tới được IP.</li>
+<li>Pool rỗng hoặc mọi thành viên unhealthy → <strong>502 Bad Gateway</strong>.</li>
+<li>App Service backend: bật <em>Override with new host name</em> / <em>Pick host name from backend target</em> để Host header khớp <code>*.azurewebsites.net</code> (hoặc dùng custom domain trên cả hai).</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway create -g rg-web -n agw-web --sku WAF_v2 \
+  --capacity 2 --vnet-name vnet-spoke1 --subnet snet-appgw \
+  --public-ip-address pip-appgw --priority 100 --zones 1 2 3 \
+  --servers 10.1.1.4 10.1.1.5 --waf-policy wafp-web
+az network application-gateway update -g rg-web -n agw-web \
+  --set autoscaleConfiguration.minCapacity=2 autoscaleConfiguration.maxCapacity=10 \
+  --remove sku.capacity</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Listener, routing rule, backend settings &amp; health probe</span></summary>
+<div class="body">
+<h3>Listener</h3>
+<ul>
+<li><strong>Basic</strong>: một site trên frontend IP:port. <strong>Multi-site</strong>: theo host header (tới 5 host name/listener, hỗ trợ wildcard <code>*.contoso.com</code>). Rule cho multi-site được xử lý theo <strong>priority</strong> – đặt site cụ thể trước wildcard.</li>
+<li>HTTPS listener cần certificate (PFX upload hoặc Key Vault qua user-assigned managed identity) và SSL policy.</li>
+<li>Custom error page theo listener hoặc toàn gateway (403, 502).</li>
+</ul>
+<h3>Routing rule</h3>
+<ul>
+<li><strong>Basic rule</strong>: mọi request của listener → một backend pool + backend settings.</li>
+<li><strong>Path-based rule</strong>: URL path map (<code>/video/*</code>, <code>/api/*</code>) + default pool cho path không khớp. Mỗi path có thể có backend settings và WAF policy riêng.</li>
+<li><strong>Redirect</strong>: tới listener khác (HTTP → HTTPS) hoặc URL ngoài; giữ query string/path tùy chọn.</li>
+<li>v2 yêu cầu <strong>rule priority</strong> (1–20000) – số nhỏ xử lý trước.</li>
+</ul>
+<h3>Backend settings (HTTP settings)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thiết lập</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Protocol / port</td><td>HTTP hoặc HTTPS tới backend (HTTPS = end-to-end TLS)</td></tr>
+<tr><td>Cookie-based affinity</td><td>Cookie <code>ApplicationGatewayAffinity</code> giữ client trên cùng backend</td></tr>
+<tr><td>Connection draining</td><td>Giữ kết nối đang có khi backend bị gỡ/unhealthy trong thời gian timeout</td></tr>
+<tr><td>Request timeout</td><td>Mặc định 20 s; tăng cho request dài để tránh 502/504</td></tr>
+<tr><td>Override host name / path</td><td>Đổi Host header (App Service), override backend path</td></tr>
+<tr><td>Custom probe</td><td>Gắn probe tùy chỉnh thay vì default</td></tr>
+</tbody></table></div>
+<h3>Health probe</h3>
+<ul>
+<li><strong>Default probe</strong>: gửi tới <code>/</code> theo protocol/port của backend settings mỗi 30 s; 200–399 là healthy.</li>
+<li><strong>Custom probe</strong>: host, path (<code>/health</code>), interval, timeout, unhealthy threshold, <em>match</em> status code (ví dụ 200–399, 401) và body; tùy chọn pick host name from backend settings.</li>
+<li>Kiểm tra bằng <strong>Backend health</strong> trên portal/CLI – cho biết lý do (timeout, cert không tin cậy, status code).</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway probe create -g rg-web --gateway-name agw-web \
+  -n probe-api --protocol Https --path /health --interval 15 --timeout 10 \
+  --threshold 3 --host-name-from-http-settings true --match-status-codes 200-399
+az network application-gateway http-settings create -g rg-web --gateway-name agw-web \
+  -n bs-api --port 443 --protocol Https --cookie-based-affinity Disabled \
+  --timeout 60 --host-name-from-backend-pool true --probe probe-api
+az network application-gateway url-path-map create -g rg-web --gateway-name agw-web \
+  -n map-web --paths "/api/*" --address-pool pool-api --http-settings bs-api \
+  --default-address-pool pool-web --default-http-settings bs-web
+az network application-gateway show-backend-health -g rg-web -n agw-web</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">TLS: termination, end-to-end &amp; mTLS</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Cấu hình</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>TLS termination (offload)</td><td>HTTPS listener + cert; backend settings HTTP</td><td>Giảm tải backend; WAF đọc được nội dung</td></tr>
+<tr><td>End-to-end TLS</td><td>HTTPS listener + backend settings HTTPS</td><td>v2: backend cert do CA công khai được tin tự động; cert self-signed/CA nội bộ cần upload <strong>trusted root certificate</strong>; CN/SAN phải khớp host name gửi tới backend</td></tr>
+<tr><td>Mutual TLS (mTLS)</td><td>SSL profile với trusted client CA trên listener</td><td>Xác thực client bằng certificate (v2, không có ở Basic)</td></tr>
+</tbody></table></div>
+<ul>
+<li>Certificate từ <strong>Key Vault</strong>: Application Gateway dùng user-assigned managed identity có quyền đọc secret; tham chiếu secret ID không version để tự xoay vòng.</li>
+<li><strong>SSL policy</strong>: predefined (ví dụ <code>AppGwSslPolicy20220101</code>, <code>AppGwSslPolicy20220101S</code> – chỉ TLS 1.2+), hoặc custom (min protocol + cipher suite). SSL profile cho phép policy riêng theo listener.</li>
+<li>Lỗi backend health "certificate not trusted" / "CN mismatch" → upload root cert đúng hoặc chỉnh host name.</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway identity assign -g rg-web --gateway-name agw-web \
+  --identity id-agw-kv
+az network application-gateway ssl-cert create -g rg-web --gateway-name agw-web \
+  -n cert-web --key-vault-secret-id "https://kv-web.vault.azure.net/secrets/web-cert"
+az network application-gateway root-cert create -g rg-web --gateway-name agw-web \
+  -n root-internal --cert-file ./internal-root.cer
+az network application-gateway ssl-policy set -g rg-web --gateway-name agw-web \
+  --policy-type Predefined --name AppGwSslPolicy20220101S</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Rewrite rule sets</span></summary>
+<div class="body">
+<ul>
+<li>Rewrite set gắn vào routing rule (hoặc path rule); gồm nhiều rewrite rule có <strong>sequence</strong>, <strong>condition</strong> (tùy chọn) và <strong>action</strong>.</li>
+<li>Có thể sửa: <strong>request header</strong>, <strong>response header</strong> (thêm/xóa/sửa, ví dụ xóa header <code>Server</code>, thêm HSTS), <strong>URL path</strong> và <strong>query string</strong> (URL rewrite – không có ở Basic), tùy chọn re-evaluate path map.</li>
+<li>Condition dựa trên <strong>server variable</strong> (<code>client_ip</code>, <code>uri_path</code>, <code>host</code>, <code>http_req_User-Agent</code>…), header request/response, so khớp regex, phân biệt hoa thường tùy chọn; capture group dùng lại trong action.</li>
+<li>Ví dụ: sửa header <code>Location</code> trong response redirect của App Service về host public; thêm <code>X-Forwarded-For</code> có port; rewrite <code>/shop/item?id=5</code> → <code>/product.aspx?item=5</code>.</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway rewrite-rule set create -g rg-web --gateway-name agw-web -n rws-sec
+az network application-gateway rewrite-rule create -g rg-web --gateway-name agw-web \
+  --rule-set-name rws-sec -n add-hsts --sequence 100 \
+  --response-headers "Strict-Transport-Security=max-age=31536000"
+az network application-gateway rewrite-rule create -g rg-web --gateway-name agw-web \
+  --rule-set-name rws-sec -n strip-server --sequence 110 --response-headers "Server="</code></pre>
+<p><strong>So với AWS:</strong> listener/rule/target group tương tự ALB; rewrite header giống CloudFront Functions/ALB không có sẵn – Application Gateway có rewrite native.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Định tuyến <code>/api/*</code> và <code>/images/*</code> tới pool khác nhau trong một region, có WAF</td><td>Application Gateway WAF_v2 + path-based rule</td><td>Load Balancer không hiểu URL; Traffic Manager chỉ DNS.</td></tr>
+<tr><td>Lưu lượng biến động mạnh, cần HA, tối ưu chi phí</td><td>Autoscale, minimum 2, maximum theo đỉnh</td><td>Manual cố định lãng phí hoặc thiếu; minimum 0 có độ trễ scale-out.</td></tr>
+<tr><td>Backend App Service trả 404/redirect sai host</td><td>Override host name (pick from backend target) + custom probe tương tự</td><td>Đổi listener sang multi-site không sửa Host header tới backend.</td></tr>
+<tr><td>End-to-end TLS, backend dùng cert CA nội bộ, backend health báo không tin cậy</td><td>Upload trusted root certificate vào backend settings</td><td>Tắt TLS backend vi phạm yêu cầu end-to-end.</td></tr>
+<tr><td>Ẩn header <code>Server</code> và thêm HSTS</td><td>Rewrite rule set trên response header</td><td>WAF custom rule không sửa header response.</td></tr>
+<tr><td>Nhiều site <code>a.contoso.com</code>, <code>b.contoso.com</code> trên một IP</td><td>Multi-site listener (host name), priority rule</td><td>Basic listener chỉ một site.</td></tr>
+<tr><td>Upload cert tự động xoay vòng</td><td>Key Vault + managed identity, secret ID không version</td><td>Upload PFX thủ công phải cập nhật tay.</td></tr>
+<tr><td>Gateway vẫn là v1 vào năm 2026</td><td>Migrate lên Standard_v2/WAF_v2</td><td>v1 đã retire 28/4/2026.</td></tr>
+<tr><td>Trả 502 sau khi thêm NSG chặn inbound</td><td>Cho phép GatewayManager 65200–65535 và AzureLoadBalancer; kiểm tra backend health</td><td>Restart gateway không giải quyết NSG sai.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-application-gateway" class="exam-tips"><h3 id="exam-tips-application-gateway">Tóm tắt</h3><div class="body">
+<ul>
+<li>Frontend → listener (basic/multi-site) → rule (basic/path-based, priority) → backend settings → pool.</li>
+<li>v1 retire 28/4/2026; dùng Standard_v2/WAF_v2; subnet riêng /24; NSG cho GatewayManager 65200–65535.</li>
+<li>Autoscale 0–125 (min ≥ 2 cho HA) hoặc manual; 502 = backend unhealthy/pool rỗng.</li>
+<li>Default probe <code>/</code> 30 s, 200–399; custom probe có match condition.</li>
+<li>TLS: offload, end-to-end (trusted root cert cho CA riêng), mTLS, Key Vault cert; rewrite header/URL với server variable.</li>
+</ul>
+</div></aside>

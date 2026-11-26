@@ -1,0 +1,146 @@
+<details class="topic" data-track="Amazon Bedrock Guardrails &amp; kiểm soát nội dung">
+<summary><span class="t-title">Amazon Bedrock Guardrails &amp; kiểm soát nội dung</span></summary>
+<div class="body">
+<h3>Các loại safeguard</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Safeguard</th><th scope="col">Chặn / phát hiện</th><th scope="col">Ví dụ dùng</th></tr></thead><tbody><tr><td>Content filters</td><td>Hate, Insults, Sexual, Violence, Misconduct, Prompt Attack; text và ảnh; chỉnh mức độ từng loại</td><td>Chatbot công khai; chặn jailbreak/prompt injection.</td></tr>
+<tr><td>Denied topics</td><td>Chủ đề không được bàn trong ứng dụng</td><td>Ngân hàng chặn tư vấn đầu tư.</td></tr>
+<tr><td>Word filters</td><td>Từ/cụm từ tùy chỉnh, profanity</td><td>Tên đối thủ, từ cấm nội bộ.</td></tr>
+<tr><td>Sensitive information filters</td><td>Block hoặc mask PII (SSN, địa chỉ...), regex tùy chỉnh</td><td>Che PII khi tóm tắt cuộc gọi tổng đài.</td></tr>
+<tr><td>Contextual grounding checks</td><td>Câu trả lời không bám nguồn (hallucination) hoặc không liên quan câu hỏi</td><td>RAG: chặn câu trả lời lệch tài liệu truy xuất.</td></tr>
+<tr><td>Automated Reasoning checks</td><td>Kiểm tra câu trả lời theo bộ quy tắc logic, gợi ý sửa</td><td>Chính sách nhân sự, quy định có điều kiện rõ ràng.</td></tr></tbody></table></div>
+<h3>Cách áp dụng</h3>
+<ul><li>Gắn guardrail ID + version vào lời gọi Converse/InvokeModel: đánh giá cả input và output.</li>
+<li><strong>ApplyGuardrail</strong> API: đánh giá văn bản độc lập, không cần gọi model → dùng được với model ngoài Bedrock (SageMaker AI, model bên thứ ba) hoặc ở từng bước của agent.</li>
+<li>Tạo <strong>version</strong> số để cấu hình bất biến; draft dùng để thử nghiệm.</li>
+<li>Có thể gắn tag cho phần input cần đánh giá (chỉ nội dung người dùng, bỏ qua system prompt, kết quả tìm kiếm) để giảm chi phí và false positive.</li></ul>
+<h3>Ép guardrail tập trung</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Phạm vi</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Organizations <strong>Amazon Bedrock policy</strong></td><td>Root, OU, account</td><td>Loại policy declarative: các attachment được gộp thành một effective policy theo luật kế thừa (không cộng dồn như SCP). Guardrail tạo ở management account, mỗi Region cần ép; resource policy cho member account quyền <code>bedrock:ApplyGuardrail</code>.</td></tr>
+<tr><td>Account-level enforcement</td><td>Mọi lời gọi model trong account, từng Region</td><td>Chọn guardrail + version cho account.</td></tr>
+<tr><td>IAM condition key <code>bedrock:GuardrailIdentifier</code></td><td>Từng role</td><td>Deny lời gọi inference không kèm guardrail đã duyệt; có thể gây lỗi với API cấp cao (RetrieveAndGenerate, InvokeAgent) vốn gọi model nhiều lần.</td></tr></tbody></table></div>
+<ul><li>Khi có guardrail cấp tổ chức, cấp account và guardrail trong request: cả ba đều chạy, áp dụng kiểm soát chặt nhất.</li>
+<li>Enforcement chưa hỗ trợ Automated Reasoning; có thể chọn model áp dụng hoặc loại trừ (ví dụ embedding model).</li>
+<li>Không xóa được guardrail đang được dùng trong cấu hình enforcement.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm soát truy cập &amp; human oversight cho ứng dụng GenAI và agent">
+<summary><span class="t-title">Kiểm soát truy cập &amp; human oversight cho ứng dụng GenAI và agent</span></summary>
+<div class="body">
+<h3>Các lớp kiểm soát</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Kiểm soát</th></tr></thead><tbody><tr><td>Ai được gọi model nào, ở Region nào?</td><td>IAM policy theo ARN model/inference profile; SCP chặn model chưa duyệt và Region ngoài danh sách</td></tr>
+<tr><td>Gọi từ đâu?</td><td>Interface VPC endpoint + endpoint policy; <code>aws:SourceVpce</code></td></tr>
+<tr><td>Người dùng cuối nào được dùng agent?</td><td>AgentCore Identity inbound: JWT từ Cognito/Okta/Entra ID hoặc IAM SigV4</td></tr>
+<tr><td>Agent truy cập SaaS/API thay mặt ai?</td><td>AgentCore Identity outbound: OAuth (ủy quyền của người dùng hoặc client credentials) hoặc API key do service lưu, không nằm trong code</td></tr>
+<tr><td>Agent được làm gì với tool, với tham số nào?</td><td>AgentCore Policy (Cedar) tại Gateway, kiểm tra từng tool call theo danh tính và input; execution role least privilege</td></tr>
+<tr><td>Người dùng thấy dữ liệu RAG nào?</td><td>ACL của managed knowledge base hoặc metadata filter theo người dùng/tenant</td></tr>
+<tr><td>Prompt/response có được lưu không?</td><td>Cấu hình data retention theo Region; SCP với condition key chế độ retention để ép zero data retention</td></tr>
+<tr><td>Ứng dụng của tôi tự phân quyền thế nào?</td><td>Amazon Verified Permissions (Cedar) cho quyết định trong ứng dụng</td></tr></tbody></table></div>
+<h3>Human-in-the-loop bằng Step Functions</h3>
+<pre class="flow-diagram"><code class="language-text">Agent / model đề xuất hành động (ví dụ hoàn tiền 5.000 USD)
+  → Step Functions: Choice theo mức rủi ro
+      ├── rủi ro thấp → thực thi tự động
+      └── rủi ro cao → Task .waitForTaskToken
+              → SNS / email / giao diện duyệt (gửi kèm task token)
+              → Người duyệt: SendTaskSuccess (duyệt) hoặc SendTaskFailure (từ chối)
+              → HeartbeatSeconds / TimeoutSeconds → leo thang khi quá hạn
+  → Thực thi hoặc hủy; lịch sử execution làm audit trail</code></pre>
+<ul><li>Standard workflow chờ được tới 1 năm, ghi lịch sử từng bước: phù hợp phê duyệt có audit.</li>
+<li>Thay thế bằng code: Lambda durable functions với callback (không tính phí compute khi chờ).</li>
+<li>AgentCore Policy hỗ trợ quy tắc theo ngữ cảnh session (ví dụ yêu cầu đã có phê duyệt trước khi chuyển tiền, giới hạn số lần hành động).</li>
+<li>Nguyên tắc: tự động cho hành động chỉ đọc, đảo ngược được; bắt buộc người duyệt cho hành động không đảo ngược, ảnh hưởng tài chính hoặc production.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Audit, logging &amp; tuân thủ cho AI">
+<summary><span class="t-title">Audit, logging &amp; tuân thủ cho AI</span></summary>
+<div class="body">
+<h3>Hai nguồn log khác nhau</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Model invocation logging</th><th scope="col">CloudTrail</th></tr></thead><tbody><tr><td>Ghi gì</td><td>Toàn bộ request/response, model ID, identity ARN của caller, số token, request metadata</td><td>Ai gọi API nào, khi nào, từ đâu; không chứa nội dung prompt</td></tr>
+<tr><td>Mặc định</td><td>Tắt; bật theo account và Region</td><td>Management event bật sẵn; một số API runtime của Bedrock (ví dụ ApplyGuardrail) là data event, phải bật riêng</td></tr>
+<tr><td>Đích</td><td>CloudWatch Logs và/hoặc S3 cùng account, cùng Region; body trên 100 KB hoặc dữ liệu nhị phân chỉ ghi vào S3</td><td>Trail / organization trail → S3</td></tr>
+<tr><td>Dùng cho</td><td>Audit nội dung, điều tra, đánh giá chất lượng, tính token theo team</td><td>Audit truy cập, phát hiện bất thường</td></tr></tbody></table></div>
+<h3>Tập trung log AI đa account</h3>
+<pre class="flow-diagram"><code class="language-text">Workload account (mỗi Region dùng Bedrock)
+  ├── Invocation log → CloudWatch Logs ── centralization rule / subscription ──→ Log Archive account
+  ├── Invocation log → S3 (SSE-KMS) ── replication ──→ bucket Log Archive (Object Lock)
+  └── Organization trail ──────────────────────────────→ Log Archive
+Bật invocation logging bằng StackSets/IaC cho mọi account; Config rule phát hiện account chưa bật.</code></pre>
+<ul><li>Invocation log chứa prompt và câu trả lời, có thể có PII: giới hạn người đọc, mã hóa bằng customer managed key, cân nhắc mask PII bằng Guardrails trước khi lưu, đặt retention theo chính sách.</li>
+<li>Cross-Region inference: CloudTrail ghi ở Region nguồn kèm Region xử lý thực tế; dữ liệu được giữ lại (nếu chế độ retention cho phép) nằm ở Region xử lý.</li>
+<li>Data residency: dùng geographic inference profile, SCP giới hạn Region, knowledge base và vector store đặt trong Region được phép.</li></ul>
+<h3>Ánh xạ yêu cầu tuân thủ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Lưu vết mọi câu trả lời AI gửi cho khách hàng trong 7 năm</td><td>Invocation log → S3 Log Archive, Object Lock compliance, lifecycle sang Glacier</td></tr>
+<tr><td>Chứng minh mọi account đều áp guardrail</td><td>Organizations Bedrock policy + DescribeEffectivePolicy; guardrail metrics trong CloudWatch</td></tr>
+<tr><td>Phát hiện ai dùng model chưa được phép</td><td>SCP chặn trước; CloudTrail + EventBridge cảnh báo AccessDenied</td></tr>
+<tr><td>Không giữ lại dữ liệu prompt ở phía nhà cung cấp</td><td>Chế độ data retention phù hợp, ép bằng SCP; chọn model hỗ trợ chế độ đó</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Đánh giá &amp; giám sát ứng dụng AI">
+<summary><span class="t-title">Đánh giá &amp; giám sát ứng dụng AI</span></summary>
+<div class="body">
+<h3>Amazon Bedrock Evaluations</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại job</th><th scope="col">Cách chấm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Programmatic (automatic)</td><td>Metric tính toán trên dataset có sẵn hoặc tự cung cấp</td><td>So sánh nhanh model cho một tác vụ.</td></tr>
+<tr><td>Model as a judge</td><td>LLM thứ hai chấm điểm và giải thích từng câu trả lời</td><td>Đánh giá chất lượng mở (độ đúng, đầy đủ, tính có hại) ở quy mô lớn.</td></tr>
+<tr><td>Human workers</td><td>Nhóm người (nhân viên, chuyên gia) chấm theo tiêu chí</td><td>Tiêu chí chủ quan, rủi ro cao.</td></tr>
+<tr><td>RAG evaluation</td><td>Chấm retrieval (độ liên quan) và retrieve-and-generate (độ đúng, bám nguồn) so với ground truth</td><td>Tinh chỉnh chunking, vector store, reranking.</td></tr></tbody></table></div>
+<ul><li>Đánh giá được cả model và nguồn RAG ngoài Bedrock (đưa sẵn câu trả lời vào dataset).</li>
+<li>Trong CI/CD: chạy evaluation job như một stage, chỉ promote prompt/model/cấu hình RAG mới khi điểm đạt ngưỡng; giữ golden dataset theo phiên bản.</li>
+<li>Agent: AgentCore Evaluations chấm chất lượng dựa trên session, trace, span (OpenTelemetry), xem kết quả cùng Observability.</li></ul>
+<h3>Giám sát khi chạy production</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Chỉ số / công cụ</th></tr></thead><tbody><tr><td>Bedrock model</td><td>CloudWatch: số invocation, latency, throttle, lỗi client/server, input/output token; cảnh báo khi throttle hoặc token tăng bất thường</td></tr>
+<tr><td>Guardrails</td><td>Metric số lần can thiệp theo loại policy; tăng đột biến có thể là tấn công prompt</td></tr>
+<tr><td>Agent</td><td>AgentCore Observability: trace từng bước suy luận, tool call, độ trễ, lỗi tool, token theo session</td></tr>
+<tr><td>SageMaker AI endpoint</td><td>Invocations, ModelLatency, OverheadLatency, lỗi 4XX/5XX, CPU/GPU utilization</td></tr>
+<tr><td>Data/model drift (ML truyền thống)</td><td>So sánh phân phối input/output với baseline và chất lượng khi có ground truth</td></tr>
+<tr><td>Chất lượng LLM theo thời gian</td><td>Lấy mẫu invocation log định kỳ, chạy evaluation (LLM-as-a-judge), theo dõi xu hướng điểm</td></tr></tbody></table></div>
+<p>SageMaker Model Monitor (data quality, model quality, bias drift, feature attribution drift) không còn nhận khách hàng mới; AWS hướng dẫn thay bằng giải pháp giám sát mã nguồn mở chạy trong account, CloudWatch custom metric với anomaly detection và dashboard QuickSight. Tài liệu cũ thường chọn Model Monitor cho câu hỏi "phát hiện model drift".</p>
+</div>
+</details>
+<details class="topic" data-track="Tối ưu chi phí AI/ML &amp; phân bổ token">
+<summary><span class="t-title">Tối ưu chi phí AI/ML &amp; phân bổ token</span></summary>
+<div class="body">
+<h3>Service tier của Bedrock</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Đặc điểm</th><th scope="col">Giá (so với Standard, theo trang pricing)</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Reserved</td><td>Đặt trước token/phút (input, output) 1 hoặc 3 tháng; vượt mức tràn sang Standard; mục tiêu uptime 99,5%</td><td>Giá cố định theo capacity, tính hằng tháng</td><td>Ứng dụng trọng yếu, tải ổn định</td></tr>
+<tr><td>Priority</td><td>Ưu tiên xử lý, độ trễ thấp nhất, không cần đặt trước</td><td>Cao hơn khoảng 75%</td><td>Luồng khách hàng nhạy độ trễ</td></tr>
+<tr><td>Standard</td><td>Mặc định khi không chỉ định tier</td><td>Chuẩn</td><td>Tác vụ thường ngày</td></tr>
+<tr><td>Flex</td><td>Chấp nhận xử lý chậm hơn</td><td>Thấp hơn khoảng 50%</td><td>Evaluation, tóm tắt, agent chạy nền</td></tr></tbody></table></div>
+<p>Quota on-demand dùng chung giữa Priority, Standard, Flex; Reserved là capacity riêng. Chọn tier bằng tham số <code>service_tier</code> trên từng request.</p>
+<h3>Đòn bẩy chi phí khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đòn bẩy</th><th scope="col">Hiệu quả</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Batch inference</td><td>Thấp hơn on-demand khoảng 50% với model hỗ trợ</td><td>Bất đồng bộ; không dùng prompt caching; không dùng cho Provisioned Throughput.</td></tr>
+<tr><td>Prompt caching</td><td>Token đọc từ cache tính giá thấp, giảm độ trễ</td><td>Ghi cache có thể đắt hơn input thường; TTL mặc định 5 phút (một số model có 1 giờ); đặt phần tĩnh (tool, system prompt, tài liệu) ở đầu prompt.</td></tr>
+<tr><td>Chọn model nhỏ nhất đạt chất lượng</td><td>Giảm giá mỗi token</td><td>Đo bằng Evaluations; prompt router chuyển câu dễ sang model rẻ.</td></tr>
+<tr><td>Global cross-Region inference</td><td>Rẻ hơn khoảng 10%, tăng khả dụng</td><td>Không phí định tuyến/data transfer thêm; không dùng khi có ràng buộc data residency.</td></tr>
+<tr><td>Cache câu trả lời ở tầng ứng dụng</td><td>Bỏ qua lời gọi model cho câu hỏi lặp lại</td><td>Semantic cache trong vector store (ví dụ MemoryDB vector search); cần TTL và xử lý quyền theo người dùng.</td></tr>
+<tr><td>Giới hạn output và ngữ cảnh</td><td>Ít token hơn</td><td>Giới hạn max tokens, chunk RAG gọn, tóm tắt lịch sử hội thoại.</td></tr>
+<tr><td>Vector store phù hợp tần suất truy vấn</td><td>S3 Vectors cho truy vấn thưa, chi phí lưu thấp</td><td>OpenSearch Serverless có chi phí capacity tối thiểu.</td></tr>
+<tr><td>SageMaker AI</td><td>Async/serverless scale về 0, multi-model endpoint, inference components, Inferentia/Graviton</td><td>Real-time endpoint tính phí theo instance kể cả lúc rảnh.</td></tr></tbody></table></div>
+<h3>Chargeback và theo dõi token</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Xuất hiện ở đâu</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Account riêng cho mỗi team</td><td>Cost Explorer/CUR theo account</td><td>Mô hình đa account chuẩn.</td></tr>
+<tr><td>Application inference profile + cost allocation tag</td><td>Cost Explorer, CUR</td><td>Nhiều ứng dụng/team dùng chung account.</td></tr>
+<tr><td>IAM principal attribution (user/role, principal tag, session tag từ IdP)</td><td>Cost Explorer, CUR 2.0 (tag phải được kích hoạt làm cost allocation tag ở payer account)</td><td>Phân bổ theo người dùng/team không cần sửa code; gateway truyền session tag cho từng người dùng.</td></tr>
+<tr><td>Request metadata (key-value trên từng request)</td><td>Chỉ trong invocation log, không vào CUR</td><td>Phân bổ chi tiết theo người dùng/tính năng; tự nhân token với đơn giá hoặc đối chiếu CUR.</td></tr></tbody></table></div>
+<p>Cảnh báo chi phí: AWS Budgets theo tag/Cost Category, Cost Anomaly Detection; CloudWatch alarm trên metric token để phát hiện vòng lặp agent gọi model liên tục.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Mọi ứng dụng GenAI trong 60 account phải lọc nội dung độc hại và che PII, team không tự tắt được</td><td>Guardrail có version ở management account + Organizations Amazon Bedrock policy gắn vào OU</td><td>Ép ở cấp tổ chức cho mọi lời gọi model. Bẫy: yêu cầu từng team tự thêm guardrail vào code.</td></tr>
+<tr><td>Chatbot RAG đôi khi trả lời thông tin không có trong tài liệu</td><td>Contextual grounding check của Guardrails (và cải thiện retrieval)</td><td>Chặn câu trả lời không bám nguồn. Bẫy: tăng temperature hoặc đổi sang model lớn hơn.</td></tr>
+<tr><td>Cần lọc nội dung cho model tự host trên SageMaker AI</td><td>ApplyGuardrail API trước và sau khi gọi endpoint</td><td>Guardrail dùng độc lập với model. Bẫy: nghĩ Guardrails chỉ dùng được với model Bedrock.</td></tr>
+<tr><td>Agent đề xuất hoàn tiền; khoản lớn phải có quản lý duyệt, có audit</td><td>Step Functions Standard với <code>.waitForTaskToken</code>, SNS gửi yêu cầu duyệt</td><td>Chờ người, lịch sử execution làm audit. Bẫy: để agent tự quyết vì "đã dặn trong prompt".</td></tr>
+<tr><td>Kiểm toán yêu cầu lưu toàn bộ prompt và câu trả lời của chatbot</td><td>Bật model invocation logging (S3/CloudWatch Logs) và tập trung về Log Archive</td><td>Mặc định tắt. Bẫy: CloudTrail (không chứa nội dung prompt/response).</td></tr>
+<tr><td>Tóm tắt 2 triệu ticket mỗi tuần, không gấp, giảm chi phí</td><td>Batch inference hoặc Flex tier</td><td>Giảm khoảng 50%. Bẫy: Provisioned Throughput cho tải theo đợt.</td></tr>
+<tr><td>Chatbot gửi cùng system prompt và tài liệu dài 20.000 token mỗi lượt</td><td>Prompt caching với checkpoint sau phần tĩnh</td><td>Đọc cache rẻ và nhanh hơn. Bẫy: cắt bớt tài liệu làm giảm chất lượng.</td></tr>
+<tr><td>Ba team dùng chung một account Bedrock, Finance cần chi phí theo team trong Cost Explorer</td><td>Application inference profile cho mỗi team + cost allocation tag</td><td>Tag chảy vào Cost Explorer/CUR. Bẫy: request metadata chỉ nằm trong invocation log.</td></tr>
+<tr><td>Trước khi đổi sang model mới cần chứng minh chất lượng không giảm</td><td>Bedrock Evaluations (LLM-as-a-judge / RAG evaluation) làm gate trong pipeline</td><td>Đo khách quan trên golden dataset. Bẫy: thử thủ công vài câu hỏi.</td></tr>
+<tr><td>Agent gọi API của SaaS bằng token người dùng; cấm lưu secret trong code</td><td>AgentCore Identity (OAuth outbound, credential provider)</td><td>Token được quản lý và audit. Bẫy: lưu refresh token trong biến môi trường.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ai-governance" class="exam-tips"><h3 id="exam-tips-ai-governance">Tóm tắt</h3><div class="body">
+<ul><li>Guardrails: content filter (kể cả prompt attack), denied topic, word filter, PII mask/block, contextual grounding, Automated Reasoning; ApplyGuardrail dùng với mọi model.</li>
+<li>Ép tập trung: Organizations Amazon Bedrock policy (declarative), account-level enforcement, IAM key <code>bedrock:GuardrailIdentifier</code>; nhiều lớp thì áp kiểm soát chặt nhất.</li>
+<li>Truy cập: IAM/SCP theo model và Region, VPC endpoint, AgentCore Identity (inbound/outbound), AgentCore Policy (Cedar), ACL/metadata filter cho RAG.</li>
+<li>Human oversight: Step Functions <code>.waitForTaskToken</code> hoặc durable functions; tự động chỉ cho hành động đảo ngược được.</li>
+<li>Audit: invocation logging (mặc định tắt, cùng account/Region) chứa nội dung; CloudTrail chỉ ghi lời gọi API; tập trung về Log Archive.</li>
+<li>Chi phí: Flex/batch (~50% rẻ hơn), Priority (~75% đắt hơn), Reserved; prompt caching; global CRIS (~10%); chargeback bằng application inference profile + tag.</li>
+<li>Đánh giá: Bedrock Evaluations làm gate CI/CD; giám sát token, latency, throttle, guardrail intervention; Model Monitor không nhận khách hàng mới.</li></ul>
+</div></aside>

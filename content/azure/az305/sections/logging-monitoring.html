@@ -1,0 +1,103 @@
+<details class="topic" data-track="Azure Monitor: nguồn dữ liệu &amp; data platform">
+<summary><span class="t-title">Azure Monitor: nguồn dữ liệu &amp; data platform</span></summary>
+<div class="body">
+<h3>Các loại dữ liệu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Thu thập mặc định?</th><th scope="col">Cách đưa vào phân tích</th></tr></thead><tbody><tr><td>Platform metrics</td><td>Có, tự động, giữ 93 ngày</td><td>Metrics explorer, metric alert; gửi sang workspace qua diagnostic settings nếu cần KQL</td></tr>
+<tr><td>Activity log (control plane của subscription)</td><td>Có, giữ 90 ngày</td><td>Diagnostic settings của subscription → Log Analytics/Storage/Event Hubs để giữ lâu và query</td></tr>
+<tr><td>Resource logs (data plane: Key Vault AuditEvent, SQL audit, NSG/App Gateway logs...)</td><td><strong>Không</strong></td><td>Phải tạo <strong>diagnostic settings</strong> (thường bằng Policy DINE)</td></tr>
+<tr><td>Microsoft Entra sign-in/audit logs</td><td>Giữ ngắn hạn trong Entra</td><td>Diagnostic settings của Entra ID → workspace/Event Hubs/Storage</td></tr>
+<tr><td>Guest OS (event log, syslog, perf counter) của VM, Arc server</td><td>Không</td><td><strong>Azure Monitor Agent (AMA)</strong> + <strong>Data Collection Rule (DCR)</strong></td></tr>
+<tr><td>Application telemetry (request, dependency, exception, trace)</td><td>Không</td><td><strong>Application Insights</strong> (workspace-based) với OpenTelemetry-based Azure Monitor Distro hoặc auto-instrumentation</td></tr>
+<tr><td>Container (AKS)</td><td>Không</td><td>Container insights (log) + Azure Monitor managed service for Prometheus (metric) + Azure Managed Grafana</td></tr>
+<tr><td>Mạng</td><td>Không</td><td>Network Watcher: <strong>VNet flow logs</strong> + Traffic Analytics, Connection Monitor (NSG flow logs đang được thay bằng VNet flow logs)</td></tr></tbody></table></div>
+<ul><li>Log Analytics agent (MMA/OMS) đã retire 08/2024 → mọi thiết kế mới dùng AMA + DCR. DCR cho phép chọn dữ liệu, <strong>transformation</strong> (KQL lọc/ẩn cột trước khi ingest) để giảm chi phí và loại bỏ dữ liệu nhạy cảm.</li>
+<li>Application Insights classic đã retire; resource mới là workspace-based (dữ liệu nằm trong Log Analytics workspace).</li>
+<li>Insights dựng sẵn: VM insights, Container insights, Storage/Key Vault/Network insights; Workbooks cho báo cáo tương tác.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Thiết kế Log Analytics workspace">
+<summary><span class="t-title">Thiết kế Log Analytics workspace</span></summary>
+<div class="body">
+<h3>Một hay nhiều workspace</h3>
+<p>Khuyến nghị bắt đầu với <strong>ít workspace nhất</strong> (thường một workspace trung tâm mỗi region/geography) và chỉ tách khi có lý do:</p>
+<ul><li><strong>Data residency/sovereignty</strong>: dữ liệu phải ở region/quốc gia cụ thể.</li>
+<li><strong>Nhiều tenant</strong> (MSP, công ty con tách tenant): mỗi tenant một workspace, dùng Azure Lighthouse để quản lý chéo.</li>
+<li>Chi phí egress cross-region, yêu cầu billing tách riêng, retention/commitment tier khác nhau.</li></ul>
+<h3>Phân quyền trong workspace</h3>
+<ul><li><strong>Resource-context</strong> access: team chỉ thấy log của tài nguyên mà họ có quyền đọc (access control mode "use resource or workspace permissions").</li>
+<li><strong>Table-level RBAC</strong>/granular RBAC: giới hạn bảng hoặc hàng cho từng nhóm (vd chỉ team security đọc SecurityEvent).</li></ul>
+<h3>Table plan &amp; retention</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Plan</th><th scope="col">Dùng cho</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Analytics</td><td>Dữ liệu cần query thường xuyên, alert, Sentinel analytics</td><td>Đầy đủ KQL; interactive retention đến 2 năm</td></tr>
+<tr><td>Basic</td><td>Log khối lượng lớn, debug, ít truy vấn</td><td>Ingest rẻ hơn, tính phí theo query, interactive retention ngắn (30 ngày)</td></tr>
+<tr><td>Auxiliary</td><td>Log rất nhiều, ít giá trị, giữ để audit/điều tra</td><td>Rẻ nhất, query chậm, hạn chế tính năng</td></tr></tbody></table></div>
+<ul><li>Tổng retention (gồm long-term retention) tối đa 12 năm; dữ liệu long-term khôi phục bằng search job hoặc restore.</li>
+<li>Giảm chi phí: commitment tier, DCR transformation, Basic/Auxiliary plan, sampling trong Application Insights, daily cap (cẩn thận mất dữ liệu).</li>
+<li>Dedicated cluster: khi ingest rất lớn, cần CMK cho workspace, lockbox, liên kết nhiều workspace.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Định tuyến log (routing)">
+<summary><span class="t-title">Định tuyến log (routing)</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Đích</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Log Analytics workspace</td><td>Query KQL, alert, workbook, Sentinel, correlation</td></tr>
+<tr><td>Storage account</td><td>Lưu trữ dài hạn giá rẻ cho audit/compliance, ít truy vấn; kết hợp immutable storage và lifecycle (Cool/Cold/Archive)</td></tr>
+<tr><td>Event Hubs</td><td>Stream sang SIEM bên thứ ba (Splunk, QRadar...) hoặc hệ thống xử lý tùy biến gần thời gian thực</td></tr>
+<tr><td>Partner solution (Azure Native ISV: Datadog, Elastic...)</td><td>Tích hợp native với nền tảng observability bên thứ ba</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Resource logs / Activity log / Entra logs
+      │ diagnostic settings (tối đa 5 setting mỗi resource, mỗi setting chọn category + đích)
+      ├──→ Log Analytics workspace ──→ alert, Workbooks, Microsoft Sentinel
+      │          └─ data export rule ──→ Storage / Event Hubs (export liên tục theo bảng)
+      ├──→ Storage account (archive, immutable)
+      └──→ Event Hubs ──→ SIEM bên thứ ba
+VM/Arc server ── AMA + DCR ──→ workspace(s), Azure Monitor Metrics</code></pre>
+<ul><li>Áp diagnostic settings cho toàn tổ chức: built-in policy initiative (DINE) gán ở management group.</li>
+<li>Log Entra ID muốn giữ hơn mặc định → diagnostic settings của Entra về workspace.</li>
+<li>Gom log nhiều subscription về workspace trung tâm ở subscription Management (landing zone).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Giải pháp monitoring: alert, insight, SIEM">
+<summary><span class="t-title">Giải pháp monitoring: alert, insight, SIEM</span></summary>
+<div class="body">
+<h3>Alert</h3>
+<ul><li>Loại: metric alert (gần thời gian thực, có dynamic threshold), log search alert (KQL), activity log alert (vd: ai đó xóa tài nguyên, Service Health), Prometheus alert, smart detection (App Insights).</li>
+<li><strong>Action group</strong>: email/SMS/push/voice, webhook, Logic App, Azure Function, Automation runbook, ITSM, Event Hubs.</li>
+<li><strong>Alert processing rules</strong>: tắt thông báo trong maintenance window, thêm action group hàng loạt.</li>
+<li>Azure Service Health + Resource Health: thông báo sự cố nền tảng/bảo trì ảnh hưởng tài nguyên của bạn.</li></ul>
+<h3>Chọn công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Theo dõi hiệu năng app, distributed tracing, failure, availability test</td><td>Application Insights (Application Map, availability tests, Live Metrics)</td></tr>
+<tr><td>Hiệu năng VM, dependency map</td><td>VM insights (AMA)</td></tr>
+<tr><td>Kubernetes metric dạng Prometheus, dashboard Grafana</td><td>Managed Prometheus + Azure Managed Grafana / Azure Monitor dashboards with Grafana</td></tr>
+<tr><td>Kết nối hybrid, độ trễ tới endpoint</td><td>Network Watcher Connection Monitor</td></tr>
+<tr><td>Phân tích traffic, phát hiện luồng bất thường</td><td>VNet flow logs + Traffic Analytics</td></tr>
+<tr><td>SIEM/SOAR: phát hiện, điều tra, tự động phản ứng</td><td>Microsoft Sentinel (trên Log Analytics, tích hợp Microsoft Defender portal)</td></tr>
+<tr><td>Security posture, cảnh báo workload (server, SQL, storage, container)</td><td>Microsoft Defender for Cloud</td></tr>
+<tr><td>Chi phí, phát hiện bất thường chi tiêu</td><td>Cost Management (budget, anomaly alert)</td></tr>
+<tr><td>Log khối lượng lớn, phân tích time-series tốc độ cao (telemetry IoT)</td><td>Azure Data Explorer / Real-Time Intelligence trong Fabric</td></tr></tbody></table></div>
+<pre><code class="language-text">// KQL: các lần xóa tài nguyên trong 24 giờ qua
+AzureActivity
+| where TimeGenerated &gt; ago(24h)
+| where OperationNameValue endswith "/DELETE" and ActivityStatusValue == "Success"
+| project TimeGenerated, Caller, ResourceGroup, _ResourceId</code></pre>
+<p><strong>So với AWS/GCP</strong>: Azure Monitor + Log Analytics ≈ CloudWatch + CloudWatch Logs ≈ Cloud Monitoring + Cloud Logging; Activity log ≈ CloudTrail ≈ Cloud Audit Logs; Application Insights ≈ X-Ray/CloudWatch Application Signals ≈ Cloud Trace; Sentinel ≈ Security Lake + SIEM ≈ Google SecOps.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Thu thập event log Windows và syslog từ VM Azure và server on-prem, chỉ lấy mức Error trở lên</td><td>Azure Monitor Agent + DCR (Arc-enabled cho on-prem), lọc bằng XPath/transformation</td><td>Log Analytics agent đã retire; diagnostic settings không thu guest OS log.</td></tr>
+<tr><td>Giữ Activity log 7 năm cho audit, chi phí thấp nhất, hiếm khi truy vấn</td><td>Diagnostic settings → Storage account (immutable policy, lifecycle sang Archive)</td><td>Workspace Analytics plan đắt khi giữ lâu; Activity log mặc định chỉ 90 ngày.</td></tr>
+<tr><td>Gửi log Key Vault, Firewall, Entra sign-in sang Splunk gần thời gian thực</td><td>Diagnostic settings → Event Hubs → Splunk connector</td><td>Storage là batch; export thủ công không real-time.</td></tr>
+<tr><td>Công ty có dữ liệu log ở EU và Mỹ, yêu cầu log EU không rời EU</td><td>Hai workspace (EU và US), mỗi resource gửi về workspace cùng geography</td><td>Một workspace toàn cầu vi phạm data residency; tách theo team không giải quyết residency.</td></tr>
+<tr><td>Team app chỉ được xem log của tài nguyên trong RG của họ, dùng chung workspace trung tâm</td><td>Resource-context access (resource permissions) trên workspace</td><td>Workspace riêng cho từng team tăng chi phí/quản trị; Reader trên workspace thấy toàn bộ.</td></tr>
+<tr><td>Ứng dụng microservice cần distributed tracing, map dependency, phát hiện lỗi bất thường</td><td>Application Insights (OpenTelemetry Distro) workspace-based</td><td>VM insights chỉ ở mức máy; Activity log không có telemetry app.</td></tr>
+<tr><td>Giảm chi phí ingest log debug khối lượng lớn chỉ truy vấn khi điều tra</td><td>Table plan Basic hoặc Auxiliary + DCR transformation lọc cột</td><td>Daily cap có thể làm mất log quan trọng; tắt log làm mất khả năng điều tra.</td></tr>
+<tr><td>Nhận cảnh báo khi Azure có sự cố/bảo trì ảnh hưởng tới region đang dùng</td><td>Service Health alert (activity log alert) + action group</td><td>Metric alert không phản ánh sự cố nền tảng; status page công khai không cá nhân hóa.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-logging-monitoring" class="exam-tips"><h3 id="exam-tips-logging-monitoring">Tóm tắt</h3><div class="body">
+<ul><li>Metric tự có (93 ngày), Activity log 90 ngày; resource log cần diagnostic settings; guest OS cần AMA + DCR.</li>
+<li>Đích log: Log Analytics (query/alert), Storage (archive rẻ), Event Hubs (SIEM ngoài/stream), partner.</li>
+<li>Ít workspace nhất có thể; tách vì residency, tenant, billing. Resource-context và table-level RBAC.</li>
+<li>Table plan Analytics/Basic/Auxiliary; retention tổng đến 12 năm.</li>
+<li>Application Insights workspace-based + OpenTelemetry; VNet flow logs + Traffic Analytics; Sentinel cho SIEM.</li>
+<li>Policy DINE để bật diagnostic settings/AMA trên toàn tổ chức.</li></ul>
+</div></aside>

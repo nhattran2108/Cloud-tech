@@ -1,0 +1,136 @@
+<details class="topic" data-track="Quét CVE trong pipeline CI/CD">
+<summary><span class="t-title">Quét CVE trong pipeline CI/CD</span></summary>
+<div class="body">
+<h3>Chuỗi cung ứng phần mềm trên Google Cloud</h3>
+<div class="flow flow-h"><span class="node">Source (Secure Source Manager / GitHub)</span><span class="arrow">→</span><span class="node">Cloud Build (provenance)</span><span class="arrow">→</span><span class="node">Artifact Registry + Artifact Analysis (quét)</span><span class="arrow">→</span><span class="node">Attestation</span><span class="arrow">→</span><span class="node">Binary Authorization</span><span class="arrow">→</span><span class="node">GKE / Cloud Run</span></div>
+<h3>Artifact Analysis</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu quét</th><th scope="col">Khi nào</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>Automatic scanning</td><td>Khi image được push lên Artifact Registry (bật Container Scanning API; quét một lần theo digest — đổi tag không quét lại)</td><td>Kiểm kê lỗ hổng của mọi image trong registry</td></tr>
+<tr><td>Continuous analysis</td><td>Metadata lỗ hổng tiếp tục cập nhật khi image được pull trong 30 ngày gần nhất; quá 30 ngày không pull → kết quả cũ (stale)</td><td>Phát hiện CVE mới công bố cho image đang chạy</td></tr>
+<tr><td>On-Demand Scanning</td><td>Gọi bằng gcloud trong pipeline, kể cả image local chưa push</td><td>Chặn build nếu có lỗ hổng vượt ngưỡng (shift-left)</td></tr></tbody></table></div>
+<ul><li>Quét gói OS (Debian, Ubuntu, Alpine, RHEL, distroless...) và gói ngôn ngữ (Go, Java, Node.js, Python...); gói độc hại được báo mức CRITICAL.</li>
+<li>Kết quả là <em>occurrence</em> (vulnerability) gắn với digest; xem trong console, API, có thể dùng làm điều kiện tạo attestation.</li></ul>
+<pre><code class="language-yaml"># cloudbuild.yaml — dừng build nếu có lỗ hổng CRITICAL
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "asia-southeast1-docker.pkg.dev/$PROJECT_ID/app/web:$SHORT_SHA", "."]
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        gcloud artifacts docker images scan \
+          asia-southeast1-docker.pkg.dev/$PROJECT_ID/app/web:$SHORT_SHA \
+          --remote --format='value(response.scan)' &gt; /workspace/scan_id.txt
+        gcloud artifacts docker images list-vulnerabilities "$(cat /workspace/scan_id.txt)" \
+          --format='value(vulnerability.effectiveSeverity)' | grep -q CRITICAL &amp;&amp; exit 1 || exit 0
+images:
+  - asia-southeast1-docker.pkg.dev/$PROJECT_ID/app/web:$SHORT_SHA</code></pre>
+<h3>Bảo vệ pipeline</h3>
+<ul><li>Cloud Build dùng SA riêng tối thiểu quyền; private pool khi cần build trong mạng riêng/VPC SC.</li>
+<li>Cloud Build sinh <strong>build provenance</strong> (theo SLSA) — chứng minh image được build từ source nào, bởi pipeline nào.</li>
+<li>Không để secret trong build config — dùng <code>availableSecrets</code> từ Secret Manager.</li>
+<li>Artifact Registry: IAM theo repository, CMEK, VPC SC; remote repository/virtual repository để kiểm soát dependency bên ngoài.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Binary Authorization cho GKE và Cloud Run">
+<summary><span class="t-title">Binary Authorization cho GKE và Cloud Run</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul><li><strong>Policy</strong> (mỗi project): default rule + rule riêng theo cluster (hoặc service account/namespace...); mỗi rule là <code>ALWAYS_ALLOW</code>, <code>ALWAYS_DENY</code> hoặc <code>REQUIRE_ATTESTATION</code>.</li>
+<li><strong>Attestor</strong>: thực thể xác nhận (ví dụ "built-by-cloud-build", "qa-passed", "vuln-scan-passed") với public key (PKIX, thường là key asymmetric trong Cloud KMS) và note trong Artifact Analysis.</li>
+<li><strong>Attestation</strong>: chữ ký trên <em>digest</em> của image → deploy bằng tag không có digest sẽ không khớp.</li>
+<li><strong>Enforcement mode</strong>: <code>ENFORCED_BLOCK_AND_AUDIT_LOG</code> hoặc <code>DRYRUN_AUDIT_LOG_ONLY</code> (chỉ log, để thử).</li>
+<li><strong>Exempt images</strong> (<code>admissionWhitelistPatterns</code>) và <code>globalPolicyEvaluationMode: ENABLE</code> để cho phép image hệ thống do Google duy trì.</li>
+<li><strong>Breakglass</strong>: annotation trên Pod cho phép deploy khẩn cấp vượt policy, được ghi audit log để xem xét.</li></ul>
+<pre><code class="language-yaml"># policy.yaml
+globalPolicyEvaluationMode: ENABLE
+admissionWhitelistPatterns:
+  - namePattern: asia-southeast1-docker.pkg.dev/platform-tools/base/*
+defaultAdmissionRule:
+  evaluationMode: REQUIRE_ATTESTATION
+  enforcementMode: ENFORCED_BLOCK_AND_AUDIT_LOG
+  requireAttestationsBy:
+    - projects/sec-prod/attestors/built-by-cloud-build
+    - projects/sec-prod/attestors/vuln-scan-passed
+clusterAdmissionRules:
+  asia-southeast1.dev-cluster:
+    evaluationMode: ALWAYS_ALLOW
+    enforcementMode: DRYRUN_AUDIT_LOG_ONLY</code></pre>
+<pre><code class="language-bash">gcloud container binauthz policy import policy.yaml
+# GKE: bật enforcement trên cluster
+gcloud container clusters update prod-cluster --location=asia-southeast1 \
+  --binauthz-evaluation-mode=PROJECT_SINGLETON_POLICY_ENFORCE
+# Cloud Run: bật trên service (enforce toàn tổ chức bằng org policy run.allowedBinaryAuthorizationPolicies)
+gcloud run services update web --region=asia-southeast1 --binary-authorization=default</code></pre>
+<h3>Mẫu attestation theo giai đoạn</h3>
+<div class="flow"><div class="node">Cloud Build build xong → attestation "built-by-cloud-build"</div>
+<div class="arrow">↓</div>
+<div class="node">Quét Artifact Analysis không có CRITICAL → bước pipeline ký "vuln-scan-passed" bằng key Cloud KMS</div>
+<div class="arrow">↓</div>
+<div class="node">QA duyệt ở staging → "qa-passed"</div>
+<div class="arrow">↓</div>
+<div class="node">Production cluster yêu cầu đủ cả ba attestation</div></div>
+<h3>Continuous validation (GKE)</h3>
+<p>Định kỳ kiểm tra Pod <em>đang chạy</em> so với check-based platform policy (ví dụ image quá cũ, không từ repo tin cậy, thiếu attestation) và ghi log vi phạm — bổ sung cho kiểm tra lúc deploy.</p>
+<p>So với AWS: gần với ECR image scanning + Inspector cho phần quét; Binary Authorization tương tự việc ký image bằng Signer/Notation kèm admission controller (Kyverno/Gatekeeper) trên EKS.</p>
+</div>
+</details>
+<details class="topic" data-track="Image VM/container hardening và quản lý bản vá">
+<summary><span class="t-title">Image VM/container hardening và quản lý bản vá</span></summary>
+<div class="body">
+<h3>Image VM</h3>
+<ul><li>Pipeline tự động (Cloud Build + Packer) tạo <strong>golden image</strong>: base image hardened (ví dụ benchmark CIS), agent cần thiết, bản vá mới nhất → lưu trong project image tập trung theo <strong>image family</strong>.</li>
+<li>Đánh dấu image cũ deprecated/obsolete; workload tham chiếu image family để luôn lấy bản mới.</li>
+<li>Org policy <code>compute.trustedImageProjects</code> chỉ cho phép image từ project đó; Shielded VM bắt buộc.</li>
+<li>Instance template + managed instance group: thay image bằng rolling update thay vì vá tay từng VM (immutable infrastructure).</li></ul>
+<h3>VM Manager</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>OS patch management</td><td>Patch job (chạy ngay) và patch deployment (lịch định kỳ) theo label/zone, có pre/post script, rollout theo zone</td></tr>
+<tr><td>OS inventory management</td><td>Thu thập gói đã cài, bản vá còn thiếu</td></tr>
+<tr><td>OS policies</td><td>Khai báo trạng thái mong muốn (gói, file, service) và tự áp dụng/khắc phục drift trong OS</td></tr></tbody></table></div>
+<p>Cần OS Config agent trên VM và quyền gọi API; báo cáo tuân thủ bản vá trong console.</p>
+<pre><code class="language-bash">gcloud compute os-config patch-deployments create weekly-prod \
+  --file=patch-deployment.yaml   # lịch hằng tuần, instance filter theo label env=prod</code></pre>
+<h3>Container và GKE</h3>
+<ul><li>Base image tối giản (distroless/minimal), rebuild định kỳ để nhận bản vá, không chạy root, read-only filesystem.</li>
+<li>GKE: release channel + auto-upgrade, node auto-repair, Shielded GKE Nodes, Container-Optimized OS; GKE security posture dashboard báo lỗ hổng workload và cấu hình.</li>
+<li>Policy Controller (Gatekeeper) trên GKE để ép chuẩn Kubernetes (không privileged, có resource limits...).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Policy và phát hiện drift ở quy mô lớn">
+<summary><span class="t-title">Policy và phát hiện drift ở quy mô lớn</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Công cụ</th><th scope="col">Loại kiểm soát</th></tr></thead><tbody>
+<tr><td>Trước khi deploy (IaC)</td><td>Kiểm tra Terraform plan theo policy (ví dụ <code>gcloud beta terraform vet</code>), review code</td><td>Phòng ngừa sớm</td></tr>
+<tr><td>Lúc tạo/sửa resource</td><td>Organization Policy (managed + custom constraint)</td><td>Phòng ngừa</td></tr>
+<tr><td>Sau khi tạo</td><td>Security Health Analytics (built-in + custom module)</td><td>Phát hiện</td></tr>
+<tr><td>Gom và theo dõi drift</td><td>Security posture (SCC): posture gồm org policy + SHA detector, báo drift thành finding</td><td>Phòng ngừa + phát hiện</td></tr>
+<tr><td>Trong OS/Kubernetes</td><td>VM Manager OS policies, Policy Controller</td><td>Khắc phục drift cấu hình máy</td></tr></tbody></table></div>
+<ul><li>Drift: ai đó sửa tay resource lệch khỏi chuẩn (ví dụ gỡ policy, mở bucket) → posture/SHA tạo finding → tự động khắc phục bằng Cloud Run function nhận finding qua Pub/Sub.</li>
+<li>Cloud Asset Inventory: lịch sử cấu hình, feed thay đổi resource/IAM qua Pub/Sub cho phát hiện thời gian thực.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Chỉ image được build bởi pipeline chính thức mới được chạy trên GKE production</td><td>Binary Authorization yêu cầu attestation built-by-cloud-build (theo digest)</td><td>IAM trên Artifact Registry không ngăn deploy image từ registry khác.</td></tr>
+<tr><td>Chặn build khi image có CVE mức CRITICAL</td><td>On-Demand Scanning trong bước Cloud Build, fail theo severity</td><td>Automatic scanning chỉ báo sau khi push, không chặn build.</td></tr>
+<tr><td>Image đã chạy 2 tháng, CVE mới công bố — có được cảnh báo?</td><td>Continuous analysis cập nhật nếu image được pull trong 30 ngày; nếu không phải pull/quét lại</td><td>Bẫy: nghĩ quét một lần là đủ mãi mãi.</td></tr>
+<tr><td>Muốn bật Binary Authorization mà không làm gãy deploy hiện tại</td><td>Enforcement mode DRYRUN_AUDIT_LOG_ONLY, xem audit log</td><td>ALWAYS_DENY ngay sẽ chặn mọi thứ.</td></tr>
+<tr><td>Sự cố cần deploy hotfix chưa có attestation</td><td>Breakglass annotation, được audit và review sau</td><td>Tắt Binary Authorization toàn cluster là quá rộng.</td></tr>
+<tr><td>Bắt mọi service Cloud Run trong tổ chức dùng Binary Authorization</td><td>Org policy run.allowedBinaryAuthorizationPolicies</td><td>Nhắc từng team bật thủ công không enforce được.</td></tr>
+<tr><td>Vá hệ điều hành hàng tuần cho 2.000 VM theo nhóm</td><td>VM Manager patch deployment theo label</td><td>SSH chạy script tay không mở rộng, không báo cáo tuân thủ.</td></tr>
+<tr><td>Đảm bảo VM chỉ dùng image hardened nội bộ</td><td>Golden image pipeline + compute.trustedImageProjects</td><td>Hướng dẫn nội bộ không enforce.</td></tr>
+<tr><td>Phát hiện ai đó tắt cấu hình bảo mật sau khi deploy</td><td>Security posture drift / SHA finding + tự động khắc phục</td><td>Org policy không hồi tố và chỉ áp dụng lúc tạo/sửa.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-supply-chain" class="exam-tips"><h3 id="exam-tips-supply-chain">Tóm tắt</h3><div class="body">
+<ul><li>Artifact Analysis: automatic (khi push, theo digest), continuous (pull trong 30 ngày), On-Demand Scanning trong pipeline để chặn build.</li>
+<li>Binary Authorization: policy (default + cluster rule), attestor (KMS key), attestation theo digest, dry run, exempt pattern, breakglass; GKE và Cloud Run.</li>
+<li>Continuous validation kiểm tra Pod đang chạy.</li>
+<li>Golden image + image family + trustedImageProjects; MIG rolling update.</li>
+<li>VM Manager: patch job/deployment, inventory, OS policies.</li>
+<li>Drift: org policy (phòng ngừa) + SHA/posture (phát hiện) + tự động khắc phục.</li></ul>
+</div></aside>

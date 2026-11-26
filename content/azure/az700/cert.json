@@ -1,0 +1,32 @@
+{
+  "code": "AZ-700",
+  "name": "Azure Network Engineer",
+  "level": "Associate",
+  "heading": "Sổ tay Azure Network Engineer (AZ-700)",
+  "guide": "https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/az-700",
+  "domains": [
+    { "id": "core", "label": "Design & implement core networking infrastructure", "weight": [25, 30] },
+    { "id": "connectivity", "label": "Design, implement & manage connectivity services", "weight": [20, 25] },
+    { "id": "appdelivery", "label": "Design & implement application delivery services", "weight": [15, 20] },
+    { "id": "private", "label": "Design & implement private access to Azure services", "weight": [10, 15] },
+    { "id": "security", "label": "Design & implement Azure network security services", "weight": [15, 20] }
+  ],
+  "sections": [
+    { "hash": "ip-addressing", "name": "VNet, subnet & địa chỉ IP", "domain": "core", "desc": "Address space, subnet đặc biệt, delegation, public IP Standard, Public IP Prefix, Custom IP prefix (BYOIP)" },
+    { "hash": "dns", "name": "Phân giải tên: Azure DNS & Private Resolver", "domain": "core", "desc": "168.63.129.16, custom DNS, public/private zone, VNet link, auto-registration, DNS Private Resolver" },
+    { "hash": "peering-avnm", "name": "VNet peering & Azure Virtual Network Manager", "domain": "core", "desc": "Peering regional/global, gateway transit, service chaining, AVNM network group, connectivity config" },
+    { "hash": "routing-nat", "name": "Định tuyến, Route Server & NAT Gateway", "domain": "core", "desc": "System route, UDR, forced tunneling, effective routes, Route Server BGP, NAT Gateway, default outbound" },
+    { "hash": "network-monitoring", "name": "Giám sát mạng, DDoS & Defender for Cloud", "domain": "core", "desc": "Network Watcher, Connection monitor, Network Insights, DDoS Protection, Secure Score, attack path" },
+    { "hash": "s2s-vpn", "name": "Site-to-site VPN", "domain": "connectivity", "desc": "SKU AZ, route-based vs policy-based, local network gateway, IPsec/IKE policy, active-active, BGP" },
+    { "hash": "p2s-vpn", "name": "Point-to-site VPN", "domain": "connectivity", "desc": "OpenVPN/IKEv2/SSTP, certificate, RADIUS, Entra ID, Azure VPN Client, Always On, Azure Network Adapter" },
+    { "hash": "expressroute", "name": "Azure ExpressRoute", "domain": "connectivity", "desc": "Mô hình kết nối, SKU Local/Standard/Premium, peering, gateway, Global Reach, FastPath, Direct, BFD" },
+    { "hash": "virtual-wan", "name": "Azure Virtual WAN", "domain": "connectivity", "desc": "Basic vs Standard, virtual hub, scale unit, hub routing, routing intent, NVA trong hub, secured hub" },
+    { "hash": "load-balancer-tm", "name": "Azure Load Balancer & Traffic Manager", "domain": "appdelivery", "desc": "Standard/Gateway LB, public/internal, cross-region, rule, inbound NAT, outbound SNAT, Traffic Manager" },
+    { "hash": "application-gateway", "name": "Azure Application Gateway", "domain": "appdelivery", "desc": "v2 autoscale, listener, rule, backend settings, health probe, TLS end-to-end, rewrite, chọn dịch vụ LB" },
+    { "hash": "front-door", "name": "Azure Front Door", "domain": "appdelivery", "desc": "Standard vs Premium, endpoint/route/origin group, caching, rules engine, TLS, Private Link origin" },
+    { "hash": "private-access", "name": "Private Link, private endpoint & service endpoint", "domain": "private", "desc": "Private endpoint, DNS privatelink, Private Link service, on-prem, service endpoint & policy" },
+    { "hash": "nsg-asg", "name": "NSG, ASG, flow logs & Bastion", "domain": "security", "desc": "NSG rule, default rule, ASG, VNet flow logs, IP flow verify, Bastion NSG, AVNM security admin rule" },
+    { "hash": "azure-firewall", "name": "Azure Firewall & Firewall Manager", "domain": "security", "desc": "SKU Basic/Standard/Premium, rule processing, Firewall Policy, DNS proxy, forced tunneling, secured hub" },
+    { "hash": "waf", "name": "Web Application Firewall (WAF)", "domain": "security", "desc": "WAF trên App Gateway & Front Door, Detection/Prevention, DRS/CRS, custom rule, exclusion, liên kết policy" }
+  ]
+}

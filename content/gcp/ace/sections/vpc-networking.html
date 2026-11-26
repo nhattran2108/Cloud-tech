@@ -1,0 +1,178 @@
+<details class="topic" data-track="VPC và subnet: auto mode vs custom mode">
+<summary><span class="t-title">VPC và subnet: auto mode vs custom mode</span></summary>
+<div class="body">
+<h3>Đặc điểm VPC của Google Cloud</h3>
+<ul><li><strong>VPC là global</strong>, <strong>subnet là regional</strong> (trải mọi zone trong region). VM ở hai region cùng VPC nói chuyện bằng internal IP, không cần peering.</li>
+<li>Route và firewall thuộc VPC; mỗi project mới có VPC <code>default</code> (auto mode) trừ khi bị Org Policy chặn.</li>
+<li>Subnet có primary IPv4 range và có thể thêm <strong>secondary range</strong> (alias IP cho Pod/Service của GKE).</li>
+<li><strong>Private Google Access</strong> bật theo subnet: VM không có external IP vẫn gọi được Google API (Cloud Storage, BigQuery...).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Auto mode</td><td>Tự tạo một subnet mỗi region từ dải định sẵn; region mới tự có subnet</td><td>Thử nghiệm nhanh</td></tr>
+<tr><td>Custom mode</td><td>Tự định nghĩa subnet, region, dải IP</td><td><strong>Production</strong>, cần kiểm soát dải IP, kết nối hybrid/peering không trùng IP</td></tr></tbody></table></div>
+<ul><li>Chuyển auto → custom được (một chiều), không chuyển ngược.</li>
+<li>Hai VPC auto mode không peer được với nhau vì trùng dải.</li></ul>
+<pre><code class="language-bash">gcloud compute networks create prod-vpc --subnet-mode=custom
+gcloud compute networks subnets create web-sg --network=prod-vpc \
+    --region=asia-southeast1 --range=10.10.0.0/20 \
+    --secondary-range=pods=10.20.0.0/16,services=10.30.0.0/20 \
+    --enable-private-ip-google-access --enable-flow-logs
+gcloud compute networks update legacy-vpc --switch-to-custom-subnet-mode
+gcloud compute networks subnets list --network=prod-vpc</code></pre>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>VPC global, subnet regional</td><td>VPC regional, subnet theo AZ</td></tr>
+<tr><td>Firewall rule/policy gắn VPC, target bằng tag/service account</td><td>Security group gắn ENI + NACL gắn subnet</td></tr>
+<tr><td>Private Google Access</td><td>VPC endpoint (gateway/interface)</td></tr>
+<tr><td>Shared VPC</td><td>VPC sharing qua AWS RAM</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Shared VPC và VPC Network Peering">
+<summary><span class="t-title">Shared VPC và VPC Network Peering</span></summary>
+<div class="body">
+<h3>Shared VPC</h3>
+<pre class="flow-diagram"><code class="language-text">Organization
+├── Host project: net-host-prod   ← sở hữu prod-vpc, subnet, firewall, VPN/Interconnect
+├── Service project: app-a-prod   ← VM/GKE dùng subnet của host
+└── Service project: app-b-prod
+Vai trò:
+  Shared VPC Admin (roles/compute.xpnAdmin) ở org/folder → bật host, gắn service project
+  Network User (roles/compute.networkUser) trên subnet/host → team app tạo resource trong subnet
+  Network Admin / Security Admin ở host → quản lý mạng, firewall tập trung</code></pre>
+<pre><code class="language-bash">gcloud compute shared-vpc enable net-host-prod
+gcloud compute shared-vpc associated-projects add app-a-prod --host-project=net-host-prod
+gcloud compute networks subnets add-iam-policy-binding web-sg --region=asia-southeast1 \
+    --project=net-host-prod --member="group:app-a-devs@example.com" \
+    --role="roles/compute.networkUser"</code></pre>
+<h3>VPC Network Peering</h3>
+<ul><li>Kết nối hai VPC (cùng hoặc khác project/organization) bằng internal IP qua mạng Google.</li>
+<li><strong>Không transitive</strong>: A–B và A–C không giúp B nói chuyện với C.</li>
+<li>Dải subnet <strong>không được trùng</strong>; cả hai phía phải tạo peering.</li>
+<li>Subnet route luôn được trao đổi; custom route (static/dynamic) chỉ khi bật export/import.</li>
+<li>Firewall không được trao đổi — mỗi VPC tự mở firewall cho dải bên kia. Network tag/service account của VPC kia không dùng làm source được.</li></ul>
+<pre><code class="language-bash">gcloud compute networks peerings create a-to-b --network=vpc-a \
+    --peer-project=proj-b --peer-network=vpc-b --export-custom-routes --import-custom-routes
+# Phía B tạo peering ngược lại thì trạng thái mới ACTIVE</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>Một tổ chức, quản lý mạng tập trung, nhiều project ứng dụng</td><td>Shared VPC</td></tr>
+<tr><td>Kết nối VPC của hai tổ chức/đối tác, hoặc VPC có quản trị riêng</td><td>VPC Network Peering</td></tr>
+<tr><td>Nhiều VPC cần kết nối hub-and-spoke có tính chuyển tiếp</td><td>Network Connectivity Center</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="VPC firewall rules">
+<summary><span class="t-title">VPC firewall rules</span></summary>
+<div class="body">
+<h3>Thuộc tính của rule</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Giá trị</th></tr></thead><tbody><tr><td>Direction</td><td>INGRESS hoặc EGRESS</td></tr>
+<tr><td>Priority</td><td>0 (cao nhất) – 65535; mặc định 1000; số nhỏ thắng</td></tr>
+<tr><td>Action</td><td>allow / deny</td></tr>
+<tr><td>Target</td><td>All instances, <strong>network tag</strong>, hoặc <strong>service account</strong></td></tr>
+<tr><td>Source (ingress) / Destination (egress)</td><td>Dải IP; với ingress còn có source tag hoặc source service account</td></tr>
+<tr><td>Protocol/port</td><td><code>tcp:80,443</code>, <code>udp:53</code>, <code>icmp</code>, <code>all</code></td></tr>
+<tr><td>Logging</td><td>Bật firewall rules logging để ghi kết nối khớp rule</td></tr></tbody></table></div>
+<ul><li>Firewall là <strong>stateful</strong>: kết nối đã được allow thì traffic trả về tự đi qua.</li>
+<li><strong>Implied rules</strong> (ưu tiên thấp nhất): deny mọi ingress, allow mọi egress — không xóa được, chỉ ghi đè bằng rule có priority cao hơn.</li>
+<li>VPC <code>default</code> có sẵn <code>default-allow-internal</code>, <code>default-allow-ssh</code>, <code>default-allow-rdp</code>, <code>default-allow-icmp</code> (SSH/RDP mở từ mọi nơi — nên xóa/thu hẹp).</li>
+<li>Target bằng <strong>service account</strong> chặt hơn network tag: ai sửa được VM là sửa được tag, còn gắn SA cần quyền <code>actAs</code>.</li></ul>
+<pre><code class="language-bash">gcloud compute firewall-rules create allow-lb-to-web --network=prod-vpc \
+    --direction=INGRESS --priority=1000 --action=allow --rules=tcp:8080 \
+    --source-ranges=35.191.0.0/16,130.211.0.0/22 --target-tags=web --enable-logging
+
+gcloud compute firewall-rules create web-to-db --network=prod-vpc \
+    --direction=INGRESS --action=allow --rules=tcp:5432 \
+    --source-service-accounts=web-sa@a-prod-4821.iam.gserviceaccount.com \
+    --target-service-accounts=db-sa@a-prod-4821.iam.gserviceaccount.com
+
+gcloud compute firewall-rules create deny-egress-internet --network=prod-vpc \
+    --direction=EGRESS --priority=900 --action=deny --rules=all --destination-ranges=0.0.0.0/0
+
+gcloud compute firewall-rules list --filter="network:prod-vpc" --sort-by=priority</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cloud NGFW: firewall policy và secure tag">
+<summary><span class="t-title">Cloud NGFW: firewall policy và secure tag</span></summary>
+<div class="body">
+<h3>Các loại firewall policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Gắn vào</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Hierarchical firewall policy</td><td>Organization hoặc folder</td><td>Baseline toàn công ty (chặn RDP từ Internet, cho phép dải health check), áp mọi VPC bên dưới</td></tr>
+<tr><td>Global network firewall policy</td><td>Một hoặc nhiều VPC (mọi region)</td><td>Thay thế dần VPC firewall rules, gom rule thành policy, hỗ trợ secure tag, FQDN...</td></tr>
+<tr><td>Regional network firewall policy</td><td>VPC trong một region</td><td>Rule chỉ cho một region</td></tr>
+<tr><td>VPC firewall rules</td><td>Một VPC</td><td>Cách truyền thống, vẫn được hỗ trợ</td></tr></tbody></table></div>
+<p>Action trong policy: <code>allow</code>, <code>deny</code>, <code>goto_next</code> (chuyển xuống tầng đánh giá tiếp theo), <code>apply_security_profile_group</code> (đưa qua kiểm tra L7/IPS — tier Enterprise).</p>
+<h3>Thứ tự đánh giá mặc định</h3>
+<div class="flow"><div class="node">Hierarchical policy của organization → các folder từ trên xuống</div>
+<div class="arrow">↓ goto_next / không khớp</div>
+<div class="node">Regional system firewall policy (Google quản lý)</div>
+<div class="arrow">↓</div>
+<div class="node">VPC firewall rules</div>
+<div class="arrow">↓</div>
+<div class="node">Global network firewall policy → Regional network firewall policy</div>
+<div class="arrow">↓</div>
+<div class="node">Implied rules (ingress deny, egress allow)</div></div>
+<p>Có thể đặt <code>BEFORE_CLASSIC_FIREWALL</code> để network firewall policy được đánh giá trước VPC firewall rules (<code>gcloud compute networks update --network-firewall-policy-enforcement-order</code>).</p>
+<h3>Secure tag vs network tag</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Network tag</th><th scope="col">Secure tag (Resource Manager tag)</th></tr></thead><tbody><tr><td>Bản chất</td><td>Chuỗi tự do trên VM</td><td>Resource có IAM; key gắn purpose firewall + phạm vi VPC hoặc organization</td></tr>
+<tr><td>Ai gắn được</td><td>Ai có quyền sửa VM</td><td>Chỉ người có quyền dùng tag value (Tag User)</td></tr>
+<tr><td>Dùng trong</td><td>VPC firewall rules</td><td>Network firewall policy, hierarchical policy; dùng được qua peering</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Tạo secure tag dùng cho firewall
+gcloud resource-manager tags keys create fw-role --parent=organizations/123456789012 \
+    --purpose=GCE_FIREWALL --purpose-data=network=a-prod-4821/prod-vpc
+gcloud resource-manager tags values create web --parent=123456789012/fw-role
+
+# Global network firewall policy + rule dùng secure tag + gắn vào VPC
+gcloud compute network-firewall-policies create prod-fw --global
+gcloud compute network-firewall-policies rules create 1000 --firewall-policy=prod-fw \
+    --global-firewall-policy --direction=INGRESS --action=allow \
+    --layer4-configs=tcp:443 --src-ip-ranges=0.0.0.0/0 \
+    --target-secure-tags=123456789012/fw-role/web
+gcloud compute network-firewall-policies associations create --firewall-policy=prod-fw \
+    --network=prod-vpc --global-firewall-policy
+
+# Hierarchical policy ở organization
+gcloud compute firewall-policies create --short-name=org-baseline --organization=123456789012
+gcloud compute firewall-policies rules create 100 --firewall-policy=org-baseline \
+    --organization=123456789012 --direction=INGRESS --action=deny \
+    --layer4-configs=tcp:3389 --src-ip-ranges=0.0.0.0/0
+gcloud compute firewall-policies associations create --firewall-policy=org-baseline \
+    --organization=123456789012</code></pre>
+<p>Tier Cloud NGFW: <strong>Essentials</strong> (rule theo IP/port/protocol, tag), <strong>Standard</strong> (thêm FQDN object, threat intelligence), <strong>Enterprise</strong> (IDS/IPS, URL filtering, malware sandbox).</p>
+</div>
+</details>
+<details class="topic" data-track="Kết nối hybrid: Cloud VPN, Cloud Interconnect">
+<summary><span class="t-title">Kết nối hybrid: Cloud VPN, Cloud Interconnect</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>HA VPN</td><td>IPsec qua Internet, gateway 2 interface (2 IP); SLA 99.99% khi cấu hình đủ tunnel; dùng BGP qua Cloud Router</td><td>Nhanh, rẻ, băng thông vừa, mã hóa qua Internet</td></tr>
+<tr><td>Classic VPN</td><td>Một interface, hỗ trợ static routing; Google khuyến nghị chuyển sang HA VPN</td><td>Hệ thống cũ</td></tr>
+<tr><td>Dedicated Interconnect</td><td>Kết nối vật lý tại colocation; circuit 10/100/400 Gbps</td><td>Băng thông lớn, ổn định, bạn có thiết bị ở colocation của Google</td></tr>
+<tr><td>Partner Interconnect</td><td>Qua nhà cung cấp dịch vụ; VLAN attachment 50 Mbps – 50 Gbps</td><td>Không ở gần colocation hoặc cần băng thông nhỏ hơn 10 Gbps</td></tr>
+<tr><td>Cross-Cloud Interconnect</td><td>Kết nối vật lý tới AWS, Azure, OCI, Alibaba Cloud</td><td>Multicloud băng thông lớn</td></tr></tbody></table></div>
+<ul><li><strong>Cloud Router</strong>: BGP speaker managed, quảng bá/học route động cho VPN và Interconnect; dynamic routing mode <em>regional</em> hoặc <em>global</em> (route học được dùng cho subnet mọi region).</li>
+<li>Interconnect không mã hóa mặc định; cần mã hóa thì HA VPN over Interconnect hoặc MACsec cho Cloud Interconnect (tùy loại kết nối).</li>
+<li>Muốn đạt SLA cao nhất với Interconnect: nhiều connection ở metro/edge availability domain khác nhau theo topology khuyến nghị.</li></ul>
+<pre><code class="language-bash">gcloud compute vpn-gateways create ha-gw --network=prod-vpc --region=asia-southeast1
+gcloud compute routers create cr-sg --network=prod-vpc --region=asia-southeast1 --asn=65010
+gcloud compute external-vpn-gateways create onprem-gw --interfaces=0=198.51.100.10,1=198.51.100.11
+gcloud compute vpn-tunnels create t0 --region=asia-southeast1 --vpn-gateway=ha-gw --interface=0 \
+    --peer-external-gateway=onprem-gw --peer-external-gateway-interface=0 \
+    --router=cr-sg --ike-version=2 --shared-secret=REPLACE_FROM_SECRET_MANAGER
+# Lặp lại cho t1 (interface 1), sau đó thêm BGP interface/peer trên Cloud Router</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Production cần kiểm soát dải IP, sẽ kết nối on-prem</td><td>Custom mode VPC</td><td>Auto mode tự tạo subnet ở mọi region, dễ trùng IP với on-prem</td></tr>
+<tr><td>Team mạng quản lý tập trung, nhiều team app ở project riêng</td><td>Shared VPC (host + service project), Network User trên subnet</td><td>Peering mỗi cặp project phức tạp và không transitive</td></tr>
+<tr><td>VPC A peer với B và C; B không tới được C</td><td>Peer trực tiếp B–C (hoặc dùng NCC)</td><td>Peering không transitive</td></tr>
+<tr><td>Chỉ VM web được nhận traffic tcp:443 từ Internet</td><td>Ingress allow tcp:443 target tag/SA web</td><td>Không cần rule egress cho traffic trả về — firewall stateful</td></tr>
+<tr><td>Rule deny priority 1000 và allow priority 500 cùng khớp</td><td>Allow thắng (500 &lt; 1000)</td><td>Số nhỏ là ưu tiên cao</td></tr>
+<tr><td>Chặn RDP từ Internet cho mọi VPC trong tổ chức, team dự án không gỡ được</td><td>Hierarchical firewall policy ở organization với action deny</td><td>VPC firewall rule ở từng project có thể bị owner project sửa</td></tr>
+<tr><td>Không muốn người sửa VM tự gắn tag để vượt firewall</td><td>Target bằng service account hoặc secure tag (có IAM)</td><td>Network tag do ai có quyền sửa VM cũng đổi được</td></tr>
+<tr><td>VM không external IP cần đọc Cloud Storage</td><td>Bật Private Google Access trên subnet</td><td>Cloud NAT là cho Internet nói chung, không bắt buộc cho Google API</td></tr>
+<tr><td>Kết nối on-prem nhanh trong một tuần, 1 Gbps, mã hóa</td><td>HA VPN + Cloud Router (BGP)</td><td>Interconnect cần thời gian cấp kênh vật lý</td></tr>
+<tr><td>Cần 20 Gbps ổn định, đã có thiết bị tại colocation của Google</td><td>Dedicated Interconnect</td><td>VPN qua Internet không đảm bảo băng thông/độ trễ</td></tr>
+<tr><td>Văn phòng xa colocation, cần 500 Mbps riêng</td><td>Partner Interconnect</td><td>Dedicated yêu cầu hiện diện tại colocation</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-networking" class="exam-tips"><h3 id="exam-tips-vpc-networking">Tóm tắt</h3><div class="body">
+<ul><li>VPC global, subnet regional; custom mode cho production; auto → custom là một chiều.</li>
+<li>Shared VPC: host/service project, Network User trên subnet. Peering: không transitive, không trùng IP, không chia sẻ firewall.</li>
+<li>Firewall rule: priority 0–65535 (nhỏ thắng), stateful, implied deny ingress / allow egress; target tag hoặc service account.</li>
+<li>Cloud NGFW: hierarchical (org/folder) → VPC rules → global → regional network policy; secure tag có IAM; goto_next.</li>
+<li>HA VPN (99.99%, BGP qua Cloud Router), Dedicated (10/100/400 Gbps), Partner (50 Mbps–50 Gbps), Cross-Cloud Interconnect.</li></ul>
+</div></aside>

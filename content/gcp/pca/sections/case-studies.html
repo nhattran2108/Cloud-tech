@@ -1,0 +1,109 @@
+<details class="topic" data-track="Altostrat Media: nền tảng media + generative AI">
+<summary><span class="t-title">Altostrat Media: nền tảng media + generative AI</span></summary>
+<div class="body">
+<p>Mỗi đề thi chuẩn có 2 case study trong 4 case chính thức; câu hỏi case study chiếm khoảng 20–30% đề và xem được trên màn hình chia đôi. Học kỹ yêu cầu của cả 4 trước khi thi.</p>
+<h3>Bối cảnh (tóm tắt)</h3>
+<ul><li>Công ty media có kho audio/video lớn (podcast, phỏng vấn, tin tức, phim tài liệu). Đã dùng Google Cloud: GKE cho nền tảng nội dung, Cloud Storage cho thư viện, BigQuery làm data warehouse, Cloud Run functions cho tác vụ sự kiện (transcode, trích metadata, gợi ý).</li>
+<li>Còn hệ thống on-prem cho ingest và lưu trữ (archival), sẽ hiện đại hóa. Identity: Google Identity + IdP bên thứ ba. Giám sát: Cloud Monitoring + Prometheus, alert qua email.</li>
+<li>Ưu tiên của lãnh đạo: <strong>độ tin cậy và quản lý chi phí</strong>.</li></ul>
+<h3>Yêu cầu → giải pháp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Đề xuất</th></tr></thead><tbody><tr><td>CI/CD hiện đại cho container, quản lý tập trung; Kubernetes cả on-prem và cloud</td><td>Cloud Build + Artifact Registry + Cloud Deploy; GKE fleet gồm cluster GKE và cluster on-prem (Google Distributed Cloud software-only), cấu hình thống nhất bằng Config Sync/Policy Controller</td></tr>
+<tr><td>Kết nối hybrid an toàn, hiệu năng cao cho ingest</td><td>Dedicated Interconnect (2 metro cho 99,99%) hoặc Partner Interconnect; HA VPN over Interconnect hoặc MACsec nếu cần mã hóa đường truyền</td></tr>
+<tr><td>Tối ưu chi phí lưu trữ media đang tăng, vẫn HA</td><td>Cloud Storage Autoclass (hoặc lifecycle) + dual/multi-region cho nội dung phục vụ; Cloud CDN trước backend bucket</td></tr>
+<tr><td>Tóm tắt nội dung, trích metadata (NLP + vision), phân tích xu hướng</td><td>Gemini đa phương thức trên Agent Platform đọc trực tiếp audio/video từ Cloud Storage; pipeline sự kiện Eventarc → Cloud Run; kết quả vào BigQuery để phân tích</td></tr>
+<tr><td>Phát hiện, lọc nội dung độc hại</td><td>Bộ lọc an toàn của Gemini, Video Intelligence/Vision API cho nội dung không phù hợp; Model Armor cho prompt/response của chatbot</td></tr>
+<tr><td>AI auditable, giải thích được</td><td>Log prompt/response (Cloud Logging, BigQuery), Gen AI evals, grounding có trích nguồn, human review cho quyết định gỡ nội dung</td></tr>
+<tr><td>Chatbot ngôn ngữ tự nhiên 24/7, cá nhân hóa</td><td>Agent xây bằng ADK trên Agent Runtime (hoặc Agent Studio), RAG trên thư viện nội dung bằng Agent Search/RAG Engine, Recommendations cho gợi ý nội dung</td></tr>
+<tr><td>Vận hành tin cậy cả hybrid</td><td>Managed Service for Prometheus (giữ PromQL), alert routing sang PagerDuty/on-call thay email, SLO trên Cloud Monitoring</td></tr></tbody></table></div>
+<h3>Trade-off chính</h3>
+<ul><li>Dùng Gemini (API managed) thay vì tự train model: nhanh, ít vận hành; chỉ fine-tune khi chất lượng chưa đủ.</li>
+<li>Autoclass vs lifecycle cố định: Autoclass hợp với nội dung có thể "viral" lại bất ngờ.</li>
+<li>Kubernetes on-prem làm tăng độ phức tạp; chỉ giữ cho ingest/archival đến khi migrate xong.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cymbal Retail: catalog AI &amp; conversational commerce">
+<summary><span class="t-title">Cymbal Retail: catalog AI &amp; conversational commerce</span></summary>
+<div class="body">
+<h3>Bối cảnh</h3>
+<ul><li>Retailer online tăng trưởng nhanh, catalog rất lớn trải nhiều ngành hàng. Môi trường lai on-prem + cloud; MySQL, SQL Server, Redis, MongoDB; Kubernetes; tích hợp file SFTP + ETL batch; web app tìm sản phẩm bằng truy vấn SQL theo tên/danh mục; IVR + call center nhập đơn thủ công; giám sát Grafana, Nagios, Elastic.</li>
+<li>Ba trụ cột: làm giàu catalog bằng gen AI; conversational commerce với Discovery AI; hiện đại hóa stack kỹ thuật. Muốn giảm chi phí call center và data center.</li></ul>
+<h3>Yêu cầu → giải pháp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Đề xuất</th></tr></thead><tbody><tr><td>Sinh thuộc tính sản phẩm từ tiêu đề, mô tả, ảnh của nhà cung cấp, khớp cấu trúc catalog</td><td>Gemini đa phương thức với structured output (JSON schema theo taxonomy), chạy batch inference trên Agent Platform; pipeline file nhà cung cấp → Cloud Storage → Cloud Run/Dataflow</td></tr>
+<tr><td>Sinh biến thể ảnh, đổi nền, đổi màu, thêm chữ</td><td>Imagen (model sinh/chỉnh ảnh) qua Agent Platform</td></tr>
+<tr><td>Human-in-the-loop duyệt nội dung AI</td><td>UI nội bộ trên Cloud Run (bảo vệ bằng IAP), hàng chờ duyệt trong Firestore/Cloud SQL; chỉ nội dung được duyệt mới ghi vào catalog</td></tr>
+<tr><td>Tìm sản phẩm bằng ngôn ngữ tự nhiên, kết quả liên quan</td><td>Agent Search for Commerce (trước đây Vertex AI Search for commerce/Retail API; release note 06/2026 đổi tiếp thành AI Commerce Search trong Gemini Enterprise for CX)</td></tr>
+<tr><td>Virtual agent trên web/app, giảm tải call center</td><td>Conversational agent trong Gemini Enterprise for CX (thay IVR), gọi search và API đơn hàng; chuyển sang nhân viên khi cần</td></tr>
+<tr><td>Scale theo catalog và tăng trưởng</td><td>Managed DB: Cloud SQL/AlloyDB (MySQL/SQL Server), Memorystore (Redis), Firestore with MongoDB compatibility; GKE Autopilot hoặc Cloud Run</td></tr>
+<tr><td>Bảo mật, tuân thủ dữ liệu khách hàng</td><td>PCI DSS scope tối thiểu (tokenization thanh toán), Sensitive Data Protection để che PII trong transcript, Model Armor, VPC SC, CMEK</td></tr>
+<tr><td>Thay tích hợp SFTP/ETL thủ công</td><td>Apigee cho API đối tác, Pub/Sub + Dataflow thay batch; Cloud Monitoring thay công cụ rời rạc</td></tr></tbody></table></div>
+<h3>Trade-off chính</h3>
+<ul><li>Dùng sản phẩm search chuyên ngành (managed) thay vì tự dựng vector search + LLM: nhanh, tối ưu cho commerce; đổi lại ít kiểm soát ranking.</li>
+<li>HITL làm chậm onboarding nhưng bắt buộc theo yêu cầu; có thể auto-approve khi độ tin cậy cao và chỉ review mẫu.</li>
+<li>Giữ MongoDB API (Firestore compatibility) giảm sửa code so với chuyển hẳn sang Firestore native.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="EHR Healthcare: SaaS y tế rời colocation">
+<summary><span class="t-title">EHR Healthcare: SaaS y tế rời colocation</span></summary>
+<div class="body">
+<h3>Bối cảnh</h3>
+<ul><li>Cung cấp phần mềm hồ sơ sức khỏe điện tử dạng SaaS cho phòng khám, bệnh viện, bảo hiểm đa quốc gia; tăng trưởng theo cấp số nhân. Chạy ở nhiều colocation, một hợp đồng sắp hết.</li>
+<li>Ứng dụng web, nhiều phần đã container hóa trên các cluster Kubernetes; MySQL, SQL Server, Redis, MongoDB. Tích hợp file/API cũ với nhà bảo hiểm ở on-prem, sẽ thay trong vài năm, chưa di chuyển. User quản lý bằng Microsoft Active Directory. Monitoring open-source, alert email bị bỏ qua.</li>
+<li>Yêu cầu: tối thiểu 99,9% availability, giảm latency, tuân thủ quy định, giảm chi phí quản trị, onboard nhà bảo hiểm nhanh, dự đoán/báo cáo xu hướng.</li></ul>
+<h3>Yêu cầu → giải pháp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Đề xuất</th></tr></thead><tbody><tr><td>Quản lý nhất quán nhiều môi trường container, scale và dựng môi trường mới động</td><td>Regional GKE (Autopilot để giảm quản trị), fleet + Config Sync; Terraform/Infrastructure Manager tạo môi trường theo template</td></tr>
+<tr><td>Kết nối an toàn, hiệu năng cao với on-prem; giữ interface cũ</td><td>Dedicated Interconnect topology 99,99% (hoặc tối thiểu 99,9%), Cloud Router; Cloud DNS forwarding</td></tr>
+<tr><td>99,9% availability, giảm latency</td><td>Global external Application LB + Cloud CDN, regional cluster, Cloud SQL HA; cân nhắc multi-region cho khách hàng đa quốc gia</td></tr>
+<tr><td>Database</td><td>MySQL/SQL Server → Cloud SQL (DMS); Redis → Memorystore; MongoDB → Firestore with MongoDB compatibility hoặc MongoDB Atlas</td></tr>
+<tr><td>Identity với AD</td><td>Đồng bộ AD → Cloud Identity bằng Google Cloud Directory Sync + SSO SAML với AD FS/Entra ID (hoặc Workforce Identity Federation)</td></tr>
+<tr><td>Logging, retention, monitoring, alert nhất quán</td><td>Aggregated log sink về log bucket tập trung có retention theo quy định; Cloud Monitoring + SLO + alert qua PagerDuty/Slack thay email</td></tr>
+<tr><td>Ingest dữ liệu từ nhà cung cấp mới, insight, dự đoán</td><td>Apigee cho API đối tác; Pub/Sub/Dataflow → BigQuery; Cloud Healthcare API (FHIR/HL7v2) nếu chuẩn y tế; BigQuery ML/Agent Platform cho dự đoán</td></tr>
+<tr><td>Tuân thủ (dữ liệu sức khỏe)</td><td>HIPAA BAA, chỉ dùng dịch vụ covered; CMEK, VPC SC, Data Access audit log, Sensitive Data Protection cho de-identification trước khi phân tích</td></tr></tbody></table></div>
+<h3>Trade-off chính</h3>
+<ul><li>Deadline colocation → rehost/replatform container sang GKE trước, tối ưu sau; không refactor lớn.</li>
+<li>Interconnect tốn thời gian cấp phát; dùng HA VPN tạm thời trong lúc chờ.</li>
+<li>Multi-region tăng chi phí; 99,9% đạt được bằng regional HA, multi-region chỉ khi cần latency toàn cầu.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="KnightMotives Automotive: xe kết nối, AI &amp; dữ liệu">
+<summary><span class="t-title">KnightMotives Automotive: xe kết nối, AI &amp; dữ liệu</span></summary>
+<div class="body">
+<h3>Bối cảnh</h3>
+<ul><li>Hãng xe (BEV, hybrid, ICE) hướng xe tự lái; trải nghiệm trong xe hybrid/ICE lạc hậu, doanh số giảm; muốn hiện đại hóa trải nghiệm trên mọi dòng xe trong 5 năm.</li>
+<li>Hệ thống đặt xe online (build-to-order) không ổn định, đại lý bất mãn. IT chủ yếu on-prem + vài cloud; supply chain trên mainframe cũ, ERP cũ; nhiều code base trong xe; kết nối nhà máy và vùng nông thôn kém. Từng bị lộ dữ liệu; phải tuân thủ quy định bảo vệ dữ liệu của EU; muốn monetize dữ liệu.</li></ul>
+<h3>Yêu cầu → giải pháp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Đề xuất</th></tr></thead><tbody><tr><td>Hybrid cloud, hiện đại hóa dần hệ thống cũ</td><td>Interconnect HQ/nhà máy ↔ Google Cloud; NCC làm hub kết nối nhiều site; Apigee bọc mainframe/ERP bằng API (strangler), migrate dần</td></tr>
+<tr><td>Ingest telemetry xe quy mô lớn, kết nối chập chờn</td><td>Xe gửi theo lô khi có mạng (store-and-forward) → Pub/Sub → Dataflow → Bigtable (truy vấn theo xe/thời gian) + BigQuery (phân tích)</td></tr>
+<tr><td>AI trong xe, real-time ở vùng sóng yếu</td><td>Model nhỏ chạy on-device/edge cho tính năng realtime; model lớn trên Agent Platform khi có kết nối; Google Distributed Cloud tại nhà máy cho xử lý cục bộ</td></tr>
+<tr><td>Phát triển xe tự lái, môi trường mô phỏng</td><td>AI Hypercomputer: GPU/TPU cho training, GKE chạy simulation quy mô lớn, Spot VM cho job chịu gián đoạn, Dynamic Workload Scheduler cho capacity GPU</td></tr>
+<tr><td>Monetize dữ liệu, phá silo</td><td>BigQuery + Dataplex Universal Catalog (governance, lineage); chia sẻ an toàn bằng BigQuery sharing (Analytics Hub) và authorized view; de-identify bằng Sensitive Data Protection</td></tr>
+<tr><td>Bảo mật sau sự cố lộ dữ liệu</td><td>Security Command Center, VPC SC, CMEK/Cloud EKM, org policy, least privilege, kế hoạch incident response</td></tr>
+<tr><td>Tuân thủ EU</td><td>Org policy resource locations giới hạn region EU, Assured Workloads (gói kiểm soát EU), data residency cho dữ liệu cá nhân</td></tr>
+<tr><td>Build-to-order ổn định, dealer tools, CRM</td><td>Hệ đặt hàng trên Cloud Run/GKE + Cloud SQL/Spanner; API cho đại lý qua Apigee; dealer tool web (đại lý không có ngân sách phần cứng → SaaS/web)</td></tr></tbody></table></div>
+<h3>Trade-off chính</h3>
+<ul><li>Edge vs cloud: tính năng an toàn/realtime phải chạy trong xe; cloud dùng cho training, phân tích, cập nhật.</li>
+<li>Monetize dữ liệu mâu thuẫn với quyền riêng tư: cần consent, ẩn danh hóa, residency EU.</li>
+<li>Mainframe: bọc API trước, thay thế sau; big-bang rủi ro cao.</li>
+<li>Upskilling và giao tiếp business–tech là yêu cầu rõ trong đề: chọn dịch vụ managed, đào tạo, Cloud Adoption Framework.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>EHR: alert email bị bỏ qua, cần hành động chủ động</td><td>Cloud Monitoring alert policy + notification channel on-call (PagerDuty/Slack), SLO burn-rate</td><td>Alert có người chịu trách nhiệm. Bẫy: thêm người nhận email.</td></tr>
+<tr><td>EHR: user trong AD, muốn SSO vào Google Cloud</td><td>Google Cloud Directory Sync + SAML SSO (hoặc Workforce Identity Federation)</td><td>Giữ AD là nguồn sự thật. Bẫy: tạo user thủ công trong Cloud Identity.</td></tr>
+<tr><td>Altostrat: giảm chi phí lưu trữ media nhưng nội dung cũ có thể đột ngột hot</td><td>Autoclass</td><td>Tự chuyển class theo truy cập. Bẫy: lifecycle đẩy về Archive.</td></tr>
+<tr><td>Altostrat: Kubernetes on-prem và cloud quản lý tập trung</td><td>GKE fleet + Google Distributed Cloud (software-only) + Config Sync</td><td>Một mặt phẳng quản lý. Bẫy: tự dựng Kubernetes upstream on-prem và quản lý riêng.</td></tr>
+<tr><td>Cymbal: khách tìm sản phẩm bằng câu tự nhiên, catalog lớn</td><td>Agent Search for Commerce / AI Commerce Search</td><td>Search chuyên commerce, managed. Bẫy: tiếp tục truy vấn SQL LIKE trên database quan hệ.</td></tr>
+<tr><td>Cymbal: nội dung AI phải được nhân viên duyệt trước khi lên catalog</td><td>Workflow HITL: hàng chờ duyệt + UI nội bộ bảo vệ bằng IAP</td><td>Đáp ứng yêu cầu HITL. Bẫy: ghi thẳng output model vào catalog.</td></tr>
+<tr><td>KnightMotives: dữ liệu cá nhân người lái ở EU phải ở EU</td><td>Org policy <code>gcp.resourceLocations</code> + Assured Workloads cho EU</td><td>Chặn tạo resource ngoài vùng. Bẫy: chỉ ghi chính sách trong tài liệu.</td></tr>
+<tr><td>KnightMotives: telemetry hàng triệu xe, truy vấn lịch sử theo xe</td><td>Pub/Sub → Dataflow → Bigtable (+ BigQuery phân tích)</td><td>Throughput ghi lớn, truy vấn theo khóa. Bẫy: Cloud SQL.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-case-studies" class="exam-tips"><h3 id="exam-tips-case-studies">Tóm tắt</h3><div class="body">
+<ul><li>4 case study chính thức: Altostrat Media, Cymbal Retail, EHR Healthcare, KnightMotives Automotive; mỗi đề có 2, chiếm khoảng 20–30%.</li>
+<li>Altostrat: đã ở Google Cloud; gen AI cho media (tóm tắt, metadata, lọc nội dung, chatbot), chi phí storage, Kubernetes hybrid, độ tin cậy.</li>
+<li>Cymbal: Gemini/Imagen làm giàu catalog + HITL, search commerce, virtual agent thay IVR, managed DB, PCI/PII.</li>
+<li>EHR: rời colocation, GKE + Cloud SQL, Interconnect, AD → Cloud Identity, logging/alerting nhất quán, HIPAA, 99,9%.</li>
+<li>KnightMotives: hybrid + mainframe, telemetry xe, AI/simulation trên GPU/TPU, monetize dữ liệu, bảo mật, tuân thủ EU.</li>
+<li>Luôn đối chiếu đáp án với câu tuyên bố của lãnh đạo (ưu tiên độ tin cậy, chi phí, tốc độ, tuân thủ).</li></ul>
+</div></aside>

@@ -1,0 +1,148 @@
+<details class="topic" data-track="Terraform và Infrastructure Manager">
+<summary><span class="t-title">Terraform và Infrastructure Manager</span></summary>
+<div class="body">
+<h3>Terraform với Google Cloud</h3>
+<ul><li>Provider <code>google</code> / <code>google-beta</code>; xác thực bằng ADC (<code>gcloud auth application-default login</code>) khi chạy local, hoặc service account/Workload Identity Federation trong CI.</li>
+<li><strong>State</strong> lưu ở Cloud Storage backend (bật Object Versioning để khôi phục), không commit state vào Git.</li>
+<li>Quy trình: <code>terraform init</code> → <code>plan</code> (xem thay đổi) → <code>apply</code>; resource tạo tay trước đó đưa vào quản lý bằng <code>terraform import</code> hoặc import block.</li>
+<li>Terraform là IaC khai báo: sửa code rồi apply, không sửa tay trên console (tránh drift).</li></ul>
+<pre class="flow-diagram"><code class="language-text"># main.tf
+terraform {
+  backend "gcs" {
+    bucket = "tfstate-a-prod-4821"
+    prefix = "web"
+  }
+}
+provider "google" {
+  project = "a-prod-4821"
+  region  = "asia-southeast1"
+}
+resource "google_storage_bucket" "media" {
+  name                        = "media-4821"
+  location                    = "ASIA-SOUTHEAST1"
+  uniform_bucket_level_access = true
+}</code></pre>
+<pre><code class="language-bash">gcloud storage buckets create gs://tfstate-a-prod-4821 --location=asia-southeast1 \
+    --uniform-bucket-level-access
+gcloud storage buckets update gs://tfstate-a-prod-4821 --versioning
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan</code></pre>
+<h3>Infrastructure Manager (Infra Manager)</h3>
+<ul><li>Dịch vụ managed chạy Terraform: mỗi <strong>deployment</strong> có các <strong>revision</strong> lưu log, cấu hình, danh sách resource và state; chạy trong Cloud Build tạm thời (<code>init</code>, <code>validate</code>, <code>apply</code>/<code>destroy</code>).</li>
+<li>Không phải tự dựng backend state, runner hay quản lý phiên bản Terraform.</li></ul>
+<h3>Cloud Deployment Manager: đã hết hỗ trợ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mốc</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>01/04/2026</td><td>Hết hỗ trợ (không tính năng mới, ticket chỉ cho blocker/migration)</td></tr>
+<tr><td>30/06/2026</td><td>Người dùng mới không bật được Deployment Manager API</td></tr>
+<tr><td>30/06/2027</td><td>Tắt dịch vụ</td></tr></tbody></table></div>
+<p>Hướng chuyển: <strong>DM Convert</strong> sang Terraform → import vào Infra Manager → abandon deployment cũ. Đáp án đề mới về IaC nên nghiêng về Terraform/Infra Manager/Config Connector, không phải Deployment Manager.</p>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Infrastructure Manager (Terraform managed)</td><td>CloudFormation (engine riêng) — gần nhất về vai trò</td></tr>
+<tr><td>Config Connector</td><td>AWS Controllers for Kubernetes (ACK)</td></tr>
+<tr><td>Fabric FAST</td><td>Landing Zone Accelerator / Control Tower + Account Factory for Terraform</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Config Connector và Helm">
+<summary><span class="t-title">Config Connector và Helm</span></summary>
+<div class="body">
+<h3>Config Connector</h3>
+<ul><li>Add-on Kubernetes cho phép khai báo resource Google Cloud (bucket, Pub/Sub topic, Cloud SQL, IAM policy...) dưới dạng <strong>Kubernetes custom resource</strong>; controller liên tục <strong>reconcile</strong> trạng thái thật về đúng manifest.</li>
+<li>Phù hợp team đã vận hành mọi thứ bằng <code>kubectl</code>/GitOps; dùng chung RBAC, namespace và quy trình review của Kubernetes.</li>
+<li>Cài như add-on GKE; controller dùng service account Google (qua Workload Identity Federation for GKE) để gọi API.</li></ul>
+<pre><code class="language-yaml">apiVersion: storage.cnrm.cloud.google.com/v1beta1
+kind: StorageBucket
+metadata:
+  name: media-4821-assets
+  namespace: team-a
+spec:
+  location: ASIA-SOUTHEAST1
+  uniformBucketLevelAccess: true
+---
+apiVersion: pubsub.cnrm.cloud.google.com/v1beta1
+kind: PubSubTopic
+metadata:
+  name: orders
+  namespace: team-a</code></pre>
+<pre><code class="language-bash">kubectl apply -f infra/
+kubectl get storagebuckets,pubsubtopics -n team-a
+kubectl describe storagebucket media-4821-assets -n team-a   # xem trạng thái reconcile</code></pre>
+<h3>Helm</h3>
+<ul><li>Trình quản lý package của Kubernetes: <strong>chart</strong> = template manifest + <code>values.yaml</code>; mỗi lần cài là một <strong>release</strong> có lịch sử, upgrade và rollback.</li>
+<li>Dùng để triển khai <em>ứng dụng</em> lên GKE (nginx ingress, Prometheus, app nội bộ), không phải để tạo resource hạ tầng Google Cloud (đó là Terraform/Config Connector).</li>
+<li>Chart có thể lưu dạng OCI artifact trong Artifact Registry.</li></ul>
+<pre><code class="language-bash">helm repo add bitnami https://charts.bitnami.com/bitnami
+helm install web-cache bitnami/redis -n cache --create-namespace -f values-prod.yaml
+helm upgrade web-cache bitnami/redis -n cache --set replica.replicaCount=3
+helm history web-cache -n cache
+helm rollback web-cache 1 -n cache
+helm push mychart-0.1.0.tgz oci://asia-southeast1-docker.pkg.dev/a-prod-4821/helm-repo</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Fabric FAST và landing zone">
+<summary><span class="t-title">Fabric FAST và landing zone</span></summary>
+<div class="body">
+<p><strong>Cloud Foundation Fabric</strong> là bộ Terraform module do Google duy trì (mã nguồn mở); <strong>FAST</strong> là thiết kế landing zone dựng sẵn trên các module đó, chia thành nhiều <strong>stage</strong> nối tiếp — mỗi stage là một Terraform root module, output của stage trước làm input cho stage sau.</p>
+<pre class="flow-diagram"><code class="language-text">Stage 0 – bootstrap   : project automation, service account cho stage sau,
+                        bucket GCS chứa Terraform state, quyền ở organization
+Stage 1 – resman      : cây folder (networking, security, môi trường/team),
+                        org policy và quyền theo folder
+Các stage tiếp theo   : mạng dùng chung (Shared VPC, kết nối hybrid),
+                        bảo mật (KMS, log tập trung), project factory cho team</code></pre>
+<ul><li>Dùng khi: tổ chức mới cần dựng nền tảng chuẩn (hierarchy, IAM, network, logging) nhanh và lặp lại được, thay vì tự viết từ đầu.</li>
+<li>Mỗi stage chạy bằng service account riêng với quyền tối thiểu (tách quyền giữa team nền tảng, mạng, bảo mật).</li>
+<li>Khác Infra Manager: FAST là <em>nội dung</em> (module + thiết kế), Infra Manager là <em>nơi chạy</em> Terraform; có thể kết hợp.</li></ul>
+<h3>Chọn công cụ IaC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>IaC đa dịch vụ, đa cloud, cộng đồng lớn</td><td>Terraform</td></tr>
+<tr><td>Chạy Terraform managed, không tự lo state/runner</td><td>Infrastructure Manager</td></tr>
+<tr><td>Quản lý resource Google Cloud bằng manifest Kubernetes, GitOps</td><td>Config Connector</td></tr>
+<tr><td>Đóng gói/triển khai ứng dụng lên Kubernetes</td><td>Helm</td></tr>
+<tr><td>Landing zone doanh nghiệp theo blueprint của Google</td><td>Fabric FAST</td></tr>
+<tr><td>Thiết kế ứng dụng từ template đã duyệt, triển khai theo chuẩn tổ chức</td><td>Application Design Center</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AI-assisted: Gemini Cloud Assist, Application Design Center, Gemini CLI, Antigravity">
+<summary><span class="t-title">AI-assisted: Gemini Cloud Assist, Application Design Center, Gemini CLI, Antigravity</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Là gì</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Gemini Cloud Assist</td><td>Trợ lý AI trong Google Cloud console (panel Cloud Assist, app mobile)</td><td>Hỏi đáp về resource, sinh lệnh <code>gcloud</code>/<code>kubectl</code>/Terraform, gợi ý role IAM, <strong>investigations</strong> phân tích log/metric/lỗi tìm root cause, phân tích chi phí</td></tr>
+<tr><td>Application Design Center</td><td>Dịch vụ thiết kế và triển khai ứng dụng từ <strong>template</strong> đã được duyệt</td><td>Platform team tạo template (component Google hoặc module Terraform riêng) trong <strong>space</strong>, chia sẻ qua <strong>catalog</strong>; developer tùy biến thành <strong>application</strong> rồi deploy</td></tr>
+<tr><td>Gemini CLI</td><td>Agent AI mã nguồn mở chạy trong terminal</td><td>Sinh/sửa code, chạy lệnh, tự động hóa thao tác cloud từ terminal</td></tr>
+<tr><td>Google Antigravity</td><td>Nền tảng phát triển agent-first (desktop app, Antigravity CLI)</td><td>Giao nhiệm vụ cho agent lập kế hoạch, viết code, chạy nhiều agent song song; kết nối MCP server của Gemini Cloud Assist/Application Design Center để thiết kế và triển khai hạ tầng bằng ngôn ngữ tự nhiên</td></tr></tbody></table></div>
+<h3>Trạng thái cần biết</h3>
+<ul><li>Gemini CLI đang được gộp vào <strong>Antigravity CLI</strong> (thông báo 05/2026). Từ 18/06/2026 Gemini CLI ngừng phục vụ người dùng cá nhân gói Google AI Pro/Ultra và bản miễn phí cho cá nhân; tổ chức có license Gemini Code Assist Standard/Enterprise hoặc dùng API key trả phí vẫn dùng được.</li>
+<li>Một số tính năng của Gemini Cloud Assist và Application Design Center đang ở Preview; tài liệu nhấn mạnh kết quả AI có thể sai — <strong>luôn review</strong> trước khi áp dụng.</li></ul>
+<h3>Quy trình làm việc an toàn với AI</h3>
+<div class="flow flow-h"><span class="node">Mô tả yêu cầu</span>
+<span class="arrow">→</span>
+<span class="node">AI đề xuất kiến trúc / Terraform / lệnh</span>
+<span class="arrow">→</span>
+<span class="node">Review, <code>terraform plan</code>, kiểm tra IAM</span>
+<span class="arrow">→</span>
+<span class="node">Apply qua pipeline</span>
+<span class="arrow">→</span>
+<span class="node">Theo dõi, dùng investigations khi lỗi</span></div>
+<ul><li>Agent chạy với credential của bạn hoặc service account → áp dụng least privilege, ưu tiên môi trường dev.</li>
+<li>Không đưa secret vào prompt; dùng Secret Manager.</li>
+<li>Kết quả AI nên đi qua IaC + code review để có lịch sử và rollback.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Team đã quen Terraform, muốn Google chạy và lưu state, có lịch sử revision</td><td>Infrastructure Manager</td><td>Deployment Manager đã hết hỗ trợ và sắp tắt</td></tr>
+<tr><td>Template Deployment Manager cũ cần tiếp tục duy trì</td><td>DM Convert → Terraform → Infra Manager</td><td>Viết thêm template Deployment Manager mới là đi ngược lộ trình</td></tr>
+<tr><td>Team platform vận hành bằng GitOps trên GKE, muốn tạo bucket/Pub/Sub bằng YAML Kubernetes</td><td>Config Connector</td><td>Helm chỉ triển khai object Kubernetes, không tạo resource Google Cloud</td></tr>
+<tr><td>Cài Prometheus/Redis lên GKE có thể upgrade/rollback theo phiên bản</td><td>Helm chart</td><td>Terraform cũng làm được nhưng không phải lựa chọn tự nhiên cho package Kubernetes</td></tr>
+<tr><td>Tổ chức mới cần landing zone chuẩn (folder, IAM, Shared VPC, logging) nhanh</td><td>Fabric FAST (stage bootstrap → resman → network/security)</td><td>Tự viết từng module tốn thời gian, dễ thiếu best practice</td></tr>
+<tr><td>Nhiều terraform runner ghi đè state lẫn nhau</td><td>Backend GCS (có locking) + versioning</td><td>State local trên máy cá nhân gây xung đột và mất state</td></tr>
+<tr><td>Admin muốn hỏi bằng ngôn ngữ tự nhiên "vì sao service lỗi 5xx sau deploy" ngay trong console</td><td>Gemini Cloud Assist investigations</td><td>Vẫn cần xác minh bằng log/metric trước khi hành động</td></tr>
+<tr><td>Platform team muốn developer chỉ triển khai kiến trúc đã duyệt</td><td>Application Design Center: template + catalog chia sẻ</td><td>Phát file Terraform qua email không kiểm soát được phiên bản</td></tr>
+<tr><td>Developer muốn agent AI trong terminal tạo code và chạy lệnh cloud</td><td>Antigravity CLI (kế thừa Gemini CLI) với quyền tối thiểu</td><td>Không cấp Owner cho credential agent dùng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iac-ai-tooling" class="exam-tips"><h3 id="exam-tips-iac-ai-tooling">Tóm tắt</h3><div class="body">
+<ul><li>Terraform: state ở GCS backend + versioning; plan trước apply; import resource có sẵn.</li>
+<li>Infra Manager = Terraform managed (deployment/revision, chạy trên Cloud Build). Deployment Manager hết hỗ trợ 04/2026, tắt 06/2027.</li>
+<li>Config Connector = resource Google Cloud dạng CRD Kubernetes, reconcile liên tục; Helm = package ứng dụng Kubernetes.</li>
+<li>Fabric FAST = landing zone Terraform theo stage (bootstrap, resman, network, security, project factory).</li>
+<li>Gemini Cloud Assist (console), Application Design Center (template/catalog), Antigravity/Gemini CLI (agent) — luôn review output AI.</li></ul>
+</div></aside>

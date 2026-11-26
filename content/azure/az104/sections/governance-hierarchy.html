@@ -1,0 +1,138 @@
+<details class="topic" data-track="Management group">
+<summary><span class="t-title">Management group</span></summary>
+<div class="body">
+<h3>Đặc điểm</h3>
+<ul><li>Container nhóm <strong>subscription</strong> (và management group con) để áp <strong>Azure Policy</strong> và <strong>RBAC</strong> một lần cho nhiều subscription.</li>
+<li>Mỗi tenant có một <strong>Tenant Root Group</strong> (root management group); mọi management group và subscription mới mặc định nằm dưới root (có thể đổi default management group trong <em>hierarchy settings</em>).</li>
+<li>Cây tối đa <strong>6 cấp</strong> (không tính root và cấp subscription); tối đa 10.000 management group mỗi tenant.</li>
+<li>Mỗi management group/subscription chỉ có <strong>một parent</strong>; một parent có thể có nhiều con.</li>
+<li>Di chuyển subscription giữa management group: cần quyền ghi trên management group đích và nguồn (vd. Management Group Contributor) và Owner trên subscription; policy/RBAC kế thừa đổi theo vị trí mới.</li>
+<li>Management group không chứa resource trực tiếp; resource group/resource luôn nằm trong subscription.</li></ul>
+<pre><code class="language-bash">az account management-group create --name Corp --display-name "Corp"
+az account management-group create --name Prod --parent Corp
+az account management-group subscription add --name Prod --subscription &lt;sub-id&gt;
+az account management-group show --name Corp --expand --recurse</code></pre>
+<h3>Thiết kế mẫu (Azure landing zone)</h3>
+<pre class="flow-diagram"><code class="language-text">Tenant Root Group
+└── Contoso
+    ├── Platform      (Identity, Management, Connectivity subscriptions)
+    ├── Landing zones
+    │   ├── Corp      (workload nội bộ, kết nối hub)
+    │   └── Online    (workload public)
+    ├── Sandbox
+    └── Decommissioned</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Management group</td><td>Organizational Unit (OU)</td><td>Folder</td></tr>
+<tr><td>Subscription</td><td>Account</td><td>Project (gần đúng, kèm billing account)</td></tr>
+<tr><td>Resource group</td><td>Không có tương đương (gần với tag/CloudFormation stack)</td><td>Không có (project là đơn vị chứa)</td></tr>
+<tr><td>Azure Policy ở management group</td><td>SCP ở OU</td><td>Organization Policy ở folder</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Subscription">
+<summary><span class="t-title">Subscription</span></summary>
+<div class="body">
+<ul><li>Ranh giới <strong>billing</strong>, <strong>quota/limit</strong>, và ranh giới quản trị (RBAC, policy). Gắn với một billing account (EA, Microsoft Customer Agreement, Pay-As-You-Go, CSP) và tin cậy một tenant Entra.</li>
+<li>Lý do tách subscription: tách chi phí theo phòng ban/môi trường, vượt quota, cô lập bảo mật, khác chính sách.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thao tác</th><th scope="col">Lưu ý thi</th></tr></thead><tbody><tr><td>Đổi tên subscription</td><td>Chỉ đổi display name; subscription ID không đổi</td></tr>
+<tr><td>Transfer billing ownership</td><td>Đổi người/billing account trả tiền; resource giữ nguyên</td></tr>
+<tr><td><strong>Change directory</strong> (chuyển sang tenant khác)</td><td>Mất <strong>mọi role assignment</strong> và custom role; managed identity, Key Vault access policy phải cấu hình lại</td></tr>
+<tr><td>Cancel subscription</td><td>Resource bị vô hiệu hóa, xóa vĩnh viễn sau một thời gian chờ; có thể reactivate trong thời gian đó</td></tr>
+<tr><td>Resource provider</td><td>Phải <strong>register</strong> namespace (vd. <code>Microsoft.ContainerInstance</code>) trước khi tạo resource loại đó; lỗi <em>MissingSubscriptionRegistration</em></td></tr>
+<tr><td>Quota</td><td>vCPU theo region và theo VM family; tăng qua <em>Quotas</em> hoặc support request; lỗi deploy <em>QuotaExceeded</em></td></tr></tbody></table></div>
+<pre><code class="language-bash">az account list -o table
+az account set --subscription "Prod-01"
+az provider register --namespace Microsoft.ContainerInstance
+az provider show --namespace Microsoft.ContainerInstance --query registrationState
+az vm list-usage --location eastus -o table        # xem quota vCPU</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Resource group và di chuyển resource">
+<summary><span class="t-title">Resource group và di chuyển resource</span></summary>
+<div class="body">
+<h3>Quy tắc</h3>
+<ul><li>Mỗi resource thuộc <strong>đúng một</strong> resource group; RG không lồng nhau.</li>
+<li>RG có location — chỉ nơi lưu <strong>metadata</strong>; resource bên trong có thể ở region khác. Nếu region của RG gặp sự cố, không cập nhật được metadata.</li>
+<li>Gom resource có <strong>cùng vòng đời</strong> (deploy, quản lý, xóa cùng nhau). Xóa RG = xóa mọi resource trong đó.</li>
+<li>Resource ở RG khác vẫn liên kết được với nhau (VM ở rg-app dùng VNet ở rg-net).</li>
+<li>Không đổi tên RG được — phải tạo RG mới rồi move resource.</li></ul>
+<h3>Move resource</h3>
+<ul><li>Move giữa RG hoặc subscription (cùng tenant): <strong>resource ID thay đổi</strong>; region không đổi. Script/automation tham chiếu ID cũ phải cập nhật.</li>
+<li>Trong lúc move, RG nguồn và đích bị khóa thao tác ghi/xóa (resource vẫn chạy, không downtime).</li>
+<li>Không phải resource nào cũng move được; kiểm tra tài liệu <em>move operation support</em>. Dùng <strong>Validate</strong> trước khi move.</li>
+<li>Resource phụ thuộc phải đi cùng (VM với disk, NIC; public IP Standard...). Resource đang có lock vẫn move được, nhưng lock ReadOnly/CanNotDelete trên RG nguồn/đích có thể chặn.</li>
+<li>Move sang subscription khác: subscription đích phải register resource provider tương ứng và đủ quota.</li>
+<li>Move sang <strong>region</strong> khác: không dùng move RG — dùng <strong>Azure Resource Mover</strong> hoặc redeploy (xem section VM).</li></ul>
+<pre><code class="language-bash">az group create --name rg-web --location southeastasia
+az resource move --destination-group rg-web-new \
+  --ids $(az resource show -g rg-web -n vm-web01 --resource-type Microsoft.Compute/virtualMachines --query id -o tsv)
+# Sang subscription khác
+az resource move --destination-group rg-target --destination-subscription-id &lt;sub-id&gt; --ids &lt;id1&gt; &lt;id2&gt;
+az group delete --name rg-old --yes --no-wait</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tag">
+<summary><span class="t-title">Tag</span></summary>
+<div class="body">
+<ul><li>Cặp name:value gắn lên subscription, resource group, resource để <strong>phân loại chi phí</strong>, ownership, môi trường, tự động hóa.</li>
+<li>Tối đa <strong>50 tag</strong> mỗi resource/RG/subscription. Tag name không phân biệt hoa thường; value có phân biệt.</li>
+<li><strong>Tag không kế thừa</strong>: tag trên RG không tự xuất hiện trên resource bên trong. Muốn kế thừa: Azure Policy effect <strong>Modify</strong> (vd. built-in <em>Inherit a tag from the resource group if missing</em>) kèm remediation cho resource cũ. Cost Management có tùy chọn <em>tag inheritance</em> riêng chỉ cho dữ liệu chi phí.</li>
+<li>Không phải resource type nào cũng hỗ trợ tag; tag không lưu dữ liệu nhạy cảm (hiển thị trong billing).</li>
+<li>Quyền: Contributor sửa được tag; <strong>Tag Contributor</strong> cho phép quản lý tag mà không đụng resource. Cần quyền <code>Microsoft.Resources/tags/write</code>.</li></ul>
+<pre><code class="language-bash"># Thêm/merge tag (không xóa tag hiện có)
+az tag update --resource-id &lt;resource-id&gt; --operation Merge --tags env=prod costCenter=CC123
+# Replace: thay toàn bộ tag
+az tag update --resource-id &lt;resource-id&gt; --operation Replace --tags env=dev
+az group update --name rg-web --set tags.owner=team-web
+az resource list --tag env=prod -o table
+
+# PowerShell
+Update-AzTag -ResourceId $id -Tag @{env="prod"} -Operation Merge</code></pre>
+<p>Bẫy: <code>az resource tag --tags ...</code> hoặc ARM deploy với thuộc tính <code>tags</code> mới sẽ <strong>ghi đè</strong> toàn bộ tag cũ.</p>
+</div>
+</details>
+<details class="topic" data-track="Resource lock">
+<summary><span class="t-title">Resource lock</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lock level</th><th scope="col">Portal hiển thị</th><th scope="col">Cho phép</th><th scope="col">Chặn</th></tr></thead><tbody><tr><td><code>CanNotDelete</code></td><td>Delete</td><td>Đọc, sửa</td><td>Xóa</td></tr>
+<tr><td><code>ReadOnly</code></td><td>Read-only</td><td>Đọc</td><td>Sửa và xóa (mọi thao tác ghi qua control plane)</td></tr></tbody></table></div>
+<ul><li>Áp tại subscription, RG hoặc resource; <strong>kế thừa</strong> xuống mọi resource con, kể cả resource tạo sau. Nhiều lock → lock chặt nhất thắng.</li>
+<li>Lock chặn <strong>mọi người, kể cả Owner</strong>. Muốn xóa phải gỡ lock trước. Tạo/xóa lock cần <code>Microsoft.Authorization/locks/*</code> (Owner, User Access Administrator).</li>
+<li>Lock chỉ áp dụng <strong>control plane</strong>: lock ReadOnly trên storage account không chặn ghi blob bằng Entra ID, nhưng chặn <em>List Keys</em> (POST) → portal/công cụ dùng key không truy cập được dữ liệu.</li></ul>
+<h3>Tác dụng phụ hay ra đề</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lock</th><th scope="col">Hậu quả</th></tr></thead><tbody><tr><td>ReadOnly trên RG chứa VM</td><td>Không start/restart/resize VM, không thêm disk</td></tr>
+<tr><td>ReadOnly trên App Service</td><td>Portal không hiển thị/sửa được nhiều cấu hình; không scale</td></tr>
+<tr><td>ReadOnly trên storage account</td><td>Không list keys → truy cập dữ liệu bằng key qua portal thất bại</td></tr>
+<tr><td>CanNotDelete trên RG</td><td>Xóa RG thất bại; resource trong RG vẫn sửa được, không xóa được</td></tr>
+<tr><td>CanNotDelete trên RG có Recovery Services vault/backup snapshot</td><td>Azure Backup không dọn được restore point snapshot → lỗi backup</td></tr></tbody></table></div>
+<pre><code class="language-bash">az lock create --name lock-nodelete --lock-type CanNotDelete --resource-group rg-prod
+az lock create --name lock-ro --lock-type ReadOnly --resource-group rg-prod \
+  --resource-name stprod01 --resource-type Microsoft.Storage/storageAccounts
+az lock list --resource-group rg-prod -o table
+az lock delete --name lock-nodelete --resource-group rg-prod</code></pre>
+<h3>Lock vs RBAC vs Policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Trả lời</th></tr></thead><tbody><tr><td>RBAC</td><td><em>Ai</em> được làm gì</td></tr>
+<tr><td>Azure Policy</td><td>Resource phải <em>như thế nào</em> (location, SKU, tag)</td></tr>
+<tr><td>Lock</td><td>Ngăn xóa/sửa nhầm, áp cho tất cả mọi người</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Áp cùng chính sách và quyền cho 30 subscription của khối Prod</td><td>Đặt các subscription dưới một management group, gán policy/RBAC ở đó</td><td>Resource group không chứa subscription; gán từng subscription khó duy trì</td></tr>
+<tr><td>Ngăn xóa nhầm resource production nhưng vẫn cho cấu hình</td><td>Lock CanNotDelete trên RG</td><td>ReadOnly chặn cả cấu hình; RBAC không ngăn Owner xóa</td></tr>
+<tr><td>Resource trong RG có tag env=prod phải tự có tag giống RG</td><td>Azure Policy Modify "Inherit a tag from the resource group" + remediation task</td><td>Tag không tự kế thừa; Append không sửa resource có sẵn</td></tr>
+<tr><td>Deploy Container Instances báo MissingSubscriptionRegistration</td><td>Register resource provider Microsoft.ContainerInstance</td><td>Không liên quan quota hay RBAC</td></tr>
+<tr><td>Move VM sang RG khác, script cũ lỗi</td><td>Resource ID đổi sau khi move — cập nhật script</td><td>Move không đổi region, không gây downtime</td></tr>
+<tr><td>Admin có Owner không xóa được storage account</td><td>Gỡ lock trước (lock áp cả Owner)</td><td>Gán thêm role không vượt được lock</td></tr>
+<tr><td>Sau khi đặt ReadOnly lock lên RG, người dùng không start được VM</td><td>Dự kiến: start là thao tác ghi; đổi sang CanNotDelete</td><td>Không phải lỗi RBAC</td></tr>
+<tr><td>Chuyển subscription sang tenant mới sau sáp nhập</td><td>Change directory, sau đó gán lại role và cấu hình lại managed identity</td><td>Role assignment không đi theo sang tenant mới</td></tr>
+<tr><td>Đổi tên resource group</td><td>Tạo RG mới và move resource</td><td>RG không đổi tên được</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-governance-hierarchy" class="exam-tips"><h3 id="exam-tips-governance-hierarchy">Tóm tắt</h3><div class="body">
+<ul><li>Hierarchy: root management group → management group (tối đa 6 cấp) → subscription → resource group → resource; RBAC và policy kế thừa xuống.</li>
+<li>Subscription = ranh giới billing/quota; resource provider phải register; đổi tenant mất role assignment.</li>
+<li>Resource thuộc một RG; move đổi resource ID, không đổi region; region khác dùng Resource Mover.</li>
+<li>Tag tối đa 50, không kế thừa — dùng Policy Modify để kế thừa; <code>--operation Merge</code> để không ghi đè.</li>
+<li>Lock CanNotDelete/ReadOnly, kế thừa, chặn cả Owner, chỉ control plane; ReadOnly có tác dụng phụ (start VM, list keys).</li></ul>
+</div></aside>

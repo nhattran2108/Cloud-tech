@@ -1,0 +1,190 @@
+<details class="topic" data-track="Tạo VM: machine type, Spot, availability policy">
+<summary><span class="t-title">Tạo VM: machine type, Spot, availability policy</span></summary>
+<div class="body">
+<h3>Machine family</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Family</th><th scope="col">Ví dụ series</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>General-purpose</td><td>E2, N2, N2D, N4, C3, C4, Tau T2D/T2A</td><td>Web, app, DB vừa; E2 rẻ nhất cho tải thông thường</td></tr>
+<tr><td>Compute-optimized</td><td>C2, C2D, H3</td><td>HPC, game server, tải nặng CPU mỗi core</td></tr>
+<tr><td>Memory-optimized</td><td>M1, M2, M3</td><td>SAP HANA, in-memory DB lớn</td></tr>
+<tr><td>Accelerator-optimized</td><td>A2, A3, A4, G2, G4</td><td>ML training/inference, đồ họa — GPU gắn sẵn</td></tr></tbody></table></div>
+<ul><li><strong>Custom machine type</strong>: chọn số vCPU và RAM tùy ý trong giới hạn của series (N1, N2, N2D, E2...) khi predefined thừa/thiếu — ví dụ <code>n2-custom-4-10240</code> (4 vCPU, 10 GB). Có thể bật extended memory.</li>
+<li><strong>Spot VM</strong>: giảm tới 91% giá on-demand, có thể bị Compute Engine thu hồi bất kỳ lúc nào, không có SLA, không live migrate; termination action <code>STOP</code> (mặc định) hoặc <code>DELETE</code>. Không giới hạn thời gian chạy (khác preemptible VM đời cũ). Dùng cho batch, CI, tải chịu lỗi.</li>
+<li><strong>Availability policy</strong>: <code>onHostMaintenance</code> = <code>MIGRATE</code> (live migrate, mặc định cho VM thường) hoặc <code>TERMINATE</code>; <code>automaticRestart</code> khi host lỗi. Spot VM không live migrate và không auto restart.</li></ul>
+<pre><code class="language-bash"># VM thường với service account riêng, không external IP
+gcloud compute instances create web-1 \
+    --zone=asia-southeast1-b --machine-type=e2-standard-2 \
+    --image-family=debian-12 --image-project=debian-cloud \
+    --boot-disk-type=pd-balanced --boot-disk-size=20GB \
+    --service-account=web-sa@a-prod-4821.iam.gserviceaccount.com --scopes=cloud-platform \
+    --no-address --tags=web --labels=env=prod \
+    --maintenance-policy=MIGRATE --restart-on-failure \
+    --metadata-from-file=startup-script=startup.sh
+
+# Spot VM với custom machine type
+gcloud compute instances create batch-1 --zone=asia-southeast1-b \
+    --machine-type=n2-custom-4-10240 \
+    --provisioning-model=SPOT --instance-termination-action=DELETE
+
+# Đổi machine type: phải stop VM trước
+gcloud compute instances stop web-1 --zone=asia-southeast1-b
+gcloud compute instances set-machine-type web-1 --zone=asia-southeast1-b --machine-type=e2-standard-4
+gcloud compute instances start web-1 --zone=asia-southeast1-b</code></pre>
+<p>Startup script chạy mỗi lần boot (metadata <code>startup-script</code> hoặc <code>startup-script-url</code> trỏ tới Cloud Storage). Shutdown script chạy best effort khi stop/preempt.</p>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Spot VM</td><td>EC2 Spot Instance</td></tr>
+<tr><td>Custom machine type</td><td>Không có tương đương (EC2 chỉ có instance type cố định)</td></tr>
+<tr><td>Live migration khi bảo trì host</td><td>Không có; EC2 dùng scheduled event/retirement</td></tr>
+<tr><td>Instance template + MIG</td><td>Launch template + Auto Scaling group</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Block storage: Persistent Disk, Hyperdisk, Local SSD">
+<summary><span class="t-title">Block storage: Persistent Disk, Hyperdisk, Local SSD</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Hyperdisk (Balanced, Throughput, Extreme, ML)</td><td>Durable, network-attached; <strong>IOPS/throughput cấu hình độc lập với dung lượng</strong>; giới hạn hiệu năng cao hơn PD; lựa chọn khuyến nghị và là loại duy nhất trên nhiều series mới</td><td>DB hiệu năng cao (Extreme), analytics/throughput lớn (Throughput), tải AI đọc chung (ML), đa dụng (Balanced)</td></tr>
+<tr><td>Hyperdisk Balanced High Availability</td><td>Đồng bộ dữ liệu giữa hai zone trong region</td><td>HA cho DB tự quản qua hai zone trên series mới</td></tr>
+<tr><td>Persistent Disk: pd-standard, pd-balanced, pd-ssd, pd-extreme</td><td>Durable; hiệu năng (trừ pd-extreme) tăng theo dung lượng</td><td>Series đời trước; pd-balanced là mặc định cân bằng giá/hiệu năng</td></tr>
+<tr><td>Regional Persistent Disk</td><td>Ghi đồng bộ sang 2 zone; khi zone lỗi, force-attach disk vào VM ở zone còn lại</td><td>Cần RPO gần 0 qua 2 zone mà app không tự replicate</td></tr>
+<tr><td>Local SSD</td><td>Gắn vật lý trên host, nhanh nhất; <strong>mất dữ liệu</strong> khi VM stop/suspend/lỗi host; không làm boot disk</td><td>Cache, scratch, dữ liệu tạm có thể tái tạo</td></tr></tbody></table></div>
+<ul><li>Zonal disk chỉ gắn vào VM cùng zone. Muốn chuyển zone: snapshot → tạo disk mới ở zone khác.</li>
+<li>Tăng dung lượng disk được khi đang chạy (<code>gcloud compute disks resize</code>), sau đó resize file system trong OS; <strong>không giảm được</strong>.</li>
+<li>Disk có thể gắn read-only cho nhiều VM (PD) hoặc multi-writer với một số loại Hyperdisk.</li>
+<li>Mặc định mã hóa bằng Google-managed key; có thể dùng CMEK (Cloud KMS) hoặc CSEK.</li></ul>
+<pre><code class="language-bash">gcloud compute disks create data-1 --zone=asia-southeast1-b --type=hyperdisk-balanced \
+    --size=200GB --provisioned-iops=6000 --provisioned-throughput=290
+gcloud compute instances attach-disk web-1 --disk=data-1 --zone=asia-southeast1-b
+gcloud compute disks resize data-1 --size=400GB --zone=asia-southeast1-b
+
+# Regional PD và failover
+gcloud compute disks create db-rpd --type=pd-balanced --size=200GB \
+    --region=asia-southeast1 --replica-zones=asia-southeast1-a,asia-southeast1-b
+gcloud compute instances attach-disk db-standby --disk=db-rpd --disk-scope=regional \
+    --zone=asia-southeast1-b --force-attach</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Kết nối VM, OS Login, VM Manager">
+<summary><span class="t-title">Kết nối VM, OS Login, VM Manager</span></summary>
+<div class="body">
+<h3>Các cách SSH/RDP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td><code>gcloud compute ssh</code> / nút SSH trên console</td><td>Tự tạo key, đẩy public key vào metadata (hoặc qua OS Login)</td></tr>
+<tr><td>Metadata SSH keys</td><td>Key ở project/instance metadata; khó thu hồi theo người; có thể chặn project-wide keys trên VM</td></tr>
+<tr><td><strong>OS Login</strong></td><td>Quyền SSH theo IAM: <code>roles/compute.osLogin</code> (user thường) hoặc <code>roles/compute.osAdminLogin</code> (sudo); user ngoài organization cần thêm <code>roles/compute.osLoginExternalUser</code>. Hỗ trợ 2FA (<code>enable-oslogin-2fa</code>)</td></tr>
+<tr><td><strong>IAP TCP forwarding</strong></td><td>SSH/RDP tới VM <em>không có external IP</em>; firewall cho phép ingress từ <code>35.235.240.0/20</code> port 22/3389; cần <code>roles/iap.tunnelResourceAccessor</code></td></tr>
+<tr><td>Serial console</td><td>Debug khi mạng/SSH hỏng (boot lỗi, firewall sai)</td></tr>
+<tr><td>Windows</td><td><code>gcloud compute reset-windows-password</code> rồi RDP (có thể qua IAP)</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Bật OS Login cho cả project (instance metadata FALSE sẽ ghi đè)
+gcloud compute project-info add-metadata --metadata=enable-oslogin=TRUE
+gcloud projects add-iam-policy-binding a-prod-4821 \
+    --member="group:ops@example.com" --role="roles/compute.osAdminLogin"
+
+# SSH qua IAP tới VM private
+gcloud compute firewall-rules create allow-iap-ssh --network=prod-vpc \
+    --direction=INGRESS --action=allow --rules=tcp:22 --source-ranges=35.235.240.0/20
+gcloud compute ssh web-1 --zone=asia-southeast1-b --tunnel-through-iap
+
+# Xem VM đang chạy
+gcloud compute instances list --filter="status=RUNNING" \
+    --format="table(name,zone.basename(),machineType.basename(),networkInterfaces[0].networkIP)"</code></pre>
+<p>Khi bật OS Login, VM <strong>không còn chấp nhận</strong> SSH key trong metadata. Nếu VM gắn service account, user SSH còn cần <code>roles/iam.serviceAccountUser</code> trên service account đó. Có thể ép bằng Org Policy <code>compute.requireOsLogin</code>.</p>
+<h3>VM Manager</h3>
+<ul><li>Bộ công cụ quản lý OS cho fleet VM: <strong>Patch</strong> (patch job tức thì, patch deployment theo lịch, báo cáo compliance), <strong>OS inventory</strong> (gói đã cài, phiên bản OS), <strong>OS policies</strong> (đảm bảo cài/gỡ package, cấu hình).</li>
+<li>Bật: enable OS Config API + đặt metadata để kích hoạt OS Config agent (agent cài sẵn trên đa số image). Có thể bật tự động cho cả project từ console.</li></ul>
+<pre><code class="language-bash">gcloud services enable osconfig.googleapis.com
+gcloud compute project-info add-metadata --metadata=enable-osconfig=TRUE
+gcloud compute os-config patch-jobs execute --instance-filter-all --display-name="hotfix-nov"
+gcloud compute os-config inventories list --location=asia-southeast1-b</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Instance template và Managed Instance Group">
+<summary><span class="t-title">Instance template và Managed Instance Group</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<ul><li><strong>Instance template</strong>: cấu hình VM bất biến (machine type, image, disk, network, metadata, SA). Muốn đổi → tạo template mới.</li>
+<li><strong>MIG</strong>: nhóm VM giống nhau từ template; zonal hoặc <strong>regional</strong> (rải trên nhiều zone, khuyến nghị cho HA).</li>
+<li><strong>Autoscaling</strong>: theo CPU, serving capacity của load balancer, Cloud Monitoring metric, hoặc schedule (tối đa 128 schedule). Nhiều tín hiệu → lấy kích thước đề xuất lớn nhất.</li>
+<li><strong>Initialization period</strong> (tên cũ cool down, mặc định 60 giây): bỏ qua số liệu VM đang khởi động khi quyết định scale-out. <strong>Stabilization period</strong> 10 phút cho scale-in. Có predictive autoscaling và scale-in controls.</li>
+<li><strong>Autohealing</strong>: health check lỗi → MIG tạo lại VM. Độc lập với autoscaling; firewall phải cho phép dải health check <code>35.191.0.0/16</code>, <code>130.211.0.0/22</code>.</li>
+<li>Unmanaged instance group: nhóm VM khác nhau, không autoscale/autoheal — chỉ để đưa VM có sẵn vào LB.</li></ul>
+<pre><code class="language-bash">gcloud compute instance-templates create web-tpl-v1 \
+    --machine-type=e2-medium --image-family=debian-12 --image-project=debian-cloud \
+    --tags=web --no-address --metadata-from-file=startup-script=startup.sh
+
+gcloud compute instance-groups managed create web-mig \
+    --template=web-tpl-v1 --size=2 --region=asia-southeast1
+
+gcloud compute instance-groups managed set-autoscaling web-mig --region=asia-southeast1 \
+    --min-num-replicas=2 --max-num-replicas=10 \
+    --target-cpu-utilization=0.6 --cool-down-period=90
+
+gcloud compute health-checks create http hc-web --port=80 --request-path=/healthz
+gcloud compute instance-groups managed update web-mig --region=asia-southeast1 \
+    --health-check=hc-web --initial-delay=300</code></pre>
+<h3>Cập nhật phiên bản</h3>
+<pre><code class="language-bash"># Rolling update proactive, không giảm capacity
+gcloud compute instance-groups managed rolling-action start-update web-mig \
+    --region=asia-southeast1 --version=template=web-tpl-v2 \
+    --max-surge=3 --max-unavailable=0
+
+# Canary 10% trên template mới
+gcloud compute instance-groups managed rolling-action start-update web-mig \
+    --region=asia-southeast1 --version=template=web-tpl-v1 \
+    --canary-version=template=web-tpl-v2,target-size=10%
+
+# Thay toàn bộ VM (ví dụ để chạy lại startup script)
+gcloud compute instance-groups managed rolling-action replace web-mig --region=asia-southeast1</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Snapshot, image và machine image">
+<summary><span class="t-title">Snapshot, image và machine image</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chứa gì</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Snapshot</td><td>Dữ liệu một disk, <strong>incremental</strong>; lưu multi-regional/regional</td><td>Backup disk, khôi phục, chuyển disk sang zone/region khác</td></tr>
+<tr><td>Snapshot schedule</td><td>Resource policy tự chụp theo giờ/ngày/tuần + retention</td><td>Backup tự động</td></tr>
+<tr><td>Custom image</td><td>Boot disk để tạo VM mới; nhóm theo <strong>image family</strong> (luôn trỏ bản mới nhất chưa deprecated)</td><td>Golden image, chia sẻ giữa project</td></tr>
+<tr><td>Machine image</td><td>Cấu hình VM + metadata + quyền + dữ liệu <strong>tất cả</strong> disk</td><td>Sao lưu/clone nguyên VM</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Snapshot thủ công và theo lịch
+gcloud compute disks snapshot data-1 --zone=asia-southeast1-b --snapshot-names=data-1-snap
+gcloud compute resource-policies create snapshot-schedule daily-7d \
+    --region=asia-southeast1 --max-retention-days=7 \
+    --daily-schedule --start-time=18:00 --on-source-disk-delete=keep-auto-snapshots
+gcloud compute disks add-resource-policies data-1 --resource-policies=daily-7d --zone=asia-southeast1-b
+
+# Image từ boot disk (nên stop VM để nhất quán) + family
+gcloud compute images create web-img-v2 --source-disk=web-1 \
+    --source-disk-zone=asia-southeast1-b --family=web-img
+gcloud compute images deprecate web-img-v1 --state=DEPRECATED --replacement=web-img-v2
+
+# Machine image
+gcloud compute machine-images create web-1-mi --source-instance=web-1 \
+    --source-instance-zone=asia-southeast1-b
+
+# Liệt kê / xóa
+gcloud compute snapshots list
+gcloud compute images list --no-standard-images
+gcloud compute snapshots delete data-1-snap</code></pre>
+<ul><li>Snapshot schedule phải cùng region với disk; giờ bắt đầu theo UTC, tròn giờ.</li>
+<li>Xóa snapshot giữa chuỗi incremental không làm hỏng các snapshot sau — dữ liệu cần thiết được chuyển sang snapshot kế tiếp.</li>
+<li>Chia sẻ image cho project khác: cấp <code>roles/compute.imageUser</code> trên project chứa image.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Batch xử lý ảnh chịu được gián đoạn, cần rẻ nhất</td><td>Spot VM (trong MIG để tự tạo lại)</td><td>Committed use discount cần cam kết 1–3 năm, không hợp tải ngắn hạn</td></tr>
+<tr><td>Ứng dụng cần 6 vCPU, 20 GB RAM; predefined dư RAM</td><td>Custom machine type</td><td>Chọn machine lớn hơn tốn tiền thừa</td></tr>
+<tr><td>Kỹ sư cần SSH vào VM không có external IP, không dùng bastion</td><td>IAP TCP forwarding + firewall từ <code>35.235.240.0/20</code> + role IAP-secured Tunnel User</td><td>Gắn external IP tạm làm tăng bề mặt tấn công</td></tr>
+<tr><td>Thu hồi quyền SSH ngay khi nhân viên nghỉ việc</td><td>OS Login (quyền theo IAM/Google account)</td><td>Metadata SSH key phải xóa thủ công trên từng project/VM</td></tr>
+<tr><td>Web tier phải chịu được mất một zone và tự scale</td><td>Regional MIG + autoscaling + autohealing sau load balancer</td><td>Zonal MIG chết cùng zone</td></tr>
+<tr><td>VM trong MIG bị tạo lại liên tục ngay sau khi boot</td><td>Tăng initial delay của autohealing / kiểm tra firewall cho dải health check</td><td>App chưa sẵn sàng đã bị health check đánh fail</td></tr>
+<tr><td>Triển khai template mới cho MIG mà không giảm capacity</td><td><code>rolling-action start-update</code> với <code>--max-unavailable=0</code>, <code>--max-surge</code> &gt; 0</td><td>Xóa và tạo lại MIG gây downtime</td></tr>
+<tr><td>Backup disk mỗi đêm, giữ 14 ngày, tự động</td><td>Snapshot schedule (resource policy) gắn vào disk</td><td>Cron trên VM gọi gcloud phức tạp và phụ thuộc VM</td></tr>
+<tr><td>Chuyển VM sang zone khác</td><td>Snapshot/machine image → tạo VM ở zone mới</td><td>Zonal disk không attach khác zone</td></tr>
+<tr><td>Cần cache tạm tốc độ cao, mất dữ liệu cũng được</td><td>Local SSD</td><td>Không dùng Local SSD cho dữ liệu cần bền</td></tr>
+<tr><td>Vá OS định kỳ và báo cáo compliance cho hàng trăm VM</td><td>VM Manager (patch deployment + OS inventory)</td><td>SSH chạy lệnh từng máy không mở rộng được</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compute-engine" class="exam-tips"><h3 id="exam-tips-compute-engine">Tóm tắt</h3><div class="body">
+<ul><li>E2 rẻ đa dụng; custom machine type khi cần tỉ lệ CPU/RAM riêng; Spot giảm tới 91% nhưng bị thu hồi, không SLA.</li>
+<li>Hyperdisk: hiệu năng cấu hình độc lập dung lượng; PD hiệu năng theo dung lượng; regional PD/Hyperdisk Balanced HA cho 2 zone; Local SSD là tạm.</li>
+<li>OS Login = SSH theo IAM; IAP TCP forwarding (35.235.240.0/20) cho VM không external IP.</li>
+<li>Instance template bất biến; regional MIG + autoscaling + autohealing; rolling update/canary bằng <code>rolling-action</code>.</li>
+<li>Snapshot incremental + schedule; image family cho golden image; machine image clone cả VM.</li>
+<li>VM Manager: patch, OS inventory, OS policies qua OS Config agent.</li></ul>
+</div></aside>

@@ -1,0 +1,144 @@
+<details class="topic" data-track="EventBridge chuyên sâu: pattern, target, độ tin cậy">
+<summary><span class="t-title">EventBridge chuyên sâu: pattern, target, độ tin cậy</span></summary>
+<div class="body">
+<h3>Cấu trúc event</h3>
+<pre><code class="language-text">{
+  "source": "aws.ec2",
+  "detail-type": "EC2 Instance State-change Notification",
+  "account": "111122223333",
+  "region": "ap-southeast-1",
+  "resources": ["arn:aws:ec2:...:instance/i-0abc"],
+  "detail": { "instance-id": "i-0abc", "state": "stopped" }
+}</code></pre>
+<h3>Event pattern</h3>
+<pre><code class="language-text">{
+  "source": ["aws.ec2"],
+  "detail-type": ["AWS API Call via CloudTrail"],
+  "detail": {
+    "eventSource": ["ec2.amazonaws.com"],
+    "eventName": ["AuthorizeSecurityGroupIngress"],
+    "requestParameters": { "ipPermissions": { "items": { "ipRanges": { "items": { "cidrIp": ["0.0.0.0/0"] } } } } },
+    "userIdentity": { "arn": [{ "anything-but": { "prefix": "arn:aws:sts::111122223333:assumed-role/Automation" } }] }
+  }
+}</code></pre>
+<ul><li>Bộ lọc nội dung: <code>prefix</code>, <code>suffix</code>, <code>anything-but</code>, <code>numeric</code>, <code>exists</code>, <code>equals-ignore-case</code>, <code>wildcard</code>, <code>cidr</code>; mảng = OR, các field = AND; <code>$or</code> cho OR giữa field.</li>
+<li>Event "AWS API Call via CloudTrail" cần CloudTrail ghi event đó (management event có sẵn; data event cần trail bật) và phát ở Region nơi API được gọi; API global (IAM) phát ở us-east-1.</li></ul>
+<h3>Target &amp; biến đổi input</h3>
+<ul><li>Target thường dùng cho tự động hóa: Lambda, Step Functions, SSM Automation, SSM Run Command, ECS task, CodePipeline, CodeBuild, SNS, SQS, Kinesis, event bus khác (cross-account/Region), API destination (HTTP bên ngoài).</li>
+<li><strong>Input transformer</strong>: trích field (input path) và dựng payload mới (template), ví dụ truyền <code>instance-id</code> vào tham số runbook.</li>
+<li>Mỗi rule tối đa 5 target.</li></ul>
+<h3>Độ tin cậy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chi tiết</th></tr></thead><tbody><tr><td>Retry policy</td><td>Mặc định retry tới 24 giờ và 185 lần; chỉnh được max age/attempts</td></tr>
+<tr><td>DLQ (SQS) trên target</td><td>Giữ event không gửi được để xử lý lại</td></tr>
+<tr><td>Archive &amp; replay</td><td>Lưu event, phát lại sau sự cố hoặc để test consumer mới</td></tr>
+<tr><td>Idempotency</td><td>Delivery at-least-once; consumer phải xử lý trùng</td></tr></tbody></table></div>
+<h3>Thành phần liên quan</h3>
+<ul><li><strong>EventBridge Scheduler</strong>: lịch cron/rate/một lần, có retry, DLQ, time zone; dùng thay scheduled rule cho tác vụ định kỳ (dừng môi trường dev ban đêm).</li>
+<li><strong>EventBridge Pipes</strong>: nối nguồn (SQS, Kinesis, DynamoDB Streams) → filter → enrichment → target không cần code glue.</li>
+<li>Tránh vòng lặp: Lambda khắc phục tạo ra API call khớp lại chính rule → loại trừ principal của automation trong pattern.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Nguồn event quan trọng cho vận hành">
+<summary><span class="t-title">Nguồn event quan trọng cho vận hành</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Source / detail-type</th><th scope="col">Ví dụ tự động hóa</th></tr></thead><tbody><tr><td><code>aws.health</code> / AWS Health Event</td><td>EC2 scheduled retirement → runbook stop/start để chuyển host; sự cố dịch vụ ở Region → thông báo, kích hoạt DR runbook</td></tr>
+<tr><td><code>aws.health</code> AWS_RISK_CREDENTIALS_EXPOSED</td><td>Access key bị lộ public → Step Functions vô hiệu hóa key, thu thập CloudTrail, báo security</td></tr>
+<tr><td><code>aws.config</code> / Config Rules Compliance Change</td><td>Resource NON_COMPLIANT → thông báo hoặc remediation riêng</td></tr>
+<tr><td><code>aws.guardduty</code> / GuardDuty Finding</td><td>Finding severity cao → cô lập instance (đổi SG), snapshot EBS cho forensic</td></tr>
+<tr><td><code>aws.securityhub</code> / Findings - Imported, Custom Action</td><td>Custom action từ console → Lambda xử lý finding được chọn</td></tr>
+<tr><td><code>aws.codepipeline</code> / Pipeline/Stage/Action Execution State Change</td><td>FAILED → SNS/chat, tạo OpsItem</td></tr>
+<tr><td><code>aws.codedeploy</code>, <code>aws.codebuild</code></td><td>Deployment/build state change → thông báo, metric</td></tr>
+<tr><td><code>aws.ecs</code> / ECS Task State Change, Deployment State Change</td><td>Task STOPPED với stoppedReason lỗi → cảnh báo</td></tr>
+<tr><td><code>aws.autoscaling</code> / Lifecycle Action, Launch/Terminate Unsuccessful</td><td>Hook → Lambda/SSM; launch lỗi → cảnh báo</td></tr>
+<tr><td><code>aws.s3</code> (EventBridge notification)</td><td>Object Created → xử lý, quét malware</td></tr>
+<tr><td>CloudWatch Alarm State Change</td><td>ALARM → Step Functions runbook</td></tr>
+<tr><td>Control Tower lifecycle event</td><td>CreateManagedAccount → baseline account (xem phần Tự động hóa đa account)</td></tr></tbody></table></div>
+<h3>AWS Health</h3>
+<ul><li>Account-specific event (ảnh hưởng resource của bạn) khác với public event (trạng thái dịch vụ chung).</li>
+<li><strong>Organizational view</strong> + delegated admin để xem event toàn org; event vẫn được gửi vào EventBridge của từng account (và có thể gom về bus trung tâm).</li>
+<li>Health API cần Business Support trở lên; EventBridge event có sẵn cho mọi account.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="AWS Config remediation &amp; Security Hub automation">
+<summary><span class="t-title">AWS Config remediation &amp; Security Hub automation</span></summary>
+<div class="body">
+<h3>Luồng Config remediation</h3>
+<div class="flow"><div class="node">Config rule đánh giá → NON_COMPLIANT</div>
+<div class="arrow">↓</div>
+<div class="node">Remediation action gắn với rule: SSM Automation document (AWS hoặc tự viết)</div>
+<div class="arrow">↓</div>
+<div class="node">Manual (người bấm Remediate) hoặc Automatic (tự chạy, có số lần thử và khoảng retry)</div>
+<div class="arrow">↓</div>
+<div class="node">Automation chạy bằng AutomationAssumeRole → sửa resource</div>
+<div class="arrow">↓</div>
+<div class="node">Config đánh giá lại → COMPLIANT</div></div>
+<ul><li>Tham số runbook lấy từ resource ID (<code>RESOURCE_ID</code>) hoặc giá trị tĩnh.</li>
+<li>Runbook có sẵn ví dụ: <code>AWS-DisableS3BucketPublicReadWrite</code>, <code>AWSConfigRemediation-RemoveUnrestrictedSourceIngressRules</code> (xóa rule inbound mở cho mọi nguồn)... hoặc tự viết.</li>
+<li>Org-wide: triển khai rule + remediation qua conformance pack hoặc StackSets; role remediation phải có ở từng account.</li>
+<li>Config phát hiện sau khi thay đổi đã xảy ra; muốn ngăn trước → SCP/RCP, proactive control (CloudFormation Hooks), IAM.</li></ul>
+<h3>Security Hub CSPM tự động hóa</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Automation rules</td><td>Tự cập nhật finding (đổi severity, suppress, gán note) theo tiêu chí, ngay khi nhận</td></tr>
+<tr><td>Custom action</td><td>Người phân tích chọn finding → gửi event tới EventBridge → Lambda/runbook</td></tr>
+<tr><td>EventBridge "Findings - Imported"</td><td>Tự động hóa hoàn toàn theo loại finding</td></tr>
+<tr><td>Automated Security Response on AWS (solution)</td><td>Bộ runbook dựng sẵn cho các control phổ biến</td></tr></tbody></table></div>
+<h3>Mẫu: phản ứng GuardDuty finding</h3>
+<pre class="flow-diagram"><code class="language-text">GuardDuty: UnauthorizedAccess:EC2/... (severity ≥ 7)
+  → EventBridge rule (bus trung tâm của Security account)
+  → Step Functions
+       ├── Gắn SG "quarantine" (không inbound/outbound) cho instance
+       ├── Tách instance khỏi ASG (detach / standby) để ASG không thay thế
+       ├── Snapshot EBS + gắn tag forensic
+       └── SNS / tạo OpsItem cho security team</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Thiết kế tự động khắc phục &amp; ứng phó sự cố">
+<summary><span class="t-title">Thiết kế tự động khắc phục &amp; ứng phó sự cố</span></summary>
+<div class="body">
+<h3>Chọn công cụ thực thi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Phù hợp</th><th scope="col">Hạn chế</th></tr></thead><tbody><tr><td>Lambda</td><td>Logic ngắn, tùy biến, phản ứng nhanh</td><td>Tối đa 15 phút; tự lo retry/approval</td></tr>
+<tr><td>SSM Automation</td><td>Runbook vận hành có sẵn, approval, rate control, multi-account; được Config/OpsCenter gọi trực tiếp</td><td>Logic phức tạp viết bằng aws:executeScript</td></tr>
+<tr><td>Step Functions</td><td>Điều phối nhiều bước, chờ dài, nhánh song song, human approval qua callback token</td><td>Cần thiết kế state machine</td></tr>
+<tr><td>SSM Run Command</td><td>Lệnh bên trong instance</td><td>Không phải workflow</td></tr></tbody></table></div>
+<h3>Quy trình sự cố</h3>
+<div class="flow flow-h"><span class="node">Phát hiện (alarm, finding, Health)</span>
+<span class="arrow">→</span>
+<span class="node">Định tuyến (EventBridge)</span>
+<span class="arrow">→</span>
+<span class="node">Thông báo (SNS, chat)</span>
+<span class="arrow">→</span>
+<span class="node">Theo dõi (OpsItem)</span>
+<span class="arrow">→</span>
+<span class="node">Khắc phục (runbook)</span>
+<span class="arrow">→</span>
+<span class="node">Post-incident review</span></div>
+<ul><li>OpsCenter: OpsItem tập trung, gợi ý runbook, dedup; AWS khuyến nghị thay cho Incident Manager (không nhận khách hàng mới từ 11/2025).</li>
+<li>Chat: SNS → Amazon Q Developer in chat applications (tên cũ AWS Chatbot) cho Slack/Teams; có thể chạy lệnh từ chat theo quyền IAM của channel.</li>
+<li>Paging on-call: giải pháp đối tác (PagerDuty...) nhận từ SNS/EventBridge.</li></ul>
+<h3>Nguyên tắc thiết kế</h3>
+<ul><li>Least privilege cho role của automation; ghi log mọi hành động (CloudTrail, log runbook).</li>
+<li>Idempotent và có guardrail (rate control, error threshold, approval cho Prod).</li>
+<li>Tránh tự động hóa phá hủy (xóa dữ liệu) mà không có phê duyệt.</li>
+<li>Kiểm thử runbook bằng game day/FIS trước khi tin dùng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Security Group mở 0.0.0.0/0 cổng 22 phải tự đóng trong vài phút, có báo cáo compliance</td><td>Config rule (restricted-ssh) + automatic remediation SSM Automation</td><td>EventBridge + Lambda làm được nhưng không có báo cáo compliance; SCP không chặn được theo nội dung rule SG một cách đơn giản</td></tr>
+<tr><td>Phản ứng ngay khi ai đó gọi API xóa log group, gửi thông báo kèm người thực hiện</td><td>EventBridge rule "AWS API Call via CloudTrail" (DeleteLogGroup) → SNS với input transformer</td><td>Config không ghi ai thực hiện</td></tr>
+<tr><td>EC2 có scheduled retirement event, cần tự stop/start ngoài giờ</td><td>AWS Health event → EventBridge → SSM Automation (hoặc qua maintenance window)</td><td>Theo dõi email thủ công</td></tr>
+<tr><td>Access key bị lộ trên GitHub công khai</td><td>Health event AWS_RISK_CREDENTIALS_EXPOSED → Step Functions vô hiệu hóa key, điều tra CloudTrail</td><td>Chỉ xóa key mà không điều tra hoạt động đã xảy ra</td></tr>
+<tr><td>Gom GuardDuty finding toàn org về một nơi để tự động hóa</td><td>GuardDuty delegated admin (finding tổng hợp ở admin account) → EventBridge trong admin account</td><td>Tạo rule trong từng account khó quản lý</td></tr>
+<tr><td>Lambda khắc phục bị gọi lặp vô hạn</td><td>Loại trừ role của automation trong event pattern (anything-but)</td><td>Tăng concurrency không giải quyết</td></tr>
+<tr><td>Target Lambda lỗi tạm thời, không được mất event</td><td>Retry policy + DLQ SQS trên target</td><td>EventBridge không lưu vĩnh viễn nếu không có archive/DLQ</td></tr>
+<tr><td>Analyst muốn bấm nút trên finding để cô lập instance</td><td>Security Hub custom action → EventBridge → runbook</td><td>Automation rule chỉ cập nhật trường finding</td></tr>
+<tr><td>Khắc phục cần chờ phê duyệt và nhiều bước trong vài giờ</td><td>Step Functions (callback) hoặc SSM Automation với aws:approve</td><td>Lambda đơn lẻ giới hạn 15 phút</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-event-remediation" class="exam-tips"><h3 id="exam-tips-event-remediation">Tóm tắt</h3><div class="body">
+<ul><li>EventBridge: pattern (prefix, anything-but, numeric, exists...), input transformer, tối đa 5 target/rule, retry 24 giờ + DLQ, archive/replay, cross-account bus.</li>
+<li>Nguồn event: CloudTrail API call, Health, Config compliance change, GuardDuty/Security Hub finding, CodePipeline/ECS/ASG state change.</li>
+<li>Config remediation = SSM Automation (manual hoặc automatic, có retry); Config chỉ phát hiện sau, muốn chặn trước dùng SCP/Hooks.</li>
+<li>Lambda cho việc ngắn; SSM Automation cho runbook vận hành; Step Functions cho điều phối dài, có phê duyệt.</li>
+<li>OpsCenter thay Incident Manager cho khách hàng mới; chat qua Amazon Q Developer in chat applications.</li></ul>
+</div></aside>

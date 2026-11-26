@@ -1,0 +1,137 @@
+<details class="topic">
+<summary><span class="t-title">Quy hoạch address space &amp; phân đoạn mạng</span></summary>
+<div class="body">
+<h3>Nguyên tắc chọn address space</h3>
+<ul>
+<li>VNet là tài nguyên <strong>regional</strong>, nằm trong một subscription; subnet trải trên mọi availability zone của region (khác AWS: subnet AWS gắn với một AZ).</li>
+<li>Dùng dải private RFC 1918 (<code>10.0.0.0/8</code>, <code>172.16.0.0/12</code>, <code>192.168.0.0/16</code>) hoặc RFC 6598 <code>100.64.0.0/10</code>. Có thể dùng dải public bạn sở hữu nhưng chỉ định tuyến nội bộ (không nên).</li>
+<li>Không được trùng (overlap) với on-premises và với các VNet sẽ peer: peering và định tuyến VPN/ExpressRoute không hoạt động khi trùng dải.</li>
+<li>Một VNet có thể có nhiều address prefix; có thể thêm/mở rộng address space kể cả khi đang peer (cần <strong>Sync</strong> peering sau khi đổi).</li>
+<li>Không dùng các dải dành riêng: <code>224.0.0.0/4</code> (multicast), <code>255.255.255.255/32</code>, <code>127.0.0.0/8</code>, <code>169.254.0.0/16</code> (link-local), <code>168.63.129.16/32</code> (Azure DNS/health probe).</li>
+</ul>
+<h3>Phân đoạn (segmentation)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Công cụ</th><th scope="col">Khi nào</th></tr></thead><tbody>
+<tr><td>Subscription / VNet</td><td>VNet riêng cho từng workload (landing zone), hub-spoke</td><td>Cô lập mạnh, ownership riêng, giới hạn blast radius.</td></tr>
+<tr><td>Subnet</td><td>NSG, UDR, NAT Gateway theo subnet</td><td>Tách tầng web/app/data, tách dịch vụ cần subnet riêng.</td></tr>
+<tr><td>NIC / workload</td><td>NSG trên NIC, ASG</td><td>Micro-segmentation trong cùng subnet.</td></tr>
+<tr><td>Toàn tổ chức</td><td>Azure Virtual Network Manager security admin rules, Azure Firewall</td><td>Chính sách trung tâm bắt buộc mọi VNet.</td></tr>
+</tbody></table></div>
+<h3>IP dành riêng trong mỗi subnet</h3>
+<p>Azure giữ <strong>5 IP</strong> mỗi subnet: <code>x.x.x.0</code> (network), <code>.1</code> (default gateway), <code>.2</code> và <code>.3</code> (ánh xạ Azure DNS), địa chỉ cuối (broadcast). Subnet IPv4 nhỏ nhất là <code>/29</code> (3 IP dùng được); subnet IPv6 dùng <code>/64</code>.</p>
+<pre class="flow-diagram"><code class="language-text">Ví dụ hub-spoke 10.0.0.0/8 cho một region
+hub-vnet   10.0.0.0/16   GatewaySubnet 10.0.0.0/27 | AzureFirewallSubnet 10.0.1.0/26
+                         AzureBastionSubnet 10.0.2.0/26 | RouteServerSubnet 10.0.3.0/26
+                         snet-dns-in 10.0.4.0/28 | snet-dns-out 10.0.4.16/28
+spoke-app  10.1.0.0/16   snet-web /24 | snet-app /24 | snet-pe /24 | snet-appgw /24
+spoke-data 10.2.0.0/16   snet-sqlmi (delegated) /24 | snet-pe /24
+on-prem    172.16.0.0/12 (không trùng)</code></pre>
+<pre><code class="language-bash">az network vnet create -g rg-net -n vnet-hub -l eastus \
+  --address-prefixes 10.0.0.0/16 \
+  --subnet-name GatewaySubnet --subnet-prefixes 10.0.0.0/27
+az network vnet subnet create -g rg-net --vnet-name vnet-hub \
+  -n AzureFirewallSubnet --address-prefixes 10.0.1.0/26</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Subnet cho dịch vụ: đặc biệt, delegated, shared vs dedicated</span></summary>
+<div class="body">
+<h3>Subnet có tên/kích thước bắt buộc</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Tên subnet</th><th scope="col">Kích thước</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>VPN / ExpressRoute gateway</td><td><code>GatewaySubnet</code></td><td>/27 trở lên (/26 nếu 16 circuit ER hoặc coexistence lớn)</td><td>Không gắn NSG; không đặt tài nguyên khác; không UDR 0.0.0.0/0; không tắt BGP propagation.</td></tr>
+<tr><td>Azure Firewall</td><td><code>AzureFirewallSubnet</code></td><td>/26</td><td>Thêm <code>AzureFirewallManagementSubnet</code> /26 cho SKU Basic hoặc khi bật forced tunneling (management NIC).</td></tr>
+<tr><td>Azure Bastion (Basic/Standard/Premium)</td><td><code>AzureBastionSubnet</code></td><td>/26 trở lên</td><td>SKU Developer không cần subnet riêng. NSG trên subnet phải theo rule bắt buộc.</td></tr>
+<tr><td>Azure Route Server</td><td><code>RouteServerSubnet</code></td><td>/26 trở lên</td><td>Không gắn NSG/UDR.</td></tr>
+<tr><td>Application Gateway v2</td><td>Tên tùy ý, subnet riêng</td><td>Khuyến nghị /24</td><td>Chỉ chứa Application Gateway (có thể nhiều AppGW cùng SKU); autoscale cần nhiều IP.</td></tr>
+<tr><td>DNS Private Resolver</td><td>Tên tùy ý, 1 subnet/endpoint</td><td>/28 – /24</td><td>Delegate cho <code>Microsoft.Network/dnsResolvers</code>; inbound và outbound mỗi loại subnet riêng.</td></tr>
+<tr><td>Private endpoint</td><td>Tùy ý</td><td>Theo số PE</td><td>Không cần delegation; có thể dùng chung với VM; bật network policies nếu cần NSG/UDR.</td></tr>
+</tbody></table></div>
+<h3>Subnet delegation</h3>
+<ul>
+<li>Delegation trao quyền cho một dịch vụ PaaS tạo tài nguyên/chính sách mạng riêng (network intent policy) trong subnet. Một subnet chỉ delegate cho <strong>một</strong> dịch vụ.</li>
+<li>Ví dụ: <code>Microsoft.Web/serverFarms</code> (App Service VNet integration), <code>Microsoft.Sql/managedInstances</code>, <code>Microsoft.DBforPostgreSQL/flexibleServers</code>, <code>Microsoft.ContainerInstance/containerGroups</code>, <code>Microsoft.Netapp/volumes</code>, <code>Microsoft.Network/dnsResolvers</code>.</li>
+<li>Subnet delegated thường là <strong>dedicated</strong>: không đặt VM hay dịch vụ khác. Private subnet (tắt default outbound) không áp dụng cho subnet delegated; outbound do dịch vụ quản lý.</li>
+</ul>
+<pre><code class="language-bash">az network vnet subnet create -g rg-net --vnet-name vnet-spoke \
+  -n snet-appsvc --address-prefixes 10.1.10.0/26 \
+  --delegations Microsoft.Web/serverFarms</code></pre>
+<h3>Shared hay dedicated?</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Shared subnet</th><th scope="col">Dedicated subnet</th></tr></thead><tbody>
+<tr><td>VM, VMSS, private endpoint, internal LB frontend có thể dùng chung; ít lãng phí IP.</td><td>Bắt buộc: GatewaySubnet, Firewall, Bastion, Route Server, App Gateway, dịch vụ delegated (SQL MI, App Service integration, Resolver).</td></tr>
+<tr><td>Phân quyền bằng NSG trên NIC / ASG.</td><td>Dễ áp NSG/UDR/NAT riêng, scale độc lập.</td></tr>
+</tbody></table></div>
+<p><strong>Service endpoint</strong> bật ở mức subnet (ví dụ <code>Microsoft.Storage</code>) nên nhóm workload cần cùng service endpoint vào cùng subnet.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Public IP address: SKU, phân bổ, gắn vào tài nguyên</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Standard</th><th scope="col">Standard v2</th><th scope="col">Basic</th></tr></thead><tbody>
+<tr><td>Trạng thái</td><td>Mặc định cho mọi thiết kế</td><td>Mới, hiện chỉ dùng với NAT Gateway StandardV2</td><td><strong>Retired 30/9/2025</strong> – phải nâng cấp</td></tr>
+<tr><td>Phân bổ</td><td>Static</td><td>Static</td><td>Dynamic hoặc Static</td></tr>
+<tr><td>Zone</td><td>Zone-redundant (mặc định) hoặc zonal</td><td>Luôn zone-redundant</td><td>Không</td></tr>
+<tr><td>Bảo mật</td><td>Secure by default: đóng inbound, cần NSG cho phép</td><td>Như Standard</td><td>Mở mặc định</td></tr>
+<tr><td>Tier Global / Routing preference</td><td>Có (Global cho cross-region LB; routing preference Internet)</td><td>Chưa hỗ trợ</td><td>Không</td></tr>
+</tbody></table></div>
+<ul>
+<li>Tài nguyên có thể gắn public IP: NIC của VM, public Load Balancer (frontend), VPN/ExpressRoute gateway, NAT Gateway, Application Gateway, Azure Firewall, Bastion, Route Server, API Management. VMSS dùng Public IP Prefix.</li>
+<li>VPN gateway mới bắt buộc Standard public IP; ExpressRoute gateway có thể dùng <strong>auto-assigned public IP</strong> do Microsoft quản lý.</li>
+<li>Không chỉ định được địa chỉ cụ thể; IP static được giữ tới khi xóa tài nguyên public IP. Zone của public IP không đổi được sau khi tạo.</li>
+<li><strong>DNS label</strong>: <code>label.region.cloudapp.azure.com</code>; tùy chọn domain name label scope chống dangling DNS.</li>
+<li><strong>Routing preference</strong>: Microsoft network (mặc định, cold-potato) hoặc Internet (rời mạng Microsoft sớm, egress rẻ hơn).</li>
+<li>Không trộn SKU: Standard LB cần Standard public IP; NAT Gateway không dùng với subnet có tài nguyên Basic.</li>
+</ul>
+<pre><code class="language-bash">az network public-ip create -g rg-net -n pip-appgw \
+  --sku Standard --allocation-method Static --zone 1 2 3 \
+  --dns-name contoso-web
+az network nic ip-config update -g rg-app --nic-name vm1-nic \
+  -n ipconfig1 --public-ip-address pip-vm1</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Public IP Prefix &amp; Custom IP prefix (BYOIP)</span></summary>
+<div class="body">
+<h3>Public IP Prefix</h3>
+<ul>
+<li>Khối public IP <strong>liên tục</strong>, static, được Azure cấp trong một region (IPv4 /28–/31; IPv6 /124–/127). Kích thước cố định sau khi tạo.</li>
+<li>Tạo các public IP Standard từ prefix, hoặc gắn cả prefix vào <strong>NAT Gateway</strong>, VMSS (mỗi instance một IP), outbound rule của Standard LB.</li>
+<li>Chọn prefix khi: đối tác cần whitelist một dải cố định, cần nhiều IP dễ quản lý firewall, cần IP liên tục cho outbound scale.</li>
+</ul>
+<pre><code class="language-bash">az network public-ip prefix create -g rg-net -n pipp-egress \
+  --length 28 --version IPv4 --zone 1 2 3
+az network public-ip create -g rg-net -n pip-from-prefix \
+  --sku Standard --public-ip-prefix pipp-egress</code></pre>
+<h3>Custom IP prefix (Bring your own IP)</h3>
+<div class="flow flow-h"><div class="node">Tạo ROA ở RIR cho ASN 8075 của Microsoft + chứng thư ký</div><div class="arrow">→</div><div class="node">Provision custom IP prefix (Azure xác thực quyền sở hữu)</div><div class="arrow">→</div><div class="node">Tạo Public IP Prefix / public IP từ dải</div><div class="arrow">→</div><div class="node">Commission: Microsoft quảng bá dải ra Internet</div></div>
+<ul>
+<li>Dùng khi phải giữ IP public sẵn có (danh tiếng IP, whitelist ở khách hàng, migrate từ DC).</li>
+<li>IPv4 tối thiểu /24; dải phải đăng ký ở RIR (ARIN, RIPE, APNIC…) và bạn là chủ sở hữu hợp lệ.</li>
+<li>Vòng đời: Provisioning → Provisioned → Commissioning → Commissioned; ngược lại: Decommission → Deprovision. Ngừng quảng bá ở nơi cũ trước khi commission để tránh xung đột route.</li>
+<li>Thực hiện qua PowerShell/CLI/portal; IP BYOIP dùng như public IP Standard bình thường.</li>
+</ul>
+<p><strong>So với AWS/GCP:</strong> Public IP Prefix ~ (một phần) contiguous Elastic IP từ BYOIP pool; Custom IP prefix ~ AWS BYOIP / GCP BYOIP (PAP/PDP).</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Cần subnet cho 60 VM, tính cả IP Azure giữ lại, nhỏ nhất có thể</td><td>/26 (64 − 5 = 59 không đủ) → chọn <strong>/25</strong></td><td>/26 chỉ còn 59 IP dùng được vì Azure giữ 5 IP.</td></tr>
+<tr><td>Triển khai Azure Firewall SKU Basic</td><td>AzureFirewallSubnet /26 + AzureFirewallManagementSubnet /26</td><td>Basic bắt buộc management NIC; subnet /27 không đủ.</td></tr>
+<tr><td>Gateway VPN không tạo được, subnet tên "gateway-subnet"</td><td>Đổi tên đúng <code>GatewaySubnet</code>, /27 trở lên</td><td>Azure chỉ nhận đúng tên; thêm NSG vào subnet sẽ gây lỗi.</td></tr>
+<tr><td>App Service cần VNet integration vào subnet đang có VM</td><td>Tạo subnet mới delegated <code>Microsoft.Web/serverFarms</code></td><td>Subnet delegated phải dành riêng; không delegate subnet có VM.</td></tr>
+<tr><td>Đối tác yêu cầu whitelist một dải /28 cố định cho outbound của nhiều VM</td><td>Public IP Prefix /28 gắn vào NAT Gateway</td><td>Public IP rời rạc khó whitelist; Basic IP đã retire.</td></tr>
+<tr><td>Muốn dùng dải public IP của công ty trên Azure</td><td>Custom IP prefix (BYOIP) với ROA cho ASN 8075</td><td>Public IP Prefix chỉ cấp IP của Microsoft.</td></tr>
+<tr><td>Public IP gắn VM không vào được dù VM chạy, SKU Standard</td><td>Thêm NSG cho phép port cần thiết</td><td>Standard secure by default – đóng inbound khi không có rule allow.</td></tr>
+<tr><td>Hai VNet có cùng 10.1.0.0/16 cần peer</td><td>Đánh lại địa chỉ một VNet (hoặc dùng NAT/Private Link)</td><td>Peering không cho phép address space trùng.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ip-addressing" class="exam-tips"><h3 id="exam-tips-ip-addressing">Tóm tắt</h3><div class="body">
+<ul>
+<li>VNet regional, subnet trải mọi zone; mỗi subnet mất 5 IP; nhỏ nhất /29.</li>
+<li>Subnet đặc biệt: GatewaySubnet (/27+), AzureFirewallSubnet (/26), AzureFirewallManagementSubnet (/26), AzureBastionSubnet (/26+), RouteServerSubnet (/26+), App Gateway (/24 khuyến nghị), Resolver (/28–/24 delegated).</li>
+<li>Delegation: một dịch vụ/subnet, thường dedicated.</li>
+<li>Basic public IP và Basic LB đã retire 30/9/2025; Standard = static, zone-redundant, secure by default.</li>
+<li>Public IP Prefix: dải liên tục cố định, dùng cho NAT Gateway/VMSS/whitelist. BYOIP: Custom IP prefix, ROA ASN 8075, provision → commission.</li>
+</ul>
+</div></aside>

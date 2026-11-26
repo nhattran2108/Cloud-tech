@@ -1,0 +1,146 @@
+<details class="topic">
+<summary><span class="t-title">Tính năng &amp; chọn SKU Azure Firewall</span></summary>
+<div class="body">
+<ul>
+<li>Firewall-as-a-service stateful L3–L7, HA tích hợp, autoscale, hỗ trợ availability zone; mặc định <strong>deny all</strong> cho tới khi có rule allow.</li>
+<li>Lọc FQDN (HTTP Host/HTTPS SNI), FQDN tag (ví dụ <code>WindowsUpdate</code>), service tag, IP Groups, SNAT outbound + DNAT inbound, threat intelligence, DNS proxy, log có cấu trúc.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Basic</th><th scope="col">Standard</th><th scope="col">Premium</th></tr></thead><tbody>
+<tr><td>Throughput</td><td>Tới 250 Mbps</td><td>Tới 30 Gbps</td><td>Tới 100 Gbps</td></tr>
+<tr><td>Stateful 5-tuple, SNAT/DNAT, FQDN app rule</td><td>Có</td><td>Có</td><td>Có</td></tr>
+<tr><td>FQDN trong network rule (mọi port/protocol)</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Threat intelligence</td><td>Chỉ Alert</td><td>Alert / Alert and deny</td><td>Alert / Alert and deny</td></tr>
+<tr><td>DNS proxy + custom DNS, web categories</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>TLS inspection (outbound/east-west), IDPS, URL filtering đầy đủ path</td><td>Không</td><td>Không</td><td>Có</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Cần IDPS, TLS inspection, lọc theo full URL (compliance PCI…)?</div><div class="arrow">↓ có → Premium</div><div class="node">Cần &gt; 250 Mbps, threat intel deny, DNS proxy, FQDN trong network rule, web categories?</div><div class="arrow">↓ có → Standard</div><div class="node">Môi trường nhỏ/SMB, chi phí thấp</div><div class="arrow">↓ → Basic (cần management NIC)</div></div>
+<ul>
+<li>Inbound HTTP(S) cần lọc L7/WAF → đặt <strong>Application Gateway/Front Door WAF</strong> trước (Firewall không áp application rule cho inbound; inbound TLS termination dùng App Gateway).</li>
+<li>So với NSG: NSG lọc L4 phân tán miễn phí; Firewall là điểm kiểm soát trung tâm có FQDN, log, threat intel – dùng cả hai (defense in depth).</li>
+</ul>
+<p><strong>So với AWS/GCP:</strong> Azure Firewall ~ AWS Network Firewall (Premium ~ có IDS/TLS inspection); Firewall Policy ~ firewall policy; GCP ~ Cloud NGFW Enterprise.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Thiết kế triển khai</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">                  Internet
+                     ▲ SNAT (public IP / NAT Gateway trên AzureFirewallSubnet)
+On-prem ══ER/VPN══ GatewaySubnet (UDR: spoke → 10.0.1.4)
+                     │
+           HUB  AzureFirewallSubnet /26  (fw private IP 10.0.1.4, zone 1-2-3)
+                [AzureFirewallManagementSubnet /26 – Basic hoặc forced tunneling]
+             ▲ peering + UDR 0.0.0.0/0 → 10.0.1.4 (Propagate gateway routes = No)
+   spoke1 10.1.0.0/16          spoke2 10.2.0.0/16</code></pre>
+<ul>
+<li>Subnet <code>AzureFirewallSubnet</code> /26; thêm <code>AzureFirewallManagementSubnet</code> /26 + public IP riêng khi dùng Basic hoặc forced tunneling (management NIC tách traffic quản lý).</li>
+<li>Triển khai qua nhiều <strong>availability zone</strong> (chọn khi tạo). Tới 250 public IP; gắn <strong>NAT Gateway</strong> vào AzureFirewallSubnet khi cần nhiều SNAT port.</li>
+<li>Spoke-to-spoke, spoke-to-Internet: UDR next hop firewall private IP; on-prem → spoke: UDR trên GatewaySubnet. Tránh bất đối xứng (cả hai chiều qua firewall).</li>
+<li>SNAT: mặc định <strong>không SNAT</strong> khi đích là dải private (RFC 1918 – tùy chỉnh <em>private IP ranges</em>); SNAT sang public IP khi ra Internet.</li>
+<li><strong>DNS proxy</strong>: bật trên firewall, đặt DNS của VNet trỏ về IP private firewall → FQDN trong network rule phân giải nhất quán; firewall forward tới Azure DNS hoặc custom DNS.</li>
+<li>Logging: diagnostic settings → Log Analytics, bảng resource-specific (<code>AZFWNetworkRule</code>, <code>AZFWApplicationRule</code>, <code>AZFWNatRule</code>, <code>AZFWThreatIntel</code>, <code>AZFWIdpsSignature</code>); Policy analytics; workbook.</li>
+</ul>
+<pre><code class="language-bash">az network firewall policy create -g rg-sec -n fwp-corp --sku Standard \
+  --threat-intel-mode Deny --enable-dns-proxy true
+az network firewall create -g rg-net -n fw-hub --sku AZFW_VNet --tier Standard \
+  --vnet-name vnet-hub --firewall-policy fwp-corp --zones 1 2 3
+az network firewall ip-config create -g rg-net -f fw-hub -n ipcfg1 \
+  --public-ip-address pip-fw --vnet-name vnet-hub
+az network vnet update -g rg-app -n vnet-spoke1 --dns-servers 10.0.1.4</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Rule &amp; thứ tự xử lý</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại rule</th><th scope="col">Dùng cho</th><th scope="col">Thuộc tính</th></tr></thead><tbody>
+<tr><td>DNAT</td><td>Inbound từ Internet/intranet tới dịch vụ nội bộ</td><td>Destination = public IP firewall + port → translated IP:port; tự động allow traffic đã dịch</td></tr>
+<tr><td>Network</td><td>L3/L4 mọi protocol (TCP, UDP, ICMP, Any)</td><td>Source/destination IP, IP Group, service tag, FQDN (cần DNS proxy), port</td></tr>
+<tr><td>Application</td><td>Outbound HTTP/HTTPS/MSSQL theo FQDN</td><td>Target FQDN (wildcard), FQDN tag, web category, URL (Premium + TLS inspection)</td></tr>
+</tbody></table></div>
+<h3>Thứ tự với Firewall Policy</h3>
+<ol>
+<li>Threat intelligence (nếu bật) xử lý đầu tiên.</li>
+<li><strong>Parent policy</strong> luôn ưu tiên hơn child policy.</li>
+<li>Theo loại: <strong>DNAT → Network → Application</strong>, bất kể priority group.</li>
+<li>Trong mỗi loại: rule collection group theo priority (100 cao nhất – 65.000 thấp nhất), rồi rule collection theo priority.</li>
+<li>Rule là <em>terminating</em>: khớp là dừng. Không khớp application rule → infrastructure rule collection → deny mặc định.</li>
+</ol>
+<ul>
+<li>Bẫy: network rule Allow 443 đến <code>*</code> sẽ cho phép mọi HTTPS – application rule Deny phía sau không bao giờ được xét.</li>
+<li>IDPS ở Alert and Deny chạy sau rule engine; có thể chặn dù rule allow.</li>
+<li>Firewall stateful: allow một chiều không cần rule chiều trả về.</li>
+<li>Default rule collection group: DNAT 100, Network 200, Application 300.</li>
+</ul>
+<pre><code class="language-bash">az network firewall policy rule-collection-group create -g rg-sec --policy-name fwp-corp \
+  -n rcg-app --priority 300
+az network firewall policy rule-collection-group collection add-filter-collection -g rg-sec \
+  --policy-name fwp-corp --rcg-name rcg-app -n allow-web --collection-priority 100 \
+  --action Allow --rule-name allow-microsoft --rule-type ApplicationRule \
+  --source-addresses 10.1.0.0/16 --protocols Https=443 --target-fqdns "*.microsoft.com"
+az network firewall policy rule-collection-group collection add-nat-collection -g rg-sec \
+  --policy-name fwp-corp --rcg-name rcg-dnat -n dnat-web --collection-priority 100 \
+  --action DNAT --rule-name web443 --source-addresses "203.0.113.0/24" \
+  --destination-addresses 20.1.2.3 --destination-ports 443 --ip-protocols TCP \
+  --translated-address 10.1.1.10 --translated-port 443</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Premium: TLS inspection, IDPS, URL filtering</span></summary>
+<div class="body">
+<ul>
+<li><strong>TLS inspection</strong>: firewall giải mã và mã hóa lại traffic outbound/east-west bằng <strong>intermediate CA certificate</strong> lưu trong <strong>Key Vault</strong>, firewall policy truy cập qua user-assigned managed identity; client phải tin CA gốc (phân phối qua GPO/Intune). Bật theo application rule.</li>
+<li><strong>IDPS</strong>: hàng chục nghìn signature, chế độ Off / Alert / Alert and Deny; bypass list và override theo signature; private IP ranges để xác định hướng traffic.</li>
+<li><strong>URL filtering</strong>: lọc theo URL đầy đủ (path) khi bật TLS inspection; web categories theo URL.</li>
+<li>Inbound TLS: Premium không làm TLS reverse proxy – dùng Application Gateway (có thể App Gateway → Firewall Premium inspect).</li>
+</ul>
+<pre><code class="language-bash">az network firewall policy create -g rg-sec -n fwp-prem --sku Premium \
+  --idps-mode Deny --threat-intel-mode Deny \
+  --key-vault-secret-id "https://kv-fw.vault.azure.net/secrets/fw-interca" \
+  --certificate-name fw-interca --identity id-fw-kv</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Firewall Manager &amp; secured virtual hub</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiến trúc</th><th scope="col">Hub virtual network</th><th scope="col">Secured virtual hub</th></tr></thead><tbody>
+<tr><td>Nền tảng</td><td>VNet hub bạn tự quản (peering, UDR)</td><td>Virtual WAN hub có Azure Firewall (SKU <code>AZFW_Hub</code>)</td></tr>
+<tr><td>Định tuyến</td><td>UDR thủ công</td><td>Routing intent / hub route table tự động</td></tr>
+<tr><td>Security partner (Zscaler, iboss, Check Point)</td><td>Không</td><td>Có, cho traffic Internet</td></tr>
+<tr><td>Dùng khi</td><td>Cần kiểm soát chi tiết, hạ tầng hub-spoke hiện có</td><td>Nhiều branch, đa region, muốn transit any-to-any có bảo mật</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Firewall Manager</strong> quản lý tập trung <strong>Firewall Policy</strong> cho nhiều firewall (nhiều region/subscription), cả hub VNet lẫn secured hub; liên kết DDoS plan cho hub VNet.</li>
+<li><strong>Hierarchical policy</strong>: parent (base) policy do team bảo mật trung tâm, child policy cho từng ứng dụng/region kế thừa; rule parent luôn ưu tiên. Tier của policy con phải tương thích (Premium kế thừa Standard được).</li>
+<li>Tạo secured hub: Firewall Manager → convert virtual hub hiện có hoặc tạo mới, chọn SKU firewall, số public IP, gắn policy, rồi cấu hình routing intent / security configuration (Internet traffic, private traffic) cho VNet connection và branch.</li>
+</ul>
+<pre><code class="language-bash">az network firewall policy create -g rg-sec -n fwp-base --sku Premium
+az network firewall policy create -g rg-sec -n fwp-app1 --sku Premium --base-policy fwp-base
+az network firewall create -g rg-vwan -n fw-hub-sea --sku AZFW_Hub --tier Premium \
+  --vhub hub-sea --public-ip-count 2 --firewall-policy fwp-app1</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Phát hiện/chặn malware trong HTTPS outbound, lọc theo URL đầy đủ</td><td>Firewall Premium + TLS inspection (CA trong Key Vault) + IDPS</td><td>Standard chỉ lọc FQDN/SNI.</td></tr>
+<tr><td>Network rule dùng FQDN không hoạt động ổn định</td><td>Bật DNS proxy, VNet DNS trỏ về firewall</td><td>Sửa NSG không liên quan; Basic không hỗ trợ FQDN network rule.</td></tr>
+<tr><td>Network rule Allow TCP 443 any và app rule Deny <code>*.badsite.com</code> – vẫn vào được</td><td>Network rule xử lý trước app rule; thu hẹp network rule</td><td>Đổi priority app rule không giúp vì loại network luôn trước.</td></tr>
+<tr><td>Expose web server nội bộ ra Internet qua firewall</td><td>DNAT rule (public IP firewall → IP private)</td><td>Application rule không áp cho inbound.</td></tr>
+<tr><td>Ép traffic Internet qua on-prem nhưng firewall vẫn được quản lý</td><td>Forced tunneling với management NIC (AzureFirewallManagementSubnet)</td><td>UDR 0.0.0.0/0 trên AzureFirewallSubnet không có management NIC làm hỏng quản lý.</td></tr>
+<tr><td>Cạn SNAT port trên firewall</td><td>Gắn NAT Gateway vào AzureFirewallSubnet (hoặc thêm public IP)</td><td>Scale VM spoke không giải quyết.</td></tr>
+<tr><td>Team trung tâm định nghĩa rule bắt buộc, team app thêm rule riêng</td><td>Firewall Policy parent/child qua Firewall Manager</td><td>Classic rules không kế thừa.</td></tr>
+<tr><td>Kiểm tra mọi traffic VNet-VNet và branch trong Virtual WAN</td><td>Secured virtual hub + routing intent private traffic</td><td>NSG không inspect L7; firewall trong spoke không được hub định tuyến tới.</td></tr>
+<tr><td>Văn phòng nhỏ, &lt; 200 Mbps, chi phí thấp</td><td>Firewall Basic</td><td>Premium/Standard dư thừa chi phí.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-azure-firewall" class="exam-tips"><h3 id="exam-tips-azure-firewall">Tóm tắt</h3><div class="body">
+<ul>
+<li>Basic 250 Mbps (management NIC bắt buộc) / Standard 30 Gbps (DNS proxy, TI deny, web categories) / Premium 100 Gbps (TLS inspection, IDPS, URL).</li>
+<li>AzureFirewallSubnet /26 (+ Management /26); UDR spoke và GatewaySubnet trỏ về IP private firewall.</li>
+<li>Thứ tự: threat intel → parent trước child → DNAT → Network → Application; priority 100–65.000; rule terminating.</li>
+<li>Không SNAT tới dải private; NAT Gateway để tăng SNAT port; DNS proxy cho FQDN network rule.</li>
+<li>Firewall Manager: policy phân cấp, hub VNet vs secured virtual hub (AZFW_Hub, routing intent, security partner).</li>
+</ul>
+</div></aside>

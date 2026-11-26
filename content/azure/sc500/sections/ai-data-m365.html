@@ -1,0 +1,88 @@
+<details class="topic" data-track="Oversharing trong SharePoint trước khi triển khai Copilot">
+<summary><span class="t-title">Oversharing trong SharePoint trước khi triển khai Copilot</span></summary>
+<div class="body">
+<p>Microsoft 365 Copilot và agent chỉ truy cập dữ liệu mà người dùng đã có quyền, nhưng AI giúp tìm ra dữ liệu bị chia sẻ quá rộng rất nhanh. Vì vậy "oversharing" là rủi ro số một khi triển khai.</p>
+<h3>Dấu hiệu oversharing</h3>
+<ul><li>Link "Anyone" (anonymous), link "People in your organization", site công khai (public site), group "Everyone except external users".</li>
+<li>Site không có owner, quyền bị phá kế thừa (broken inheritance) quy mô lớn, nhiều guest.</li>
+<li>Nội dung nhạy cảm chưa gắn sensitivity label.</li></ul>
+<h3>Công cụ phát hiện và khắc phục</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Dùng để</th></tr></thead><tbody>
+<tr><td>SharePoint Advanced Management — <strong>data access governance reports</strong></td><td>Báo cáo site có nhiều link sharing, "Everyone except external users", nội dung nhạy cảm; khởi chạy <strong>site access review</strong> cho site owner</td></tr>
+<tr><td><strong>Restricted Content Discovery</strong></td><td>Loại site khỏi kết quả Copilot/tìm kiếm org-wide mà không đổi quyền</td></tr>
+<tr><td>Restricted Access Control (site)</td><td>Giới hạn truy cập site chỉ cho group được chỉ định</td></tr>
+<tr><td>Purview DSPM <strong>data risk assessment</strong></td><td>Mặc định quét hằng tuần top 100 site theo mức sử dụng; custom assessment cho site/user cụ thể; item-level scan</td></tr>
+<tr><td>Sensitivity labels + DLP cho location Microsoft 365 Copilot</td><td>Ngăn Copilot/agent tóm tắt nội dung có label chỉ định</td></tr>
+<tr><td>Retention policy</td><td>Xóa nội dung cũ không ai truy cập (giảm bề mặt dữ liệu)</td></tr></tbody></table></div>
+<div class="flow flow-h"><div class="node">Phát hiện (DAG report, data risk assessment)</div><div class="arrow">→</div><div class="node">Hạn chế tạm (Restricted Content Discovery)</div><div class="arrow">→</div><div class="node">Sửa quyền (site access review, gỡ link)</div><div class="arrow">→</div><div class="node">Bảo vệ lâu dài (label, DLP, retention)</div></div>
+</div>
+</details>
+<details class="topic" data-track="Microsoft Purview DSPM cho AI">
+<summary><span class="t-title">Microsoft Purview DSPM cho AI</span></summary>
+<div class="body">
+<ul><li><strong>Data Security Posture Management (DSPM)</strong> trong Microsoft Purview portal: phiên bản mới hợp nhất, hỗ trợ AI app và agent; phiên bản "DSPM for AI (classic)" vẫn còn nhưng không nhận tính năng mới.</li>
+<li>Phạm vi: Microsoft 365 Copilot và Copilot Chat, agent (Copilot Studio, Foundry), enterprise AI app (ChatGPT Enterprise, app đăng ký trong Entra, app trên Microsoft Foundry), AI app bên thứ ba trên web (Gemini, ChatGPT consumer…).</li></ul>
+<h3>Điều kiện tiên quyết thường gặp</h3>
+<ul><li>Bật <strong>Microsoft Purview Audit</strong> (mặc định bật với tenant mới).</li>
+<li>Với AI site bên thứ ba: cài <strong>Microsoft Purview browser extension</strong> và <strong>onboard thiết bị</strong> vào Purview (endpoint DLP).</li>
+<li>Quyền: ví dụ Compliance Administrator; xem nội dung prompt/response cần role phù hợp.</li></ul>
+<h3>Tính năng chính</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>One-click policies</td><td>Tạo nhanh policy thu thập tương tác AI, DLP chặn dán dữ liệu nhạy cảm vào AI site, Insider Risk "Risky AI usage", Communication Compliance cho prompt phi đạo đức</td></tr>
+<tr><td>Reports / Activity explorer</td><td>Ai dùng AI app nào, prompt chứa sensitive info type nào, file nhạy cảm nào được tham chiếu</td></tr>
+<tr><td>Apps and agents</td><td>Danh mục agent, dữ liệu nhạy cảm agent đã truy cập, policy đang bảo vệ</td></tr>
+<tr><td>Data risk assessments</td><td>Oversharing ở SharePoint/OneDrive và Fabric; hành động: restrict access by label (DLP), Restricted Content Discovery, auto-labeling, retention, gỡ sharing link</td></tr>
+<tr><td>Recommendations</td><td>Ví dụ: bảo vệ dữ liệu khỏi Copilot bằng label, bắt prompt/response của Security Copilot và Copilot in Fabric, ánh xạ quy định AI qua Compliance Manager</td></tr></tbody></table></div>
+<p>Dữ liệu policy cần ít nhất khoảng 24 giờ để hiển thị; custom assessment cần thời gian chạy trước khi có kết quả.</p>
+</div>
+</details>
+<details class="topic" data-track="Real-time protection cho agent Copilot Studio">
+<summary><span class="t-title">Real-time protection cho agent Copilot Studio</span></summary>
+<div class="body">
+<ul><li>Microsoft Defender kiểm tra hành động của agent <strong>trong lúc chạy</strong> và chặn hành động rủi ro trước khi thực thi. Hiện hỗ trợ: Microsoft Foundry agent (preview), Copilot Studio agent (preview — hiện chỉ đánh giá <em>tool invocation</em>), Agent 365 Tooling Servers (GA).</li>
+<li>Điều kiện: bật <strong>Security for AI agents</strong> trong Defender portal, gồm Microsoft 365 app connector.</li>
+<li>Cấu hình: Defender portal → <strong>Settings → Security for AI → Policies &amp; rules → Real-time protection</strong>.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại rule</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Default rule</td><td>Audit mọi agent: ghi nhận behavior, không chặn</td></tr>
+<tr><td>Custom rule</td><td>Block theo detection type, scope All hoặc agent cụ thể (chỉ agent có Entra Agent ID), có exclusion</td></tr></tbody></table></div>
+<h3>Detection types</h3>
+<ul><li><strong>Secret exfiltration</strong> — agent làm lộ API key, credential, token.</li>
+<li><strong>Malicious content propagation</strong> — URL/nội dung độc hại trong request hoặc tool response.</li>
+<li><strong>Evasion techniques</strong> — nội dung mã hóa/che giấu để vượt kiểm soát.</li>
+<li><strong>Unsafe email domain</strong> — tool gửi email tới domain không an toàn (chỉ ở điểm tool request).</li></ul>
+<ul><li>Audit/block ghi vào bảng advanced hunting <code>BehaviorInfo</code> / <code>BehaviorEntities</code>; prompt evidence collection có thể bật/tắt (Settings → Security for AI → Prompt evidence collection).</li>
+<li>Lưu ý vận hành: trải nghiệm onboarding cũ cho Copilot Studio ngừng ngày 23/12/2026 — phải tạo lại blocking rule trong trang Real-time protection, nếu không agent chỉ chạy ở chế độ audit.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Quản lý agent trong Microsoft 365 admin center">
+<summary><span class="t-title">Quản lý agent trong Microsoft 365 admin center</span></summary>
+<div class="body">
+<ul><li><strong>Agents → All agents → Registry</strong>: inventory mọi agent trong tenant. Loại publisher: Microsoft agents, External partner-built, <strong>Published by your org</strong> (LOB), <strong>Shared by creator</strong>.</li>
+<li>Thẻ tóm tắt: Total agents, <strong>Agents without owners</strong> (creator đã bị xóa), <strong>Unmanaged agents</strong> (ngoài Agent 365, không có observability và risk protection).</li>
+<li>Hành động: block/unblock, delete/remove, deploy cho user/group, publish request của Copilot Studio cần admin duyệt, upload agent (.zip manifest), áp policy/security template khi deploy, pin tối đa 3 agent.</li>
+<li><strong>Risks</strong> column và tile <strong>Agents at risk</strong>: tổng hợp risk signal từ Microsoft Defender, Entra, Purview (cần license E7 hoặc Agent 365).</li>
+<li><strong>Agents → Tools</strong>: quản lý plugin, skill, MCP server cho agent.</li>
+<li>Role thường dùng: <strong>AI Administrator</strong>; Graph API (preview) <code>copilot/admin/catalog/packages</code> để tự động hóa inventory.</li></ul>
+<pre><code class="language-bash"># Đọc inventory agent qua Microsoft Graph (preview, cần quyền CopilotPackages.Read.All)
+az rest --method GET --url "https://graph.microsoft.com/v1.0/copilot/admin/catalog/packages"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Trước khi bật Copilot, cần biết site nào bị chia sẻ với "Everyone except external users"</td><td>SharePoint Advanced Management data access governance reports (hoặc DSPM data risk assessment)</td><td>Defender for Cloud không quét quyền SharePoint.</td></tr>
+<tr><td>Ẩn ngay một site nhạy cảm khỏi Copilot trong khi chờ sửa quyền</td><td>Restricted Content Discovery cho site</td><td>Xóa site gây mất dữ liệu; DLP cần label sẵn.</td></tr>
+<tr><td>Copilot không được tóm tắt tài liệu gắn label "Highly Confidential"</td><td>DLP policy cho location Microsoft 365 Copilot theo sensitivity label</td><td>Retention policy không ảnh hưởng xử lý của Copilot.</td></tr>
+<tr><td>Phát hiện nhân viên dán dữ liệu khách hàng vào AI web bên thứ ba</td><td>DSPM one-click policy + Purview browser extension + onboard thiết bị</td><td>Audit log M365 không thấy hoạt động trên site bên ngoài.</td></tr>
+<tr><td>Chặn agent Copilot Studio gửi API key ra tool bên ngoài</td><td>Defender real-time protection custom rule Block với detection Secret exfiltration</td><td>Default rule chỉ audit.</td></tr>
+<tr><td>Agent do nhân viên đã nghỉ việc tạo vẫn đang chia sẻ</td><td>Registry → Agents without owners → block hoặc delete</td><td>Xóa user không tự xóa shared agent.</td></tr>
+<tr><td>Xem tổng hợp rủi ro của agent từ Defender, Entra, Purview ở một chỗ cho IT admin</td><td>Risks column/Agents at risk trong Agent Registry (license E7 hoặc Agent 365)</td><td>Mỗi portal riêng lẻ yêu cầu role bảo mật khác nhau.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Oversharing: DAG report, site access review, Restricted Content Discovery, label + DLP cho Copilot.</li>
+<li>Purview DSPM: cần Audit; AI web bên thứ ba cần browser extension + device onboarding; data risk assessment top 100 site hằng tuần.</li>
+<li>Real-time protection (Defender): default audit, custom block; secret exfiltration, malicious content, evasion, unsafe email domain; BehaviorInfo.</li>
+<li>Copilot Studio hiện chỉ được đánh giá ở tool invocation.</li>
+<li>M365 admin center Agent Registry: publisher type, ownerless, unmanaged, block/deploy, risk signals, AI Administrator.</li></ul></aside>

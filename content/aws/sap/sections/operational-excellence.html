@@ -1,0 +1,118 @@
+<details class="topic" data-track="Infrastructure as Code &amp; policy as code">
+<summary><span class="t-title">Infrastructure as Code &amp; policy as code</span></summary>
+<div class="body">
+<h3>Chọn công cụ IaC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Đặc điểm</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>AWS CloudFormation</td><td>Declarative YAML/JSON, quản lý state phía AWS, change set, drift detection, rollback</td><td>Chuẩn native, tích hợp StackSets, Control Tower.</td></tr>
+<tr><td>AWS CDK</td><td>Viết bằng TypeScript/Python/Java... (có vòng lặp, điều kiện, lớp trừu tượng), synth ra CloudFormation; construct tái sử dụng</td><td>Team developer muốn đóng gói pattern; cần logic khi sinh hạ tầng.</td></tr>
+<tr><td>AWS SAM</td><td>Mở rộng CloudFormation cho serverless, local testing</td><td>Ứng dụng Lambda/API Gateway/Step Functions.</td></tr>
+<tr><td>Terraform</td><td>Đa cloud, state tự quản (S3 + khóa)</td><td>Tổ chức đã chuẩn hóa Terraform; AFT cho Control Tower.</td></tr></tbody></table></div>
+<p>Declarative (mô tả trạng thái đích: CloudFormation template) vs imperative (mô tả cách làm: script SDK/CLI). CDK viết theo phong cách lập trình nhưng kết quả vẫn là template declarative, được CloudFormation quản lý state và rollback.</p>
+<h3>CloudFormation: tính năng hay bị hỏi</h3>
+<ul><li><strong>Change set</strong>: xem trước thay đổi (đặc biệt resource bị replace) trước khi thực thi.</li>
+<li><strong>DeletionPolicy / UpdateReplacePolicy</strong> = Retain hoặc Snapshot cho database, bucket để không mất dữ liệu khi xóa stack hoặc replace.</li>
+<li><strong>Stack policy</strong>: chặn update vô tình lên resource quan trọng; <strong>termination protection</strong> cho stack.</li>
+<li><strong>Drift detection</strong>: phát hiện thay đổi ngoài IaC.</li>
+<li><strong>Custom resource</strong> (Lambda) cho bước không có resource type; <strong>nested stack</strong> tái sử dụng thành phần; <strong>cross-stack reference</strong> qua Export/ImportValue (không xóa được export đang được dùng).</li>
+<li>Rollback trigger theo CloudWatch alarm khi update stack.</li></ul>
+<h3>Policy as code nhiều lớp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thời điểm</th><th scope="col">Công cụ</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Khi viết/synth code</td><td>CDK <strong>Aspects</strong> (duyệt mọi construct để kiểm tra hoặc sửa, ví dụ bộ quy tắc cdk-nag), cfn-lint, CloudFormation Guard trong pipeline</td><td>Fail build nếu bucket không mã hóa.</td></tr>
+<tr><td>Trước khi provision (proactive)</td><td><strong>CloudFormation Hooks</strong> (Guard hook, Lambda hook) chạy trước create/update ở mức resource, stack hoặc change set; Control Tower proactive controls dùng Hooks</td><td>Chặn tạo security group mở 0.0.0.0/0 cổng 22.</td></tr>
+<tr><td>Luôn luôn (preventive)</td><td>SCP, RCP, declarative policy, permissions boundary</td><td>Không ai tắt được CloudTrail; chặn Region ngoài danh sách.</td></tr>
+<tr><td>Sau khi tạo (detective + remediation)</td><td>AWS Config rule, conformance pack, remediation bằng SSM Automation; drift detection</td><td>Tự bật lại mã hóa, gỡ public access.</td></tr></tbody></table></div>
+<h3>Triển khai đa account, đa Region: StackSets</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Self-managed permissions</th><th scope="col">Service-managed permissions</th></tr></thead><tbody><tr><td>Role</td><td>Tự tạo admin role và execution role ở từng account</td><td>Dùng Organizations trusted access, tự tạo role</td></tr>
+<tr><td>Target</td><td>Danh sách account</td><td>OU; tự động triển khai cho account mới vào OU</td></tr>
+<tr><td>Dùng khi</td><td>Account ngoài Organization</td><td>Baseline toàn tổ chức</td></tr></tbody></table></div>
+<p>Thiết lập concurrency, failure tolerance, thứ tự Region để rollout theo đợt; có thể đăng ký delegated admin cho StackSets. Service Catalog và AWS Proton không còn trong danh sách service của SAP-C03 (Proton ngừng hỗ trợ 10/2026).</p>
+<h3>Quản lý secret trong IaC</h3>
+<p>Không đặt secret trong template, parameter thường hay biến môi trường trong code; dùng dynamic reference <code>{{resolve:secretsmanager:...}}</code> hoặc <code>{{resolve:ssm-secure:...}}</code>; RDS dùng <code>ManageMasterUserPassword</code> để Secrets Manager tự quản lý và xoay mật khẩu; parameter có <code>NoEcho</code> vẫn không thay được secret manager.</p>
+</div>
+</details>
+<details class="topic" data-track="CI/CD &amp; pipeline đa account, đa Region">
+<summary><span class="t-title">CI/CD &amp; pipeline đa account, đa Region</span></summary>
+<div class="body">
+<h3>Pipeline trên AWS</h3>
+<pre class="flow-diagram"><code class="language-text">Source (CodeCommit / GitHub, GitLab, Bitbucket qua CodeConnections)
+ → CodeBuild: build, unit test, quét code/IaC/dependency, tạo SBOM
+ → Artifact: S3 (SSE-KMS customer managed key), ECR (image ký + quét)
+ → Deploy Dev (account Dev) → test tích hợp, evaluation (ứng dụng AI)
+ → Manual approval (hoặc gate tự động theo kết quả test/alarm)
+ → Deploy Prod (account Prod, nhiều Region) bằng CloudFormation / CodeDeploy / ECS</code></pre>
+<p>CodeCommit đã trở lại GA và nhận khách hàng mới từ 11/2025 (trước đó từng đóng với khách hàng mới từ 07/2024). CodeStar đã ngừng; Cloud9 và CodeCatalyst ở trạng thái maintenance.</p>
+<h3>Role delegation cross-account</h3>
+<ul><li>Pipeline nằm ở <strong>Tooling (shared services) account</strong>; mỗi account đích có <strong>cross-account role</strong> trust Tooling account để CodePipeline assume, và một <strong>CloudFormation execution role</strong> mà stack dùng để tạo resource (least privilege theo môi trường).</li>
+<li>Artifact bucket và KMS key thuộc Tooling account; key policy và bucket policy cho phép role của account đích đọc. Không dùng được AWS managed key mặc định của S3 cho cross-account.</li>
+<li>Action cross-Region của CodePipeline cần artifact store (bucket) ở mỗi Region có action.</li>
+<li>Không chia sẻ access key dài hạn giữa account; dùng role và credential tạm thời.</li></ul>
+<h3>Artifact promotion</h3>
+<ul><li><strong>Build once, deploy many</strong>: cùng một artifact (image digest, package có hash) được promote qua Dev → Staging → Prod; cấu hình theo môi trường tách khỏi artifact (Parameter Store, AppConfig).</li>
+<li>Không build lại ở từng môi trường, vì bản build khác nhau làm kết quả test ở môi trường trước mất giá trị.</li>
+<li>Image ECR tham chiếu bằng digest; bật tag immutability để tag không bị ghi đè; replication cross-Region/cross-account để image có sẵn ở Region triển khai.</li>
+<li>Đa Region: deploy tuần tự từng Region (Region ít rủi ro trước), có bake time và alarm giữa các đợt; StackSets cho baseline hạ tầng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="DevSecOps: quét lỗ hổng, ký &amp; quản lý image">
+<summary><span class="t-title">DevSecOps: quét lỗ hổng, ký &amp; quản lý image</span></summary>
+<div class="body">
+<h3>Kiểm tra bảo mật theo giai đoạn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giai đoạn</th><th scope="col">Kiểm tra</th><th scope="col">Công cụ AWS / cách làm</th></tr></thead><tbody><tr><td>Commit / build</td><td>Code tĩnh, secret lộ trong code, dependency có lỗ hổng</td><td>Công cụ quét chạy trong CodeBuild; Amazon Inspector quét SBOM sinh trong pipeline (tích hợp CI/CD)</td></tr>
+<tr><td>IaC</td><td>Cấu hình sai trước khi deploy</td><td>cfn-lint, CloudFormation Guard, CDK Aspects; IAM Access Analyzer custom policy check cho policy mới</td></tr>
+<tr><td>Image trong registry</td><td>CVE trong OS package và thư viện</td><td>ECR basic scanning (khi push) hoặc <strong>enhanced scanning</strong> bằng Amazon Inspector (quét liên tục khi có CVE mới, cả package ngôn ngữ)</td></tr>
+<tr><td>Ký artifact</td><td>Chứng minh image/code do pipeline tin cậy tạo ra, không bị sửa</td><td>ECR managed signing (ký tự động khi push bằng AWS Signer profile) hoặc Notation CLI + plugin AWS Signer; Lambda code signing với Signer</td></tr>
+<tr><td>Deploy</td><td>Chỉ chạy artifact đã ký, không có lỗ hổng nghiêm trọng</td><td>Gate trong pipeline theo finding Inspector; admission controller trên EKS kiểm chữ ký; Lambda code signing config từ chối code chưa ký</td></tr>
+<tr><td>Runtime</td><td>Lỗ hổng mới phát hiện sau khi deploy, hành vi bất thường</td><td>Inspector (EC2, ECR, Lambda) liên tục; GuardDuty Runtime Monitoring; Security Hub tổng hợp</td></tr></tbody></table></div>
+<h3>Quản lý image với Amazon ECR</h3>
+<ul><li><strong>Lifecycle policy</strong>: tự xóa image cũ theo số lượng hoặc tuổi, theo tag prefix hoặc image chưa gắn tag → giảm chi phí lưu trữ và bề mặt tấn công.</li>
+<li><strong>Tag immutability</strong>: không ghi đè tag đã tồn tại (ví dụ không đẩy lại <code>v1.2.0</code>).</li>
+<li><strong>Replication</strong> cross-Region và cross-account; <strong>pull through cache</strong> để lấy image từ registry công khai qua ECR (kiểm soát, quét, giảm phụ thuộc Internet).</li>
+<li>Repository policy giới hạn account được pull; mã hóa bằng KMS.</li></ul>
+<h3>Kiểm chứng ứng dụng AI trong pipeline</h3>
+<p>Thay đổi prompt, model hoặc cấu hình RAG cũng là một release: chạy Amazon Bedrock Evaluations (LLM-as-a-judge, RAG evaluation) trên golden dataset như một stage, chỉ promote khi điểm đạt ngưỡng; giữ guardrail version cố định cho mỗi release.</p>
+</div>
+</details>
+<details class="topic" data-track="Chiến lược triển khai &amp; rollback">
+<summary><span class="t-title">Chiến lược triển khai &amp; rollback</span></summary>
+<div class="body">
+<h3>So sánh chiến lược</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách làm</th><th scope="col">Downtime / rủi ro</th><th scope="col">Rollback</th><th scope="col">Chi phí thêm</th></tr></thead><tbody><tr><td>All-at-once (in-place)</td><td>Cập nhật mọi instance cùng lúc</td><td>Có downtime, rủi ro cao</td><td>Triển khai lại bản cũ</td><td>Không</td></tr>
+<tr><td>Rolling</td><td>Theo batch</td><td>Giảm capacity trong lúc chạy</td><td>Rolling ngược, chậm</td><td>Không</td></tr>
+<tr><td>Rolling with additional batch</td><td>Thêm batch mới trước khi gỡ cũ</td><td>Giữ đủ capacity</td><td>Chậm</td><td>Thấp</td></tr>
+<tr><td>Immutable</td><td>Dựng nhóm instance mới, chuyển sang khi khỏe</td><td>Thấp</td><td>Xóa nhóm mới</td><td>Gấp đôi tạm thời</td></tr>
+<tr><td>Blue/green</td><td>Môi trường song song, chuyển traffic (ALB, Route 53, CNAME swap)</td><td>Gần 0</td><td>Chuyển traffic về blue, rất nhanh</td><td>Gấp đôi trong thời gian chuyển</td></tr>
+<tr><td>Canary</td><td>Một phần nhỏ traffic trước, rồi toàn bộ</td><td>Giới hạn blast radius</td><td>Nhanh, tự động theo alarm</td><td>Thấp</td></tr>
+<tr><td>Linear</td><td>Tăng traffic đều theo bước</td><td>Giới hạn blast radius</td><td>Nhanh</td><td>Thấp</td></tr></tbody></table></div>
+<h3>Ai hỗ trợ gì</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Cơ chế</th></tr></thead><tbody><tr><td>EC2 / on-prem</td><td>CodeDeploy in-place hoặc blue/green (với Auto Scaling group + ELB); rollback theo CloudWatch alarm; ASG instance refresh với auto rollback</td></tr>
+<tr><td>Lambda</td><td>Alias với trọng số; CodeDeploy canary/linear (ví dụ 10% trong 5 phút) kèm pre/post traffic hook</td></tr>
+<tr><td>ECS</td><td>Rolling (với deployment circuit breaker tự rollback); blue/green, canary, linear native của ECS (từ 2025, có lifecycle hook và bake time) hoặc qua CodeDeploy</td></tr>
+<tr><td>EKS</td><td>Rolling update của Deployment; canary/blue-green bằng công cụ GitOps hoặc trọng số target group (AWS Load Balancer Controller)</td></tr>
+<tr><td>Elastic Beanstalk</td><td>All at once, rolling, rolling with additional batch, immutable, traffic splitting; blue/green bằng swap environment URL</td></tr>
+<tr><td>API Gateway</td><td>Canary release trên stage</td></tr>
+<tr><td>Cấu hình / feature flag</td><td>AWS AppConfig: rollout dần, validator, tự rollback theo alarm, tách deploy code khỏi bật tính năng</td></tr></tbody></table></div>
+<p>Database thay đổi schema: tách migration tương thích ngược (expand/contract) khỏi deploy ứng dụng; RDS/Aurora Blue/Green Deployments cho nâng cấp engine. Alarm dùng để rollback nên dựa trên SLO (lỗi, latency) thay vì CPU.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Triển khai IAM role và Config rule chuẩn cho mọi account hiện tại và tương lai</td><td>CloudFormation StackSets service-managed, target OU, auto-deployment</td><td>Tự áp cho account mới. Bẫy: self-managed cần tạo role thủ công.</td></tr>
+<tr><td>Chặn mọi stack tạo bucket không mã hóa, trước khi resource được tạo</td><td>CloudFormation Hooks (Guard/Lambda hook) hoặc Control Tower proactive control</td><td>Kiểm tra proactive trước provision. Bẫy: Config rule chỉ phát hiện sau khi tạo.</td></tr>
+<tr><td>Team dùng CDK, muốn mọi construct tự tuân thủ quy tắc bảo mật khi synth</td><td>CDK Aspects (ví dụ cdk-nag)</td><td>Áp quy tắc cho toàn bộ cây construct. Bẫy: review thủ công template sinh ra.</td></tr>
+<tr><td>Xóa stack nhầm làm mất database production</td><td>DeletionPolicy: Snapshot/Retain, termination protection, stack policy</td><td>Bảo vệ dữ liệu khỏi thao tác stack. Bẫy: chỉ dựa vào backup thủ công.</td></tr>
+<tr><td>Pipeline ở Tooling account deploy sang Prod account</td><td>Role ở Prod trust Tooling + CloudFormation execution role; artifact bucket dùng customer managed KMS key cho phép role Prod</td><td>Cross-account cần cả quyền KMS. Bẫy: key AWS managed mặc định của S3; access key dài hạn.</td></tr>
+<tr><td>Image đã test ở Staging phải là đúng image chạy ở Prod</td><td>Build once, promote theo image digest; ECR tag immutability</td><td>Artifact không đổi giữa môi trường. Bẫy: build lại ở pipeline Prod.</td></tr>
+<tr><td>Chỉ cho phép chạy image do pipeline nội bộ tạo ra</td><td>Ký image (ECR managed signing / Notation + AWS Signer), kiểm chữ ký khi deploy</td><td>Chống image giả mạo. Bẫy: chỉ dựa vào quét lỗ hổng (không chứng minh nguồn gốc).</td></tr>
+<tr><td>Cần biết ngay image đang chạy bị ảnh hưởng bởi CVE công bố hôm nay</td><td>ECR enhanced scanning (Inspector, quét liên tục)</td><td>Quét lại khi có CVE mới. Bẫy: basic scanning chỉ quét lúc push.</td></tr>
+<tr><td>Registry ECR phình to, chi phí lưu trữ tăng</td><td>ECR lifecycle policy xóa image untagged/cũ</td><td>Tự động dọn. Bẫy: script cron tự viết.</td></tr>
+<tr><td>Deploy Lambda mới, chuyển 10% traffic 10 phút, tự rollback nếu lỗi tăng</td><td>CodeDeploy canary trên Lambda alias + CloudWatch alarm</td><td>Canary tự động. Bẫy: all-at-once rồi tự sửa alias.</td></tr>
+<tr><td>Triển khai ECS service không downtime, rollback tức thì</td><td>ECS blue/green native (hoặc CodeDeploy) với ALB, bake time</td><td>Môi trường song song. Bẫy: rolling update rollback chậm.</td></tr>
+<tr><td>Bật tính năng mới dần cho người dùng mà không deploy lại code</td><td>AWS AppConfig feature flag với rollout dần và rollback theo alarm</td><td>Tách deploy khỏi release. Bẫy: biến môi trường Lambda cần deploy lại.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-operational-excellence" class="exam-tips"><h3 id="exam-tips-operational-excellence">Tóm tắt</h3><div class="body">
+<ul><li>IaC: CloudFormation (change set, DeletionPolicy, drift), CDK (synth ra CloudFormation), SAM; StackSets service-managed cho toàn tổ chức; secret qua dynamic reference.</li>
+<li>Policy as code: CDK Aspects/Guard (build) → Hooks (trước provision) → SCP/RCP (luôn luôn) → Config + remediation (sau khi tạo).</li>
+<li>Pipeline đa account: Tooling account, cross-account role + execution role, KMS customer managed key cho artifact, artifact store mỗi Region; build once, promote theo digest.</li>
+<li>DevSecOps: Inspector (SBOM trong pipeline, ECR enhanced scanning liên tục), ký bằng AWS Signer (ECR managed signing, Lambda code signing), ECR lifecycle/tag immutability.</li>
+<li>Triển khai: blue/green, canary/linear cho rollback nhanh; CodeDeploy (EC2/Lambda/ECS), ECS native blue/green + circuit breaker, AppConfig feature flag; Bedrock Evaluations làm gate cho thay đổi AI.</li></ul>
+</div></aside>

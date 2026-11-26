@@ -1,0 +1,135 @@
+<details class="topic" data-track="GPU hay TPU: chọn và gắn accelerator">
+<summary><span class="t-title">GPU hay TPU: chọn và gắn accelerator</span></summary>
+<div class="body">
+<h3>Chọn loại xử lý</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Phù hợp</th><th scope="col">Không phù hợp</th></tr></thead><tbody><tr><td>CPU</td><td>Prototype nhanh, model nhỏ, tải bị giới hạn I/O, nhiều op tùy biến C++</td><td>Training model lớn</td></tr>
+<tr><td>GPU</td><td>Model vừa–lớn, framework đa dạng (PyTorch, TensorFlow, JAX), op tùy biến chạy một phần trên CPU, inference, đồ họa/render, CUDA</td><td>—</td></tr>
+<tr><td>TPU (Cloud TPU)</td><td>Model chiếm chủ yếu là phép nhân ma trận, batch lớn, training dài ngày/tuần, embedding rất lớn (recommendation); JAX/PyTorch/TensorFlow</td><td>Nhiều rẽ nhánh, element-wise op, cần độ chính xác số học cao, shape động, op tùy biến trong training loop</td></tr></tbody></table></div>
+<h3>Gắn GPU cho Compute Engine</h3>
+<ul><li>Series <strong>accelerator-optimized</strong> (A2, A3, A4, G2 với L4, G4...): GPU gắn sẵn theo machine type.</li>
+<li>Series <strong>N1</strong>: gắn GPU rời (T4, P4, V100) bằng <code>--accelerator</code>.</li>
+<li>GPU có <strong>quota theo region</strong> và không có ở mọi zone — kiểm tra <code>accelerator-types list</code> và xin quota trước.</li>
+<li>VM có GPU thường không live migrate: đặt <code>--maintenance-policy=TERMINATE</code> (VM dừng/khởi động lại khi bảo trì host).</li>
+<li>Tăng khả năng có GPU và giảm chi phí: Spot VM, Flex-start VM, hoặc reservation; một số cấu hình GPU lớn chỉ tạo được qua các hình thức này.</li>
+<li>Cài driver NVIDIA (script cài đặt của Google hoặc dùng Deep Learning VM image có sẵn driver/framework).</li></ul>
+<pre><code class="language-bash">gcloud compute accelerator-types list --filter="zone:us-central1-a"
+
+# N1 + T4
+gcloud compute instances create train-1 --zone=us-central1-a \
+    --machine-type=n1-standard-8 --accelerator=type=nvidia-tesla-t4,count=1 \
+    --maintenance-policy=TERMINATE --boot-disk-size=200GB \
+    --image-family=IMAGE_FAMILY_WITH_GPU_DRIVER --image-project=IMAGE_PROJECT
+
+# G2 (L4 gắn sẵn) dạng Spot
+gcloud compute instances create infer-1 --zone=us-central1-a \
+    --machine-type=g2-standard-8 --provisioning-model=SPOT --maintenance-policy=TERMINATE
+
+# Node pool GPU cho GKE Standard (GKE tự cài driver)
+gcloud container node-pools create gpu-pool --cluster=ml-std --location=us-central1 \
+    --machine-type=g2-standard-8 --accelerator=type=nvidia-l4,count=1,gpu-driver-version=default \
+    --enable-autoscaling --min-nodes=0 --max-nodes=4</code></pre>
+<h3>TPU</h3>
+<ul><li>Dùng qua <strong>TPU VM</strong> (<code>gcloud compute tpus tpu-vm create</code>), qua GKE node pool TPU, hoặc qua dịch vụ training/serving managed của Agent Platform.</li>
+<li>Chọn accelerator type (thế hệ TPU + kích thước slice) và runtime version phù hợp framework; TPU cũng có quota theo zone.</li></ul>
+<pre><code class="language-bash">gcloud compute tpus tpu-vm create tpu-1 --zone=ZONE \
+    --accelerator-type=ACCELERATOR_TYPE --version=RUNTIME_VERSION
+gcloud compute tpus tpu-vm ssh tpu-1 --zone=ZONE</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Agent Runtime trên Gemini Enterprise Agent Platform">
+<summary><span class="t-title">Agent Runtime trên Gemini Enterprise Agent Platform</span></summary>
+<div class="body">
+<h3>Đổi tên cần nhớ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tên hiện tại</th><th scope="col">Tên cũ</th></tr></thead><tbody><tr><td>Gemini Enterprise Agent Platform (Agent Platform)</td><td>Vertex AI (công bố 04/2026, được mô tả là bước tiến hóa của Vertex AI)</td></tr>
+<tr><td>Agent Runtime</td><td>Vertex AI Agent Engine</td></tr>
+<tr><td>Agent Platform Workbench</td><td>Vertex AI Workbench</td></tr>
+<tr><td>Agent Platform Sessions, Agent Platform Memory Bank</td><td>Sessions, Memory Bank của Agent Engine</td></tr></tbody></table></div>
+<p>API endpoint vẫn là <code>aiplatform.googleapis.com</code>; resource API của Agent Runtime vẫn mang tên <code>ReasoningEngine</code> để tương thích.</p>
+<h3>Agent Runtime là gì</h3>
+<ul><li>Runtime <strong>fully managed</strong> để deploy, vận hành và scale agent AI: bạn chỉ lo logic agent, không quản lý hạ tầng.</li>
+<li>Framework: <strong>Agent Development Kit (ADK)</strong> tích hợp đầy đủ; LangChain, LangGraph, AG2, LlamaIndex qua SDK; CrewAI/framework khác qua custom template; hoặc bất kỳ container nào đáp ứng runtime contract.</li>
+<li>Tính năng đi kèm: Sessions (ngữ cảnh hội thoại), Memory Bank (bộ nhớ dài hạn), Code Execution, IAM, VPC Service Controls, observability.</li></ul>
+<h3>Cách deploy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Khi dùng</th></tr></thead><tbody><tr><td>ADK CLI (<code>adk deploy agent_engine</code>; Go: <code>adkgo</code>)</td><td>Agent viết bằng ADK, deploy nhanh từ thư mục code</td></tr>
+<tr><td>Agent Platform SDK for Python</td><td>Deploy từ notebook/script, agent LangChain/LangGraph...</td></tr>
+<tr><td>Container image từ Artifact Registry</td><td>Agent đóng gói sẵn, ngôn ngữ/framework bất kỳ</td></tr>
+<tr><td>Dockerfile + source</td><td>Agent Runtime tự build image rồi deploy</td></tr>
+<tr><td>Agents CLI</td><td>Scaffold, đánh giá, deploy, publish; hạ tầng bằng Terraform, CI/CD bằng Cloud Build</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Chuẩn bị project
+  ├─ bật API aiplatform.googleapis.com (+ Artifact Registry/Cloud Build nếu deploy container)
+  ├─ chọn region hỗ trợ Agent Runtime
+  └─ cấp role cho người deploy và cho service account/identity mà agent dùng để gọi tool
+Phát triển agent (ADK / LangGraph ...) → test local
+Deploy (ADK CLI / SDK / container) → resource Agent Runtime được tạo
+Gọi agent qua API/SDK, xem log, trace trong Cloud Logging/Trace → cập nhật phiên bản mới</code></pre>
+<p>Chọn Agent Runtime khi đề nói "host agent AI managed, cần session/memory, không muốn tự dựng hạ tầng". Agent đơn giản dạng web service cũng có thể chạy trên Cloud Run hoặc GKE nếu cần kiểm soát hạ tầng nhiều hơn.</p>
+</div>
+</details>
+<details class="topic" data-track="Notebook: Agent Platform Workbench, Colab Enterprise, BigQuery">
+<summary><span class="t-title">Notebook: Agent Platform Workbench, Colab Enterprise, BigQuery</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Agent Platform Workbench instance</td><td>JupyterLab trên VM Compute Engine; conda env, custom container, GPU, lịch chạy notebook, <strong>idle shutdown</strong>, health monitoring</td><td>Cần kiểm soát và tùy biến môi trường (package hệ thống, GPU, network riêng)</td></tr>
+<tr><td>Colab Enterprise</td><td>Notebook managed, cộng tác; Google tự cấp và tắt runtime; chia sẻ bằng IAM; runtime template do admin định nghĩa</td><td>Ưu tiên cộng tác, không muốn quản lý hạ tầng</td></tr>
+<tr><td>Notebook trong BigQuery (BigQuery Studio)</td><td>Notebook chạy trên Colab Enterprise ngay trong BigQuery, truy vấn SQL + Python trên dữ liệu BigQuery</td><td>Phân tích dữ liệu đang nằm trong BigQuery</td></tr></tbody></table></div>
+<h3>Vận hành Workbench</h3>
+<ul><li>Instance là VM → tính phí khi chạy; bật idle shutdown để tự tắt khi không dùng.</li>
+<li>Truy cập: single user (gắn một user) hoặc service account; có thể tạo instance không có external IP trong VPC riêng.</li>
+<li>Nâng cấp môi trường (upgrade) và backup dữ liệu trên data disk; stop/start như VM.</li></ul>
+<pre><code class="language-bash">gcloud workbench instances create nb-ds1 --location=asia-southeast1-b \
+    --machine-type=n2-standard-4
+gcloud workbench instances list --location=asia-southeast1-b
+gcloud workbench instances stop nb-ds1 --location=asia-southeast1-b
+gcloud workbench instances start nb-ds1 --location=asia-southeast1-b</code></pre>
+<h3>Quyền thường gặp</h3>
+<ul><li>Người dùng notebook cần role phù hợp trên Agent Platform/Workbench (ví dụ Notebooks Runner/Viewer, Colab Enterprise User) và quyền dữ liệu (BigQuery Data Viewer, Job User; Storage Object Viewer).</li>
+<li>Notebook chạy bằng service account → service account đó cần quyền truy cập dữ liệu, không cấp Editor.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cloud Workstations">
+<summary><span class="t-title">Cloud Workstations</span></summary>
+<div class="body">
+<h3>Mô hình</h3>
+<pre class="flow-diagram"><code class="language-text">Workstation cluster   (một region, gắn VPC/subnet; không liên quan GKE cluster)
+└── Workstation configuration   (template: machine type, persistent disk, container image, IDE,
+                                 idle timeout / running timeout, có/không public IP)
+    ├── Workstation của dev A    (VM Compute Engine chạy container image)
+    └── Workstation của dev B</code></pre>
+<ul><li>Admin/platform team tạo cluster và configuration; developer tự tạo workstation từ configuration được cấp quyền.</li>
+<li>IDE: trình duyệt (Code OSS), JetBrains, VS Code local, SSH.</li>
+<li><strong>Persistent home disk</strong> giữ dữ liệu giữa các phiên; phần còn lại theo container image → mọi người có môi trường giống nhau.</li>
+<li><strong>Idle timeout</strong> tự tắt workstation không dùng (tiết kiệm chi phí) và áp cập nhật cấu hình khi khởi động lại.</li>
+<li>Bảo mật: mã nguồn ở trong Google Cloud, không ở laptop; workstation trong VPC riêng truy cập được tài nguyên private; không cần external IP.</li></ul>
+<pre><code class="language-bash">gcloud workstations clusters create dev-cl --region=asia-southeast1 \
+    --network=projects/a-prod-4821/global/networks/prod-vpc \
+    --subnetwork=projects/a-prod-4821/regions/asia-southeast1/subnetworks/web-sg
+gcloud workstations configs create std-cfg --cluster=dev-cl --region=asia-southeast1 \
+    --machine-type=e2-standard-4 --idle-timeout=3600
+gcloud workstations create ws-alice --config=std-cfg --cluster=dev-cl --region=asia-southeast1
+gcloud workstations start ws-alice --config=std-cfg --cluster=dev-cl --region=asia-southeast1</code></pre>
+<p>Cấp quyền cho developer bằng IAM trên configuration/workstation (ví dụ Workstations User). Khác VDI truyền thống: môi trường định nghĩa bằng container image, tạo/xóa theo nhu cầu.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Training model lớn dạng nhân ma trận, chạy nhiều tuần, dùng JAX</td><td>TPU</td><td>GPU vẫn chạy được nhưng TPU tối ưu cho tải này</td></tr>
+<tr><td>Model PyTorch có nhiều CUDA op tùy biến</td><td>GPU</td><td>TPU kém với op tùy biến trong training loop</td></tr>
+<tr><td>Tạo VM GPU báo không đủ quota</td><td>Xin tăng quota GPU của region (hoặc chọn region/zone khác có GPU)</td><td>Đổi machine type CPU không liên quan</td></tr>
+<tr><td>VM N1 cần GPU T4</td><td><code>--accelerator=type=nvidia-tesla-t4,count=1</code> + <code>--maintenance-policy=TERMINATE</code></td><td>Series A2/G2 gắn GPU sẵn, không dùng <code>--accelerator</code> theo cách này</td></tr>
+<tr><td>Host agent ADK có session và memory dài hạn, không quản lý hạ tầng</td><td>Agent Runtime (Gemini Enterprise Agent Platform)</td><td>Tự dựng trên GKE tốn công vận hành</td></tr>
+<tr><td>Đề nhắc "Vertex AI Agent Engine"</td><td>Chính là Agent Runtime hiện nay</td><td>Không nhầm với Agent Studio (canvas low-code) hay Model Garden</td></tr>
+<tr><td>Data scientist cần JupyterLab với package hệ thống riêng và GPU</td><td>Agent Platform Workbench instance</td><td>Colab Enterprise ít kiểm soát môi trường hơn</td></tr>
+<tr><td>Nhóm phân tích muốn notebook cộng tác, không quản lý VM</td><td>Colab Enterprise (hoặc notebook trong BigQuery Studio)</td><td>Workbench là VM phải quản lý, tốn phí khi quên tắt</td></tr>
+<tr><td>Notebook Workbench chạy cả cuối tuần gây tốn kém</td><td>Bật idle shutdown</td><td>Xóa instance làm mất cấu hình/dữ liệu</td></tr>
+<tr><td>Contractor phải code mà mã nguồn không rời khỏi môi trường công ty</td><td>Cloud Workstations trong VPC, không external IP</td><td>Cấp VPN + laptop có repo là rủi ro rò rỉ</td></tr>
+<tr><td>Mọi developer cần cùng toolchain, onboarding nhanh</td><td>Workstation configuration với custom container image</td><td>Hướng dẫn cài tay dễ lệch phiên bản</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ai-workloads" class="exam-tips"><h3 id="exam-tips-ai-workloads">Tóm tắt</h3><div class="body">
+<ul><li>TPU: ma trận lớn, batch lớn, training dài; GPU: linh hoạt, op tùy biến, inference; CPU: nhỏ/prototype.</li>
+<li>GPU: A/G series gắn sẵn, N1 dùng <code>--accelerator</code>; quota theo region; maintenance TERMINATE; Spot/Flex-start/reservation.</li>
+<li>Vertex AI → Gemini Enterprise Agent Platform; Agent Engine → Agent Runtime; Workbench → Agent Platform Workbench.</li>
+<li>Agent Runtime: managed runtime cho agent (ADK, LangGraph...), deploy bằng ADK CLI, SDK, container.</li>
+<li>Workbench (VM, kiểm soát) vs Colab Enterprise (managed, cộng tác) vs notebook BigQuery Studio.</li>
+<li>Cloud Workstations: cluster → configuration → workstation; idle timeout, persistent disk, container image, VPC private.</li></ul>
+</div></aside>

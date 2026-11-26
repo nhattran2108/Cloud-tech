@@ -1,0 +1,166 @@
+<details class="topic" data-track="Allow policy, binding và kế thừa">
+<summary><span class="t-title">Allow policy, binding và kế thừa</span></summary>
+<div class="body">
+<h3>Cấu trúc</h3>
+<pre><code class="language-json">{
+  "bindings": [
+    { "role": "roles/storage.objectViewer",
+      "members": ["group:analysts@example.com", "serviceAccount:etl@a-prod-4821.iam.gserviceaccount.com"] },
+    { "role": "roles/compute.instanceAdmin.v1",
+      "members": ["user:bob@example.com"],
+      "condition": { "title": "until-2026-12-31",
+                     "expression": "request.time &lt; timestamp(\"2026-12-31T00:00:00Z\")" } }
+  ],
+  "etag": "BwX...",
+  "version": 3
+}</code></pre>
+<ul><li><strong>Allow policy</strong> = danh sách binding (role ↔ members, có thể kèm condition), gắn vào organization, folder, project hoặc một số resource (bucket, topic, service account, secret...).</li>
+<li><strong>Kế thừa</strong>: quyền hiệu lực trên resource = <strong>hợp</strong> các allow policy từ resource lên tới organization. Cấp ở folder thì mọi project con có quyền; policy ở cấp dưới <strong>không thu hẹp</strong> được quyền cấp trên (muốn chặn → deny policy).</li>
+<li>Không có "explicit deny" trong allow policy; mặc định không có quyền.</li>
+<li>Policy có condition phải dùng <code>version: 3</code>; <code>etag</code> chống ghi đè đồng thời khi dùng <code>set-iam-policy</code>.</li></ul>
+<h3>Thao tác</h3>
+<pre><code class="language-bash"># Xem policy
+gcloud projects get-iam-policy a-prod-4821 --format=json
+gcloud resource-manager folders get-iam-policy 987654321098
+gcloud storage buckets get-iam-policy gs://media-4821
+
+# Thêm / gỡ một binding (an toàn hơn set-iam-policy toàn bộ)
+gcloud projects add-iam-policy-binding a-prod-4821 \
+    --member="group:ops@example.com" --role="roles/compute.admin"
+gcloud projects remove-iam-policy-binding a-prod-4821 \
+    --member="user:old@example.com" --role="roles/editor"
+
+# Cấp ở folder để kế thừa cho mọi project con
+gcloud resource-manager folders add-iam-policy-binding 987654321098 \
+    --member="group:sec-auditors@example.com" --role="roles/iam.securityReviewer"
+
+# Lọc: ai có role Owner trên project
+gcloud projects get-iam-policy a-prod-4821 --flatten="bindings[].members" \
+    --filter="bindings.role:roles/owner" --format="table(bindings.members)"</code></pre>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Role = tập permission, gán cho principal tại một resource</td><td>Policy JSON gắn vào identity; resource policy riêng</td></tr>
+<tr><td>Kế thừa theo resource hierarchy (union)</td><td>Không kế thừa giữa account; SCP chỉ giới hạn</td></tr>
+<tr><td>Deny policy</td><td>Explicit Deny trong policy / SCP</td></tr>
+<tr><td>IAM conditions</td><td>Condition block trong policy</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Loại role: basic, predefined, custom">
+<summary><span class="t-title">Loại role: basic, predefined, custom</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Khi dùng</th></tr></thead><tbody><tr><td>Basic (mới): Admin <code>roles/admin</code>, Writer <code>roles/writer</code>, Reader <code>roles/reader</code></td><td>Rất rộng trên mọi dịch vụ; hỗ trợ IAM conditions; Google khuyến nghị dùng thay legacy khi buộc phải dùng basic role</td><td>Hạn chế; không dùng cho production</td></tr>
+<tr><td>Legacy basic: Owner, Editor, Viewer</td><td>Có từ trước IAM; Editor sửa được hầu hết resource; Owner thêm quản lý IAM và billing; không gắn condition được</td><td>Tránh; thay bằng predefined</td></tr>
+<tr><td>Predefined</td><td>Google định nghĩa theo dịch vụ/chức năng, tự cập nhật permission mới</td><td>Lựa chọn mặc định cho least privilege</td></tr>
+<tr><td>Custom</td><td>Tự chọn permission; tạo ở <strong>organization hoặc project</strong> (không ở folder); tối đa 300 mỗi org và 300 mỗi project; bạn tự bảo trì</td><td>Predefined thừa quyền so với nhu cầu</td></tr></tbody></table></div>
+<h3>Predefined role hay gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Cho phép</th></tr></thead><tbody><tr><td><code>roles/compute.instanceAdmin.v1</code></td><td>Quản lý VM, disk, image (không quản lý mạng/firewall)</td></tr>
+<tr><td><code>roles/compute.networkAdmin</code> / <code>roles/compute.securityAdmin</code></td><td>Mạng (trừ firewall, SSL) / firewall và SSL certificate</td></tr>
+<tr><td><code>roles/storage.objectViewer</code> / <code>objectCreator</code> / <code>objectAdmin</code> / <code>storage.admin</code></td><td>Đọc / chỉ ghi / toàn quyền object / toàn quyền bucket</td></tr>
+<tr><td><code>roles/bigquery.dataViewer</code> + <code>roles/bigquery.jobUser</code></td><td>Đọc bảng + chạy query (cần cả hai để truy vấn)</td></tr>
+<tr><td><code>roles/container.developer</code></td><td>Làm việc với object Kubernetes trong GKE</td></tr>
+<tr><td><code>roles/run.invoker</code> / <code>roles/run.developer</code></td><td>Gọi service / deploy service Cloud Run</td></tr>
+<tr><td><code>roles/iam.serviceAccountUser</code></td><td>Gắn (actAs) service account cho resource</td></tr>
+<tr><td><code>roles/resourcemanager.projectIamAdmin</code></td><td>Quản lý allow policy của project mà không có quyền khác</td></tr>
+<tr><td><code>roles/iam.securityReviewer</code></td><td>Xem mọi IAM policy (kiểm toán)</td></tr>
+<tr><td><code>roles/browser</code></td><td>Xem cây folder/project, không xem resource</td></tr></tbody></table></div>
+<h3>Custom role</h3>
+<pre><code class="language-yaml"># vm-operator.yaml
+title: "VM Operator"
+description: "Xem, khởi động, dừng VM"
+stage: "GA"
+includedPermissions:
+- compute.instances.get
+- compute.instances.list
+- compute.instances.start
+- compute.instances.stop
+- compute.zoneOperations.get</code></pre>
+<pre><code class="language-bash">gcloud iam roles create vmOperator --project=a-prod-4821 --file=vm-operator.yaml
+gcloud iam roles create vmOperator --organization=123456789012 --file=vm-operator.yaml
+gcloud iam roles copy --source=roles/compute.viewer --destination=myComputeViewer --dest-project=a-prod-4821
+gcloud iam roles describe roles/compute.instanceAdmin.v1     # xem permission của role
+gcloud iam list-testable-permissions //cloudresourcemanager.googleapis.com/projects/a-prod-4821
+gcloud projects add-iam-policy-binding a-prod-4821 \
+    --member="group:night-ops@example.com" --role="projects/a-prod-4821/roles/vmOperator"</code></pre>
+<ul><li>Permission có mức hỗ trợ <code>SUPPORTED</code>, <code>TESTING</code> (không khuyến nghị production), <code>NOT_SUPPORTED</code> (không dùng trong custom role).</li>
+<li>Custom role tạo ở project chỉ dùng trong project đó; muốn dùng nhiều project → tạo ở organization.</li>
+<li>Launch stage <code>DISABLED</code> làm role mất hiệu lực dù vẫn còn trong policy.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="IAM conditions, deny policy, Privileged Access Manager">
+<summary><span class="t-title">IAM conditions, deny policy, Privileged Access Manager</span></summary>
+<div class="body">
+<h3>IAM conditions</h3>
+<p>Biểu thức CEL gắn vào binding: chỉ cấp quyền khi điều kiện đúng.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Thời gian</td><td><code>request.time &lt; timestamp("2026-12-31T00:00:00Z")</code> — quyền tạm thời</td></tr>
+<tr><td>Tên resource</td><td><code>resource.name.startsWith("projects/_/buckets/team-a-")</code></td></tr>
+<tr><td>Loại resource / dịch vụ</td><td><code>resource.type == "storage.googleapis.com/Bucket"</code></td></tr>
+<tr><td>Tag</td><td><code>resource.matchTag("123456789012/env", "dev")</code></td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud projects add-iam-policy-binding a-prod-4821 \
+    --member="user:contractor@example.com" --role="roles/compute.instanceAdmin.v1" \
+    --condition='expression=request.time &lt; timestamp("2026-12-31T00:00:00Z"),title=contract-end'</code></pre>
+<h3>Deny policy</h3>
+<ul><li>Gắn ở organization, folder hoặc project; kế thừa xuống dưới; <strong>được kiểm tra trước allow policy</strong> — deny thắng mọi allow.</li>
+<li>Gồm <code>deniedPrincipals</code>, <code>exceptionPrincipals</code>, <code>deniedPermissions</code> (dạng <code>iam.googleapis.com/roles.delete</code>), <code>exceptionPermissions</code>, condition theo tag.</li>
+<li>Dùng làm guardrail: không ai ngoài nhóm admin được xóa project, tạo SA key...</li></ul>
+<pre><code class="language-json">{
+  "displayName": "Chặn xóa project, trừ admin",
+  "rules": [{
+    "denyRule": {
+      "deniedPrincipals": ["principalSet://goog/public:all"],
+      "exceptionPrincipals": ["principalSet://goog/group/platform-admins@example.com"],
+      "deniedPermissions": ["cloudresourcemanager.googleapis.com/projects.delete"]
+    }
+  }]
+}</code></pre>
+<pre><code class="language-bash">gcloud iam policies create no-project-delete \
+    --attachment-point=cloudresourcemanager.googleapis.com%2Forganizations%2F123456789012 \
+    --kind=denypolicies --policy-file=deny.json</code></pre>
+<h3>Privileged Access Manager (PAM)</h3>
+<ul><li>Quyền <strong>just-in-time</strong>: tạo <em>entitlement</em> (role, thời gian tối đa, người được yêu cầu, có cần phê duyệt hay không).</li>
+<li>Người dùng xin quyền kèm lý do → được duyệt → binding tạm thời → tự hết hạn; mọi bước được ghi log.</li>
+<li>Thay cho việc cấp Owner thường trực cho on-call/break-glass.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm tra và tối thiểu hóa quyền">
+<summary><span class="t-title">Kiểm tra và tối thiểu hóa quyền</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời câu hỏi</th></tr></thead><tbody><tr><td>Policy Troubleshooter</td><td>Vì sao principal X có/không có permission Y trên resource Z (xét allow, deny, kế thừa)</td></tr>
+<tr><td>Policy Analyzer (Cloud Asset Inventory)</td><td>Ai có quyền gì trên resource nào trong toàn tổ chức</td></tr>
+<tr><td>IAM recommender (Active Assist)</td><td>Role nào thừa permission không dùng → đề xuất role hẹp hơn hoặc gỡ</td></tr>
+<tr><td>Admin Activity audit log</td><td>Ai đã thay đổi IAM policy (<code>SetIamPolicy</code>), khi nào</td></tr>
+<tr><td>Console "View by role/principal", "Include Google-provided role grants"</td><td>Xem nhanh binding, kể cả của service agent</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud policy-intelligence troubleshoot-policy iam \
+    //cloudresourcemanager.googleapis.com/projects/a-prod-4821 \
+    --principal-email=bob@example.com --permission=compute.instances.start
+gcloud asset analyze-iam-policy --organization=123456789012 \
+    --identity="user:bob@example.com" --full-resource-name="//cloudresourcemanager.googleapis.com/projects/a-prod-4821"
+gcloud logging read 'protoPayload.methodName="SetIamPolicy"' --limit=10</code></pre>
+<h3>Nguyên tắc</h3>
+<ul><li>Cấp cho <strong>group</strong>, ở <strong>cấp thấp nhất</strong> đủ dùng (resource/project thay vì organization).</li>
+<li>Ưu tiên predefined; custom khi thật cần; tránh basic role.</li>
+<li>Tách nhiệm vụ: người quản lý IAM (projectIamAdmin) khác người dùng tài nguyên.</li>
+<li>Quyền tạm thời → IAM condition theo thời gian hoặc PAM.</li>
+<li>Guardrail không thể bị owner project gỡ → deny policy hoặc Org Policy ở cấp cao hơn.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Nhóm kiểm toán cần xem IAM policy của mọi project trong tổ chức</td><td>Gán <code>roles/iam.securityReviewer</code> (hoặc Viewer phù hợp) cho group ở organization</td><td>Cấp từng project tốn công và bỏ sót project mới</td></tr>
+<tr><td>Cấp quyền ở folder nhưng muốn một project con không có quyền đó</td><td>Deny policy ở project (hoặc cấp lại ở cấp thấp hơn thay vì folder)</td><td>Allow policy ở project không thu hẹp được quyền kế thừa</td></tr>
+<tr><td>Nhân viên chỉ được start/stop VM, không tạo/xóa</td><td>Custom role với permission start/stop/get/list</td><td>Compute Instance Admin dư quyền tạo/xóa</td></tr>
+<tr><td>Custom role cần dùng cho 20 project</td><td>Tạo custom role ở organization</td><td>Không tạo custom role ở folder được</td></tr>
+<tr><td>Contractor cần quyền tới hết hợp đồng rồi tự mất</td><td>IAM condition <code>request.time</code></td><td>Nhắc lịch gỡ quyền thủ công dễ quên</td></tr>
+<tr><td>On-call thỉnh thoảng cần quyền admin, phải có phê duyệt và tự hết hạn</td><td>Privileged Access Manager entitlement</td><td>Cấp Owner thường trực vi phạm least privilege</td></tr>
+<tr><td>Analyst chạy truy vấn BigQuery báo thiếu quyền dù có Data Viewer</td><td>Thêm <code>roles/bigquery.jobUser</code> trên project chạy job</td><td>Data Viewer chỉ đọc dữ liệu, không tạo job</td></tr>
+<tr><td>Không hiểu vì sao user bị từ chối</td><td>Policy Troubleshooter</td><td>Đọc policy từng cấp thủ công dễ sót deny/kế thừa</td></tr>
+<tr><td>Phát hiện role cấp dư quyền chưa từng dùng</td><td>IAM recommender</td><td>Gỡ đại có thể làm hỏng ứng dụng</td></tr>
+<tr><td>Dev đang có Editor trên production</td><td>Thay bằng predefined role cụ thể (hoặc custom), cấp cho group</td><td>Đổi sang Writer vẫn là basic role rất rộng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iam" class="exam-tips"><h3 id="exam-tips-iam">Tóm tắt</h3><div class="body">
+<ul><li>Allow policy = binding role ↔ members (+ condition); kế thừa dạng hợp từ org → folder → project → resource.</li>
+<li>Cấp dưới không thu hẹp quyền cấp trên; deny policy được kiểm tra trước và thắng allow.</li>
+<li>Basic (Admin/Writer/Reader mới; Owner/Editor/Viewer legacy) quá rộng; ưu tiên predefined; custom ở org/project, không ở folder.</li>
+<li>IAM conditions (thời gian, tên resource, tag); PAM cho quyền just-in-time có phê duyệt.</li>
+<li>Policy Troubleshooter, Policy Analyzer, IAM recommender, audit log SetIamPolicy.</li></ul>
+</div></aside>

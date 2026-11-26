@@ -1,0 +1,355 @@
+<details class="topic" data-track="AWS CloudFormation">
+<summary><span class="t-title">AWS CloudFormation</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS CloudFormation là dịch vụ Infrastructure as Code (IaC), cho phép tạo, cập nhật và quản lý hạ tầng AWS bằng file YAML/JSON thay vì cấu hình thủ công.</p>
+<pre class="flow-diagram"><code class="language-text">YAML / JSON Template
+        ↓
+CloudFormation Stack
+        ├── VPC
+        ├── EC2
+        ├── ALB
+        └── RDS</code></pre>
+<h3>Các thành phần chính</h3>
+<p>Template: File mô tả hạ tầng cần triển khai, bao gồm:</p>
+<ul><li>Resources: Tài nguyên cần tạo.</li>
+<li>Parameters: Giá trị đầu vào.</li>
+<li>Outputs: Giá trị đầu ra, ví dụ Endpoint.</li>
+<li>Conditions: Điều kiện tạo tài nguyên.</li></ul>
+<p>Stack: Nhóm tài nguyên thực tế được triển khai từ Template. Có thể sử dụng cùng một Template cho Dev, Test và Prod.</p>
+<h3>Các tính năng quan trọng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Change Set</td><td>Xem trước tài nguyên sẽ được thêm, sửa, xóa hoặc thay thế.</td></tr>
+<tr><td>Rollback</td><td>Cố gắng đưa Stack về trạng thái trước khi cập nhật lỗi.</td></tr>
+<tr><td>StackSets</td><td>Triển khai cùng Template trên nhiều Account và Region.</td></tr>
+<tr><td>Drift Detection</td><td>Phát hiện cấu hình thực tế khác với cấu hình trong Template.</td></tr>
+<tr><td>Service Role</td><td>IAM Role mà CloudFormation sử dụng để quản lý tài nguyên.</td></tr></tbody></table></div>
+<h3>Deletion Policy</h3>
+<p>Quy định cách xử lý tài nguyên khi xóa Stack hoặc loại tài nguyên khỏi Template.</p>
+<pre class="flow-diagram"><code class="language-text">Delete Stack
+├── Delete   → Xóa Resource
+├── Retain   → Giữ Resource
+└── Snapshot → Tạo Snapshot trước khi xóa</code></pre>
+<p>Snapshot chỉ áp dụng cho tài nguyên được hỗ trợ.</p>
+<h3>[Sắp ngừng hỗ trợ Standalone Console] AWS Infrastructure Composer</h3>
+<p>Công cụ thiết kế CloudFormation Template bằng giao diện trực quan.</p>
+<p>AWS sẽ ngừng hỗ trợ Standalone Console từ 07/12/2026. Tính năng thiết kế trực quan vẫn có trong AWS Toolkit for Visual Studio Code. </p>
+<p>AWS Infrastructure Composer+1</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon SES &amp; Amazon Pinpoint">
+<summary><span class="t-title">Amazon SES &amp; Amazon Pinpoint</span></summary>
+<div class="body">
+<h3>Amazon SES</h3>
+<p>Amazon SES (Simple Email Service) là dịch vụ gửi và nhận Email cho ứng dụng mà không cần tự vận hành Mail Server.</p>
+<div class="flow flow-h"><span class="node">Application / Lambda</span>
+<span class="arrow">→</span>
+<span class="node">SES API / SMTP</span>
+<span class="arrow">→</span>
+<span class="node">Email</span>
+<span class="arrow">→</span>
+<span class="node">User</span></div>
+<p>Dùng khi: Gửi OTP, xác nhận đăng ký, reset password, hóa đơn hoặc newsletter.</p>
+<p>SES Sandbox: Chỉ gửi tới địa chỉ hoặc domain đã xác minh và Mailbox Simulator.</p>
+<p>Production Access: Không cần xác minh người nhận, nhưng vẫn phải xác minh danh tính người gửi.</p>
+<h3>[Ngừng hỗ trợ] Amazon Pinpoint</h3>
+<p>Dịch vụ quản lý chiến dịch khách hàng, hỗ trợ Customer Segments, Campaigns, Customer Journeys và Engagement Analytics.</p>
+<div class="flow flow-h"><span class="node">Customer Segment</span>
+<span class="arrow">→</span>
+<span class="node">Campaign</span>
+<span class="arrow">→</span>
+<span class="node">Email / SMS / Push</span></div>
+<p>Đã ngừng hỗ trợ từ 30/10/2026.</p>
+<p>Giải pháp thay thế:</p>
+<ul><li>AWS End User Messaging: SMS, Push, Voice và các kênh messaging được hỗ trợ.</li>
+<li>Amazon Connect Customer: Outbound Campaigns và Customer Profiles.</li>
+<li>Amazon SES: Gửi Email.</li></ul>
+<p>Amazon Pinpoint</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Systems Manager">
+<summary><span class="t-title">AWS Systems Manager</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Systems Manager (SSM) giúp quản trị tập trung EC2 và Server On-premises, thực hiện các tác vụ vận hành mà không cần đăng nhập thủ công từng máy.</p>
+<div class="flow"><div class="node">Systems Manager</div>
+<div class="arrow">↓</div>
+<div class="node">SSM Agent + IAM Role + Network</div>
+<div class="arrow">↓</div>
+<div class="node">EC2 / On-premises Servers</div></div>
+<p>Managed Node cần SSM Agent, quyền phù hợp và kết nối tới Systems Manager qua Internet hoặc VPC Endpoint.</p>
+<h3>Các tính năng chính</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Session Manager</td><td>Truy cập Server từ xa, không cần SSH Key hoặc Bastion Host.</td></tr>
+<tr><td>Run Command</td><td>Chạy lệnh trên một hoặc nhiều Server.</td></tr>
+<tr><td>Patch Manager</td><td>Kiểm tra và cài đặt bản vá bảo mật.</td></tr>
+<tr><td>Maintenance Windows</td><td>Đặt lịch thực hiện công việc bảo trì.</td></tr>
+<tr><td>Automation</td><td>Tự động hóa quy trình nhiều bước bằng Runbook.</td></tr>
+<tr><td>State Manager</td><td>Duy trì Server ở trạng thái cấu hình mong muốn.</td></tr>
+<tr><td>Parameter Store</td><td>Lưu Configuration và Secret.</td></tr></tbody></table></div>
+<h3>Session Manager</h3>
+<p>Cho phép truy cập Private EC2 mà không cần Public IP hoặc mở Inbound Port 22.</p>
+<div class="flow flow-h"><span class="node">Admin</span>
+<span class="arrow">→</span>
+<span class="node">Session Manager</span>
+<span class="arrow">→</span>
+<span class="node">Private EC2</span></div>
+<p>Có thể ghi Session Logs vào S3 hoặc CloudWatch Logs đối với các phiên được hỗ trợ.</p>
+<h3>Patch Manager &amp; Maintenance Windows</h3>
+<div class="flow"><div class="node">Maintenance Window: Chủ nhật 02:00</div>
+<div class="arrow">↓</div>
+<div class="node">Patch Manager</div>
+<div class="arrow">↓</div>
+<div class="node">Scan → Install Missing Patches</div></div>
+<p>Patch Baseline quy định những bản vá nào được chấp nhận cài đặt.</p>
+<h3>Automation vs State Manager</h3>
+<p>Automation: Thực hiện một quy trình nhiều bước.</p>
+<div class="flow flow-h"><span class="node">Create AMI</span>
+<span class="arrow">→</span>
+<span class="node">Stop EC2</span>
+<span class="arrow">→</span>
+<span class="node">Update Config</span>
+<span class="arrow">→</span>
+<span class="node">Start EC2</span></div>
+<p>State Manager: Duy trì cấu hình mong muốn, ví dụ đảm bảo CloudWatch Agent luôn được cài đặt trên EC2.</p>
+<h3>[Không nhận khách hàng mới] SSM Application Manager</h3>
+<p>Không nhận khách hàng mới từ 30/07/2026. Thay đổi này không ảnh hưởng tới Session Manager, Run Command và các tính năng SSM chính ở trên. </p>
+<p>AWS</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Cost Explorer, Budgets &amp; Cost Anomaly Detection">
+<summary><span class="t-title">AWS Cost Explorer, Budgets &amp; Cost Anomaly Detection</span></summary>
+<div class="body">
+<h3>AWS Cost Explorer</h3>
+<p>Phân tích chi phí và mức sử dụng AWS theo Service, Account, Region hoặc Tag.</p>
+<pre class="flow-diagram"><code class="language-text">Hóa đơn tăng
+    ↓
+Cost Explorer
+    ├── EC2 tăng?
+    ├── S3 tăng?
+    └── Data Transfer tăng?</code></pre>
+<p>Hỗ trợ Forecast để dự báo chi phí tương lai và Recommendations để đề xuất Savings Plans.</p>
+<p>Cost Explorer chủ yếu dùng để phân tích, không phải công cụ cảnh báo vượt ngân sách.</p>
+<h3>AWS Budgets</h3>
+<p>Đặt ngân sách và gửi cảnh báo khi chi phí thực tế (Actual) hoặc dự báo (Forecast) vượt ngưỡng.</p>
+<div class="flow"><div class="node">Monthly Budget: $500</div>
+<div class="arrow">↓</div>
+<div class="node">Actual / Forecast vượt ngưỡng</div>
+<div class="arrow">↓</div>
+<div class="node">Email / SNS Notification</div></div>
+<p>Budget Actions: Có thể tự động hoặc yêu cầu phê duyệt trước khi thực hiện các hành động như Apply IAM Policy, Apply SCP hoặc Stop EC2/RDS được chỉ định.</p>
+<p>Tạo Budget không đồng nghĩa với tự động chặn chi phí vượt ngân sách.</p>
+<h3>AWS Cost Anomaly Detection</h3>
+<p>Sử dụng Machine Learning để phát hiện chi phí tăng bất thường so với mức sử dụng thông thường.</p>
+<h3>Data Transfer bình thường: $20/ngày</h3>
+<div class="flow"><div class="node">Hôm nay: $150/ngày</div>
+<div class="arrow">↓</div>
+<div class="node">Cost Anomaly Detection → Alert</div></div>
+<p>Có thể phát hiện bất thường ngay cả khi chưa vượt Budget. Dữ liệu Billing có độ trễ nên cảnh báo không phải Real-time.</p>
+<h3>AWS Compute Optimizer</h3>
+<p>Phân tích cấu hình và Metrics sử dụng tài nguyên để đề xuất Right-sizing.</p>
+<div class="flow"><div class="node">EC2 m5.2xlarge ít sử dụng</div>
+<div class="arrow">↓</div>
+<div class="node">Compute Optimizer</div>
+<div class="arrow">↓</div>
+<div class="node">Đề xuất Instance Type phù hợp hơn</div></div>
+<p>Hỗ trợ tối ưu EC2, ASG, EBS, Lambda, ECS Fargate, RDS và các tài nguyên đủ điều kiện khác. Dịch vụ không mặc định tự thay đổi cấu hình.</p>
+<h3>Các công cụ quản lý chi phí khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>AWS Pricing Calculator</td><td>Ước tính chi phí trước khi triển khai.</td></tr>
+<tr><td>CUR / AWS Data Exports</td><td>Xuất báo cáo chi phí và Usage chi tiết ra S3.</td></tr>
+<tr><td>Cost Allocation Tags</td><td>Phân bổ chi phí theo Project, Team.</td></tr>
+<tr><td>Cost Categories</td><td>Gom nhóm chi phí theo quy tắc.</td></tr>
+<tr><td>Billing Conductor</td><td>Tạo bảng giá và hóa đơn nội bộ tùy chỉnh.</td></tr>
+<tr><td>Cost Optimization Hub</td><td>Tổng hợp và ưu tiên các đề xuất tiết kiệm.</td></tr>
+<tr><td>Instance Scheduler on AWS</td><td>Tự động bật/tắt EC2 và RDS theo lịch.</td></tr></tbody></table></div>
+<h3>Các loại Savings Plans</h3>
+<p>Savings Plans giảm chi phí bằng cách cam kết mức chi tiêu USD/giờ trong một khoảng thời gian.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Phạm vi</th><th scope="col">Kỳ hạn</th></tr></thead><tbody><tr><td>Compute</td><td>EC2, Fargate, Lambda</td><td>1 hoặc 3 năm</td></tr>
+<tr><td>EC2 Instance</td><td>Cố định Instance Family và Region</td><td>1 hoặc 3 năm</td></tr>
+<tr><td>SageMaker AI</td><td>SageMaker Compute</td><td>1 hoặc 3 năm</td></tr>
+<tr><td>Database</td><td>RDS, Aurora, DynamoDB, ElastiCache và các dịch vụ đủ điều kiện</td><td>1 năm</td></tr></tbody></table></div>
+<h3>Savings Plans+2</h3>
+<p>Coverage: Bao nhiêu Usage được hưởng ưu đãi Savings Plans.</p>
+<p>Utilization: Bao nhiêu phần cam kết đã được sử dụng.</p>
+<p>Savings Plans giúp giảm giá nhưng không giữ trước Capacity. Consolidated Billing có thể chia sẻ ưu đãi RI/Savings Plans giữa các Account trong Organization.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Outposts">
+<summary><span class="t-title">AWS Outposts</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Outposts đưa phần cứng và hạ tầng AWS vào Data Center của doanh nghiệp, cho phép chạy các AWS Resource được hỗ trợ ngay tại On-premises.</p>
+<div class="flow"><div class="node">AWS Region</div>
+<div class="arrow">↕ Service Link</div>
+<div class="node">AWS Outposts (On-premises)</div>
+<div class="arrow">↓</div>
+<div class="node">Local Compute / Storage</div></div>
+<p>Service Link: Kết nối Outposts với AWS Region để quản lý và vận hành.</p>
+<p>AWS quản lý phần cứng; doanh nghiệp chuẩn bị Data Center, điện, làm mát và Network.</p>
+<p>Dùng khi: Cần độ trễ thấp với hệ thống nội bộ hoặc yêu cầu xử lý dữ liệu tại chỗ.</p>
+<pre class="flow-diagram"><code class="language-text">Outposts        → Đưa hạ tầng AWS về On-premises
+Direct Connect  → Kết nối mạng On-premises với AWS
+Storage Gateway → Kết nối Storage On-premises với AWS</code></pre>
+<p>Outposts không phải hệ thống AWS độc lập có thể hoạt động hoàn toàn Offline.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Batch">
+<summary><span class="t-title">AWS Batch</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Batch tự động xếp hàng, lập lịch và cấp Compute để chạy Batch Jobs mà không cần tự xây dựng hệ thống Job Scheduler.</p>
+<div class="flow"><div class="node">Submit Job</div>
+<div class="arrow">↓</div>
+<div class="node">Job Queue</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Batch Scheduler</div>
+<div class="arrow">↓</div>
+<div class="node">Compute Environment</div>
+<div class="arrow">↓</div>
+<div class="node">Container Job → Output</div></div>
+<h3>Các thành phần</h3>
+<p>Job Definition: Cấu hình Container Image, Command, CPU, RAM và IAM Role.</p>
+<p>Job Queue: Hàng đợi chứa các Job chờ xử lý.</p>
+<p>Compute Environment: Tài nguyên chạy Job, có thể sử dụng EC2, Spot hoặc Fargate.</p>
+<p>Job Role: Cấp quyền AWS cho ứng dụng bên trong Container.</p>
+<h3>Các tính năng quan trọng</h3>
+<ul><li>Multi-Node Parallel (MNP): Một Job chạy trên nhiều EC2 Node, phù hợp HPC/ML. Không hỗ trợ Fargate.</li>
+<li>Scheduling Policy: Quy định thứ tự ưu tiên và phân bổ Compute giữa các nhóm Job.</li>
+<li>EventBridge Scheduler: Kích hoạt Batch Job theo lịch.</li></ul>
+<p>Dùng khi: Render video, xử lý hàng nghìn hình ảnh, Scientific Computing hoặc Job chạy dài hạn.</p>
+<pre class="flow-diagram"><code class="language-text">AWS Batch → Quản lý Job, Queue và Scheduling
+Fargate   → Cung cấp Compute chạy Container
+Lambda    → Chạy Function theo Event</code></pre>
+<p>Có thể kết hợp Batch với Spot Instances để giảm chi phí nếu Job hỗ trợ Retry hoặc Checkpoint.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon AppFlow">
+<summary><span class="t-title">Amazon AppFlow</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon AppFlow là Managed Integration Service, giúp chuyển dữ liệu giữa SaaS Application và AWS mà không cần tự viết nhiều Integration Code.</p>
+<div class="flow"><div class="node">Salesforce / ServiceNow</div>
+<div class="arrow">↓</div>
+<div class="node">Amazon AppFlow</div>
+<div class="arrow">↓ Filter / Mapping</div>
+<div class="node">S3 / Redshift</div></div>
+<p>Flow có thể chạy theo ba cách: On-demand, Scheduled hoặc Event-driven nếu Connector hỗ trợ.</p>
+<p>Hỗ trợ Full Transfer, Incremental Transfer, Field Mapping, Filtering và Encryption tùy Connector.</p>
+<p>Dùng khi: Đồng bộ dữ liệu Salesforce vào S3 để phân tích.</p>
+<pre class="flow-diagram"><code class="language-text">AppFlow → Tích hợp SaaS với AWS
+Glue    → ETL và biến đổi dữ liệu
+DMS     → Migration và Replication Database</code></pre>
+</div>
+</details>
+<details class="topic" data-track="AWS Amplify">
+<summary><span class="t-title">AWS Amplify</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Amplify giúp xây dựng và triển khai Web/Mobile Application nhanh hơn, hỗ trợ Frontend Hosting, CI/CD và tích hợp Serverless Backend.</p>
+<div class="flow"><div class="node">GitHub → Push Code</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Amplify</div>
+<div class="arrow">↓ Build + Deploy</div>
+<div class="node">Website</div></div>
+<p>Amplify Hosting: Hỗ trợ CI/CD, HTTPS, Custom Domain, CDN và triển khai theo Git Branch.</p>
+<p>Amplify còn giúp tích hợp các dịch vụ Backend:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chức năng</th><th scope="col">AWS Service</th></tr></thead><tbody><tr><td>Authentication</td><td>Cognito</td></tr>
+<tr><td>Data / API</td><td>AppSync, DynamoDB</td></tr>
+<tr><td>File Storage</td><td>S3</td></tr>
+<tr><td>Backend Logic</td><td>Lambda</td></tr></tbody></table></div>
+<p>Phân biệt: Amplify cung cấp sẵn quy trình Build/Deploy; S3 + CloudFront yêu cầu tự cấu hình Hosting và CI/CD.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon EventBridge Scheduler">
+<summary><span class="t-title">Amazon EventBridge Scheduler</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Managed Scheduler giúp kích hoạt AWS Service theo thời gian mà không cần duy trì Cron Server.</p>
+<div class="flow"><div class="node">Rate / Cron / One-time</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge Scheduler</div>
+<div class="arrow">↓ Execution Role</div>
+<div class="node">Lambda / SQS / ECS / Step Functions</div></div>
+<p>Ba loại lịch:</p>
+<ul><li>Rate: Lặp sau một khoảng thời gian, ví dụ rate(5 minutes).</li>
+<li>Cron: Chạy theo lịch cụ thể, ví dụ mỗi ngày lúc 08:00.</li>
+<li>One-time: Chạy một lần tại thời điểm xác định.</li></ul>
+<p>Hỗ trợ Retry và SQS DLQ khi không gửi được Event đến Target. Execution Role phải có quyền gọi Target tương ứng.</p>
+<pre class="flow-diagram"><code class="language-text">EventBridge Scheduler → Kích hoạt theo thời gian
+EventBridge Event Bus → Định tuyến theo Event
+Batch Scheduling      → Chọn Job nào được chạy trước</code></pre>
+</div>
+</details>
+<details class="topic" data-track="AWS AppConfig">
+<summary><span class="t-title">AWS AppConfig</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS AppConfig giúp triển khai Configuration và Feature Flags an toàn mà không cần Build/Deploy lại Code, nếu ứng dụng đã tích hợp cơ chế đọc cấu hình động.</p>
+<pre class="flow-diagram"><code class="language-text">New Configuration
+        ↓
+Validation
+        ↓
+Gradual Deployment
+        ↓
+CloudWatch Monitoring
+        ├── OK    → Continue
+        └── ALARM → Rollback</code></pre>
+<p>Validators: Kiểm tra cấu hình bằng JSON Schema hoặc Lambda.</p>
+<p>Deployment Strategy: Phát hành cấu hình dần theo Linear hoặc Canary, sau đó theo dõi trong Bake Time.</p>
+<p>Automatic Rollback: Quay về cấu hình trước đó khi CloudWatch Alarm được kích hoạt theo cấu hình giám sát.</p>
+<p>Ví dụ: Bật tính năng mới cho một phần người dùng, theo dõi lỗi rồi mở rộng.</p>
+<h3>AppConfig vs Parameter Store vs Secrets Manager</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Parameter Store</td><td>Lưu Configuration và Simple Secret.</td></tr>
+<tr><td>AppConfig</td><td>Triển khai Configuration và Feature Flags an toàn.</td></tr>
+<tr><td>Secrets Manager</td><td>Quản lý Secret và Automatic Rotation.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AWS Service Catalog, License Manager &amp; AWS Managed Services (AMS)">
+<summary><span class="t-title">AWS Service Catalog, License Manager &amp; AWS Managed Services (AMS)</span></summary>
+<div class="body">
+<h3>AWS Service Catalog</h3>
+<p>Cung cấp danh mục hạ tầng đã được quản trị viên phê duyệt, giúp Developer tự triển khai tài nguyên đúng tiêu chuẩn doanh nghiệp.</p>
+<div class="flow"><div class="node">Admin → CloudFormation Template</div>
+<div class="arrow">↓</div>
+<div class="node">Service Catalog Portfolio</div>
+<div class="arrow">↓</div>
+<div class="node">Approved Product</div>
+<div class="arrow">↓</div>
+<div class="node">Developer → Provisioned Resources</div></div>
+<p>Product: Mẫu hạ tầng được phê duyệt.</p>
+<p>Portfolio: Nhóm các Product và quyền truy cập tương ứng.</p>
+<p>Launch Constraint: Kiểm soát IAM Role sử dụng để triển khai Product.</p>
+<h3>[Không nhận khách hàng mới] Service Catalog AppRegistry</h3>
+<p>Tính năng quản lý thông tin và nhóm tài nguyên theo Application, không nhận khách hàng mới từ 30/07/2026. Service Catalog thông thường không bị ảnh hưởng. </p>
+<p>AWS</p>
+<h3>AWS License Manager</h3>
+<p>Quản lý và theo dõi Software License trên AWS và On-premises, ví dụ Oracle, Windows Server, SQL Server và SAP.</p>
+<p>Hỗ trợ kiểm soát số lượng License theo vCPU, Core, Socket hoặc Instance, tùy quy tắc cấu hình.</p>
+<p>Dùng khi: Doanh nghiệp cần quản lý BYOL (Bring Your Own License) và tránh vượt giới hạn bản quyền.</p>
+<h3>AWS Managed Services (AMS)</h3>
+<p>Dịch vụ hỗ trợ vận hành môi trường AWS, bao gồm Monitoring, Incident Management, Patching và Backup.</p>
+<p>AMS Accelerate: AWS hỗ trợ các hoạt động vận hành trên môi trường hiện có, khách hàng vẫn quản lý và thay đổi hạ tầng.</p>
+<h3>[Sắp ngừng hỗ trợ] AMS Advanced</h3>
+<p>Mô hình vận hành tập trung, kiểm soát thay đổi hạ tầng thông qua quy trình RFC (Request for Change).</p>
+<p>Không nhận khách hàng mới từ 30/06/2026 và sẽ ngừng hỗ trợ hoàn toàn vào 30/06/2027.</p>
+<p>Giải pháp thay thế: AMS Accelerate hoặc Unified Operations. </p>
+<p>AMS Advanced User Guide+1</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-otherservices" class="exam-tips"><h3 id="exam-tips-otherservices">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng chính</th></tr></thead><tbody><tr><td>CloudFormation</td><td>Triển khai hạ tầng bằng IaC.</td></tr>
+<tr><td>SES</td><td>Gửi và nhận Email cho ứng dụng.</td></tr>
+<tr><td>Pinpoint</td><td>Customer Campaign — đã ngừng hỗ trợ.</td></tr>
+<tr><td>Systems Manager</td><td>Quản trị Server và tự động hóa vận hành.</td></tr>
+<tr><td>Cost Explorer</td><td>Phân tích chi phí và dự báo.</td></tr>
+<tr><td>Budgets</td><td>Cảnh báo theo ngưỡng ngân sách.</td></tr>
+<tr><td>Cost Anomaly Detection</td><td>Phát hiện chi phí bất thường.</td></tr>
+<tr><td>Compute Optimizer</td><td>Đề xuất Right-sizing tài nguyên.</td></tr>
+<tr><td>Outposts</td><td>Đưa hạ tầng AWS về On-premises.</td></tr>
+<tr><td>Batch</td><td>Điều phối và chạy Batch Jobs.</td></tr>
+<tr><td>AppFlow</td><td>Tích hợp dữ liệu SaaS với AWS.</td></tr>
+<tr><td>Amplify</td><td>Frontend Hosting, CI/CD và Backend Integration.</td></tr>
+<tr><td>EventBridge Scheduler</td><td>Kích hoạt tác vụ theo lịch.</td></tr>
+<tr><td>AppConfig</td><td>Triển khai cấu hình và Feature Flags an toàn.</td></tr>
+<tr><td>Service Catalog</td><td>Cấp phát hạ tầng đã được phê duyệt.</td></tr>
+<tr><td>License Manager</td><td>Quản lý bản quyền phần mềm.</td></tr>
+<tr><td>AMS</td><td>Hỗ trợ vận hành môi trường AWS.</td></tr></tbody></table></div>
+</div></aside>

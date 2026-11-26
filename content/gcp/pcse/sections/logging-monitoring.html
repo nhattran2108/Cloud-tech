@@ -1,0 +1,132 @@
+<details class="topic" data-track="Cloud Audit Logs">
+<summary><span class="t-title">Cloud Audit Logs</span></summary>
+<div class="body">
+<h3>Bốn loại audit log</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ghi gì</th><th scope="col">Mặc định</th><th scope="col">Tắt được?</th><th scope="col">Bucket</th></tr></thead><tbody>
+<tr><td>Admin Activity</td><td>Thay đổi cấu hình/metadata (tạo VM, SetIamPolicy, sửa firewall)</td><td>Luôn ghi</td><td>Không</td><td><code>_Required</code></td></tr>
+<tr><td>System Event</td><td>Hành động do hệ thống Google thực hiện (live migration, autoscaler...)</td><td>Luôn ghi</td><td>Không</td><td><code>_Required</code></td></tr>
+<tr><td>Data Access</td><td>ADMIN_READ (đọc metadata/cấu hình), DATA_READ, DATA_WRITE (đọc/ghi dữ liệu người dùng)</td><td><strong>Tắt</strong> (trừ BigQuery bật sẵn)</td><td>Bật/tắt theo dịch vụ, có thể miễn trừ principal</td><td><code>_Default</code></td></tr>
+<tr><td>Policy Denied</td><td>Request bị từ chối do security policy (ví dụ VPC Service Controls)</td><td>Ghi</td><td>Không tắt, nhưng có thể dùng exclusion filter để không lưu</td><td><code>_Default</code></td></tr></tbody></table></div>
+<ul><li><code>_Required</code>: giữ 400 ngày, không đổi được, không thể exclude. <code>_Default</code>: mặc định 30 ngày, chỉnh 1–3650 ngày ở project (giữ lâu hơn mặc định tính phí retention).</li>
+<li>Xem Data Access log cần <code>roles/logging.privateLogViewer</code>; <code>roles/logging.viewer</code> không đọc được Data Access log trong <code>_Default</code>.</li>
+<li>Data Access log có thể rất lớn (chi phí) → bật có chọn lọc: dịch vụ chứa dữ liệu nhạy cảm (Cloud Storage, Secret Manager, Cloud KMS, BigQuery), miễn trừ SA hệ thống gây nhiễu.</li>
+<li>Access Transparency log (riêng): hành động của nhân viên Google trên dữ liệu của bạn (xem phần Compliance).</li></ul>
+<pre><code class="language-yaml"># Đoạn trong IAM policy (organization/folder/project) bật Data Access log
+auditConfigs:
+  - service: storage.googleapis.com
+    auditLogConfigs:
+      - logType: DATA_READ
+      - logType: DATA_WRITE
+  - service: secretmanager.googleapis.com
+    auditLogConfigs:
+      - logType: DATA_READ
+        exemptedMembers:
+          - serviceAccount:noisy-batch@ops-123.iam.gserviceaccount.com</code></pre>
+<h3>Đọc một audit log entry</h3>
+<ul><li><code>protoPayload.authenticationInfo.principalEmail</code>: ai gọi (và <code>serviceAccountDelegationInfo</code> nếu impersonate).</li>
+<li><code>protoPayload.methodName</code>, <code>resourceName</code>, <code>requestMetadata.callerIp</code>, <code>status</code>.</li>
+<li>Log name: <code>cloudaudit.googleapis.com%2Factivity</code>, <code>%2Fdata_access</code>, <code>%2Fsystem_event</code>, <code>%2Fpolicy</code>.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Log Router, sink và lưu trữ log an toàn">
+<summary><span class="t-title">Log Router, sink và lưu trữ log an toàn</span></summary>
+<div class="body">
+<h3>Log Router</h3>
+<pre class="flow-diagram"><code class="language-text">Log entry ─► Log Router ─┬─ _Required sink ──► _Required bucket (400 ngày, không sửa)
+                         ├─ _Default sink  ──► _Default bucket (exclusion filter áp dụng được)
+                         └─ Sink tùy chỉnh ──► Log bucket | BigQuery | Cloud Storage | Pub/Sub | project khác
+Aggregated sink (organization/folder, include children) ──► project logging tập trung</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đích</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>Log bucket (có thể bật Log Analytics, linked BigQuery dataset)</td><td>Điều tra bằng Logs Explorer/SQL, giữ lâu, log view phân quyền</td></tr>
+<tr><td>BigQuery</td><td>Phân tích lâu dài, join với dữ liệu khác</td></tr>
+<tr><td>Cloud Storage</td><td>Lưu trữ giá rẻ dài hạn, kết hợp Bucket Lock cho WORM</td></tr>
+<tr><td>Pub/Sub</td><td>Đẩy sang SIEM bên ngoài (Splunk, Datadog...) hoặc xử lý thời gian thực</td></tr>
+<tr><td>Google Cloud project</td><td>Đích khuyến nghị cho aggregated sink; sink trong project đích định tuyến tiếp</td></tr></tbody></table></div>
+<h3>Aggregated sink</h3>
+<ul><li>Tạo ở organization/folder với <code>--include-children</code> để gom log mọi project con — project mới tạo cũng tự được bao phủ.</li>
+<li><strong>Non-intercepting</strong> (mặc định): log vẫn đi tiếp tới sink của project gốc. <strong>Intercepting</strong>: log khớp filter không còn đi tới sink của project con (trừ <code>_Required</code>) — tránh trùng lặp, nhưng team dự án mất bản sao.</li>
+<li>Sink ghi bằng <strong>writer identity</strong> (SA do Logging tạo) → phải cấp quyền ghi trên đích (<code>roles/logging.bucketWriter</code>, <code>bigquery.dataEditor</code>, <code>storage.objectCreator</code>, <code>pubsub.publisher</code>); đích trong VPC SC perimeter cần ingress rule cho writer identity.</li></ul>
+<pre><code class="language-bash">gcloud logging sinks create org-audit \
+  logging.googleapis.com/projects/logging-central/locations/asia-southeast1/buckets/org-audit \
+  --organization=123456789012 --include-children \
+  --log-filter='logName:"cloudaudit.googleapis.com"'
+# Lấy writer identity rồi cấp quyền ghi bucket
+gcloud logging sinks describe org-audit --organization=123456789012 --format='value(writerIdentity)'
+
+# Khóa retention của log bucket (không giảm được, không xóa được bucket trước hạn)
+gcloud logging buckets update org-audit --location=asia-southeast1 \
+  --project=logging-central --retention-days=2555 --locked</code></pre>
+<h3>Thiết kế quyền truy cập log</h3>
+<ul><li>Project logging riêng, ít người có quyền; team dự án đọc log của mình qua <strong>log view</strong> (lọc theo project/resource) thay vì cả bucket.</li>
+<li>Tách: người quản sink/bucket (<code>logging.configWriter</code>/admin) khác người đọc; deny policy chặn xóa sink/bucket.</li>
+<li>CMEK cho log bucket nếu yêu cầu; bucket locked cho bằng chứng không thể sửa xóa.</li>
+<li>Không ghi dữ liệu nhạy cảm vào log ứng dụng; nếu cần, lọc bằng SDP trước khi lưu.</li></ul>
+<h3>Đẩy log sang hệ thống bảo mật ngoài</h3>
+<div class="flow flow-h"><span class="node">Aggregated sink</span><span class="arrow">→</span><span class="node">Pub/Sub topic</span><span class="arrow">→</span><span class="node">Dataflow/subscription push hoặc connector</span><span class="arrow">→</span><span class="node">SIEM (Splunk, Google SecOps...)</span></div>
+<p>So với AWS: aggregated sink ≈ organization trail của CloudTrail + CloudWatch Logs subscription; Data Access log ≈ CloudTrail data events (cũng tắt mặc định).</p>
+</div>
+</details>
+<details class="topic" data-track="Network log: VPC Flow Logs, firewall log, Packet Mirroring, Cloud IDS">
+<summary><span class="t-title">Network log: VPC Flow Logs, firewall log, Packet Mirroring, Cloud IDS</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Bật ở đâu</th><th scope="col">Nội dung</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>VPC Flow Logs</td><td>Subnet (hoặc cấu hình theo VPC/VLAN attachment), chỉnh sampling, aggregation interval, metadata</td><td>Mẫu flow 5-tuple, byte/packet, metadata VM/GKE</td><td>Phân tích traffic, phát hiện exfiltration, forensics mạng, chi phí</td></tr>
+<tr><td>Firewall Rules Logging</td><td>Từng rule firewall/firewall policy</td><td>Kết nối khớp rule, allow/deny, rule nào</td><td>Audit rule, xử lý sự cố kết nối</td></tr>
+<tr><td>Cloud NGFW threat log</td><td>Firewall endpoint (Enterprise)</td><td>Threat phát hiện/chặn bởi IPS</td><td>Điều tra tấn công L7</td></tr>
+<tr><td>Packet Mirroring</td><td>Policy chọn subnet/tag/instance → collector (internal passthrough LB)</td><td><strong>Toàn bộ gói tin</strong> (payload)</td><td>IDS/NDR bên thứ ba, forensics cần payload</td></tr>
+<tr><td>Cloud IDS</td><td>IDS endpoint theo region + Packet Mirroring policy</td><td>Threat log (malware, spyware, C2, exploit), chỉ phát hiện</td><td>Giám sát xâm nhập, compliance</td></tr>
+<tr><td>Cloud DNS log, Cloud NAT log, Load balancer log, Cloud Armor log</td><td>Từng dịch vụ</td><td>Truy vấn DNS, ánh xạ NAT, request HTTP và rule Cloud Armor</td><td>Bổ sung bối cảnh điều tra</td></tr></tbody></table></div>
+<ul><li>Implied rule (deny ingress/allow egress mặc định) <strong>không</strong> log được → muốn thấy traffic bị chặn, tạo rule deny tường minh priority thấp có bật logging.</li>
+<li>Flow logs là sampling, không có payload; cần payload → Packet Mirroring.</li>
+<li>Log Analytics: nâng cấp log bucket để truy vấn SQL (ví dụ top IP đích ra ngoài từ flow logs), liên kết dataset BigQuery.</li></ul>
+<pre><code class="language-bash">gcloud compute networks subnets update app-subnet --region=asia-southeast1 \
+  --enable-flow-logs --logging-aggregation-interval=interval-5-sec \
+  --logging-flow-sampling=0.5 --logging-metadata=include-all</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Giám sát, cảnh báo và ứng phó sự cố">
+<summary><span class="t-title">Giám sát, cảnh báo và ứng phó sự cố</span></summary>
+<div class="body">
+<h3>Cảnh báo dựa trên log</h3>
+<ul><li><strong>Log-based alert</strong> (alert trực tiếp trên log match) hoặc <strong>log-based metric</strong> + alerting policy trong Cloud Monitoring; kênh thông báo email, Pub/Sub, PagerDuty...</li>
+<li>Sự kiện nên cảnh báo: SetIamPolicy ở organization/folder, tạo SA key, xóa/sửa sink và log bucket, thay đổi firewall/VPC SC/org policy, disable/destroy KMS key, đăng nhập super admin, dùng breakglass.</li></ul>
+<pre><code class="language-text">logName:"cloudaudit.googleapis.com%2Factivity"
+protoPayload.methodName="google.iam.admin.v1.CreateServiceAccountKey"</code></pre>
+<h3>Quy trình ứng phó</h3>
+<div class="flow"><div class="node">Phát hiện: SCC finding, alert log, Cloud IDS/NGFW threat, SIEM</div>
+<div class="arrow">↓</div>
+<div class="node">Cô lập: gỡ IAM/disable SA key, firewall policy deny cho tag "quarantine", tách VM khỏi MIG, chặn qua VPC SC</div>
+<div class="arrow">↓</div>
+<div class="node">Thu thập bằng chứng: snapshot disk, giữ log (bucket locked), export audit log liên quan, đưa vào project forensics riêng</div>
+<div class="arrow">↓</div>
+<div class="node">Diệt trừ và khôi phục: xoay credential, dựng lại từ golden image, vá cấu hình</div>
+<div class="arrow">↓</div>
+<div class="node">Rút kinh nghiệm: thêm detector/org policy, tự động hóa playbook (Pub/Sub → Cloud Run function, SOAR)</div></div>
+<ul><li>Chuẩn bị trước: project forensics với quyền hạn chế, playbook, quyền tạm thời bằng PAM cho người điều tra.</li>
+<li>Google Security Operations (SIEM/SOAR) cho tương quan sự kiện quy mô lớn — được đánh giá sâu ở chứng chỉ Professional Security Operations Engineer.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cần biết ai đã đọc object trong bucket nhạy cảm</td><td>Bật Data Access audit log (DATA_READ) cho Cloud Storage</td><td>Admin Activity không ghi đọc dữ liệu; mặc định Data Access tắt.</td></tr>
+<tr><td>Gom audit log của mọi project (kể cả project tạo sau) về một nơi</td><td>Aggregated sink ở organization với include-children</td><td>Sink từng project dễ sót project mới.</td></tr>
+<tr><td>Log phải giữ 7 năm và không ai sửa xóa được</td><td>Log bucket locked với retention 2555 ngày (hoặc Cloud Storage + Bucket Lock)</td><td><code>_Required</code> chỉ 400 ngày; IAM không đủ chống admin.</td></tr>
+<tr><td>Gửi log sang Splunk on-prem gần thời gian thực</td><td>Aggregated sink → Pub/Sub → Splunk</td><td>Cloud Storage export theo lô, không real-time.</td></tr>
+<tr><td>Sink tạo xong nhưng không có log ở đích</td><td>Cấp quyền ghi cho writer identity của sink trên đích</td><td>Quyền của người tạo sink không dùng để ghi.</td></tr>
+<tr><td>Team dự án chỉ được xem log của project mình trong bucket tập trung</td><td>Log view lọc theo project + cấp quyền trên view</td><td>Cấp đọc cả bucket lộ log của team khác.</td></tr>
+<tr><td>Cần payload gói tin để điều tra malware trên VM</td><td>Packet Mirroring tới collector</td><td>VPC Flow Logs không có payload.</td></tr>
+<tr><td>Muốn thấy các kết nối bị chặn mặc định</td><td>Rule deny tường minh có logging, priority thấp</td><td>Implied rule không log được.</td></tr>
+<tr><td>Cảnh báo ngay khi có ai tạo SA key</td><td>Log-based alert trên CreateServiceAccountKey (hoặc org policy chặn hẳn)</td><td>Xem lại log hằng tuần không phải cảnh báo.</td></tr>
+<tr><td>Auditor (chỉ đọc) cần xem Data Access log</td><td>roles/logging.privateLogViewer trên bucket/view phù hợp</td><td>logging.viewer không đọc được Data Access log.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-logging-monitoring" class="exam-tips"><h3 id="exam-tips-logging-monitoring">Tóm tắt</h3><div class="body">
+<ul><li>Admin Activity, System Event: luôn ghi, _Required 400 ngày. Data Access: tắt mặc định (trừ BigQuery), _Default 30 ngày (1–3650). Policy Denied: ghi, exclude được.</li>
+<li>Private Logs Viewer để đọc Data Access log.</li>
+<li>Aggregated sink (include-children), intercepting vs non-intercepting; writer identity cần quyền ở đích.</li>
+<li>Bucket locked cho log bất biến; log view phân quyền; CMEK; Pub/Sub sang SIEM.</li>
+<li>Network: Flow Logs (sampling, không payload), firewall log (không log implied rule), Packet Mirroring (payload), Cloud IDS (phát hiện).</li>
+<li>Log-based alert cho thay đổi IAM, key, sink; ứng phó: cô lập → bằng chứng → khôi phục → cải tiến.</li></ul>
+</div></aside>

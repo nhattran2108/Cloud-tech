@@ -1,0 +1,150 @@
+<details class="topic" data-track="CloudFront: kiến trúc, origin &amp; bảo vệ origin">
+<summary><span class="t-title">CloudFront: kiến trúc, origin &amp; bảo vệ origin</span></summary>
+<div class="body">
+<h3>Đường đi của request</h3>
+<div class="flow flow-h"><span class="node">Viewer</span>
+<span class="arrow">→</span>
+<span class="node">Edge location (POP)</span>
+<span class="arrow">→</span>
+<span class="node">Regional edge cache</span>
+<span class="arrow">→</span>
+<span class="node">Origin Shield (tùy chọn)</span>
+<span class="arrow">→</span>
+<span class="node">Origin</span></div>
+<ul>
+<li><strong>Origin Shield</strong>: thêm một lớp cache tập trung ở 1 Region gần origin → giảm số request về origin, tăng cache hit; hữu ích khi nhiều POP/ nhiều CDN cùng kéo một origin.</li>
+<li>Cache key quyết định bởi <em>cache policy</em> (header, cookie, query string); dữ liệu gửi về origin mà không vào cache key do <em>origin request policy</em>. Đưa ít thành phần vào cache key → hit ratio cao.</li>
+<li><strong>Origin group</strong>: primary/secondary origin, failover theo mã lỗi HTTP; chỉ cho request GET, HEAD, OPTIONS.</li>
+<li>Phương thức ghi (PUT/POST) vẫn đi qua CloudFront tới origin, tận dụng kết nối tối ưu trên backbone AWS.</li>
+</ul>
+<h3>Loại origin &amp; cách khóa origin</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Origin</th><th scope="col">Cách chỉ cho phép CloudFront</th></tr></thead><tbody>
+<tr><td>S3 bucket</td><td><strong>Origin Access Control (OAC)</strong> + bucket policy cho service principal CloudFront với điều kiện ARN distribution. OAC hỗ trợ SSE-KMS; OAI là cơ chế cũ.</td></tr>
+<tr><td>ALB/NLB/EC2 public</td><td>SG dùng AWS-managed prefix list <code>com.amazonaws.global.cloudfront.origin-facing</code> + custom header bí mật kiểm tra bằng ALB rule hoặc WAF.</td></tr>
+<tr><td>VPC origins</td><td>ALB/NLB/EC2 nằm trong <strong>private subnet</strong>, CloudFront là cửa vào duy nhất — không cần public IP cho origin.</td></tr>
+<tr><td>API Gateway / Lambda function URL / MediaPackage…</td><td>Custom origin HTTPS; với Lambda URL có thể dùng OAC.</td></tr>
+</tbody></table></div>
+<h3>TLS &amp; bảo mật nội dung</h3>
+<ul>
+<li>Certificate cho alternate domain name phải ở ACM <strong>us-east-1</strong>. SNI là mặc định; dedicated IP chỉ cho client rất cũ.</li>
+<li>Viewer protocol policy (redirect HTTP→HTTPS / HTTPS only) và origin protocol policy độc lập — mã hóa end-to-end cần cấu hình cả hai.</li>
+<li>Signed URL (1 file) / signed cookie (nhiều file); key group dùng public key; geo restriction theo quốc gia.</li>
+<li>Field-level encryption: mã hóa trường dữ liệu nhạy cảm tại edge bằng public key, chỉ backend có private key giải mã.</li>
+<li>Logging: standard log (S3; bản mới hỗ trợ CloudWatch Logs/Firehose), real-time log qua Kinesis Data Streams (sampling, gần thời gian thực).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Edge compute: CloudFront Functions vs Lambda@Edge">
+<summary><span class="t-title">Edge compute: CloudFront Functions vs Lambda@Edge</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">CloudFront Functions</th><th scope="col">Lambda@Edge</th></tr></thead><tbody>
+<tr><td>Nơi chạy</td><td>Edge location (POP)</td><td>Regional edge cache</td></tr>
+<tr><td>Trigger</td><td>Viewer request, viewer response</td><td>Viewer request/response, origin request/response</td></tr>
+<tr><td>Runtime</td><td>JavaScript nhẹ</td><td>Node.js, Python</td></tr>
+<tr><td>Thời gian chạy</td><td>Dưới mili-giây</td><td>Lâu hơn (giây)</td></tr>
+<tr><td>Network/body</td><td>Không gọi mạng, không đọc body</td><td>Gọi mạng, đọc body request, truy cập dịch vụ AWS</td></tr>
+<tr><td>Use case</td><td>Rewrite/redirect URL, normalize header/cache key, kiểm tra token đơn giản</td><td>Chọn origin động, auth phức tạp, sinh nội dung, resize ảnh</td></tr>
+</tbody></table></div>
+<ul>
+<li>Lambda@Edge tạo ở us-east-1 rồi được nhân bản; không chạy trong VPC.</li>
+<li>Chọn origin theo header/cookie (A/B, theo quốc gia) ở origin request → Lambda@Edge.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="AWS Global Accelerator">
+<summary><span class="t-title">AWS Global Accelerator</span></summary>
+<div class="body">
+<h3>Cơ chế</h3>
+<ul>
+<li>2 static IPv4 <strong>anycast</strong> (dual-stack: thêm 2 IPv6, từ cùng 2 prefix /64); có thể BYOIP (IPv4). IP giữ nguyên khi disable, mất khi xóa accelerator.</li>
+<li>Client vào edge gần nhất rồi đi backbone AWS; TCP được terminate tại edge và mở kết nối mới tới endpoint → giảm latency, ổn định hơn Internet.</li>
+<li>TCP và UDP (không HTTP cache). UDP fragment được chuyển tiếp; TCP fragment bị drop tại edge.</li>
+<li>Idle timeout cố định: TCP 340 giây, UDP 30 giây. Kết nối đang mở vẫn đi tới endpoint cũ cho tới khi idle timeout, kể cả endpoint unhealthy — failover áp dụng cho kết nối mới.</li>
+<li>Ping (ICMP echo) được trả lời tại edge, không tới endpoint; không chặn được ICMP ở accelerator (cần cho PMTUD).</li>
+</ul>
+<h3>Standard vs custom routing</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard accelerator</th><th scope="col">Custom routing accelerator</th></tr></thead><tbody>
+<tr><td>Endpoint</td><td>ALB, NLB, EC2, Elastic IP</td><td>VPC subnet (EC2 + port cụ thể)</td></tr>
+<tr><td>Định tuyến</td><td>Theo vị trí, health, traffic dial, weight</td><td>Ứng dụng tự map user → IP:port đích (deterministic)</td></tr>
+<tr><td>Health check / failover</td><td>Có</td><td>Không</td></tr>
+<tr><td>Client IP</td><td>Giữ được với một số loại endpoint</td><td>Luôn giữ</td></tr>
+<tr><td>Use case</td><td>Multi-Region active/active, failover nhanh, IP cố định để allowlist</td><td>Game server, VoIP media server gán phiên cố định</td></tr>
+</tbody></table></div>
+<h3>Traffic dial vs endpoint weight</h3>
+<ul>
+<li><strong>Traffic dial</strong> (0–100%) đặt trên <em>endpoint group</em> (Region): cắt bớt phần traffic đã được hướng vào Region đó, phần còn lại sang Region khác. Dùng cho blue/green giữa Region, bảo trì.</li>
+<li><strong>Weight</strong> (0–255, mặc định 128) đặt trên từng <em>endpoint</em> trong group: chia tỷ lệ giữa các endpoint cùng Region.</li>
+<li>Không còn endpoint healthy → GA gửi tới tất cả endpoint (fail-open).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Chọn giải pháp điều phối traffic toàn cầu">
+<summary><span class="t-title">Chọn giải pháp điều phối traffic toàn cầu</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">CloudFront</th><th scope="col">Global Accelerator</th><th scope="col">Route 53 routing policy</th></tr></thead><tbody>
+<tr><td>Lớp hoạt động</td><td>HTTP/HTTPS (L7), WebSocket</td><td>TCP/UDP (L4)</td><td>DNS</td></tr>
+<tr><td>Cache nội dung</td><td>Có</td><td>Không</td><td>Không</td></tr>
+<tr><td>IP cố định cho allowlist</td><td>Không (dải IP rộng, thay đổi)</td><td>Có (2 anycast IP)</td><td>Không</td></tr>
+<tr><td>Failover</td><td>Origin group (theo request)</td><td>Gần như tức thì cho kết nối mới, không phụ thuộc DNS cache</td><td>Phụ thuộc TTL, cache của client</td></tr>
+<tr><td>Non-HTTP (game UDP, MQTT, VoIP)</td><td>Không</td><td>Có</td><td>Có (chỉ trả IP)</td></tr>
+<tr><td>Chi phí</td><td>Data transfer out + request</td><td>Phí cố định + DT-Premium</td><td>Thấp</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Traffic HTTP có nội dung cache được?</div>
+<div class="arrow">↓ Có → CloudFront (+ WAF, Shield)</div>
+<div class="node">Cần IP tĩnh, UDP/TCP tùy ý, failover Region nhanh không lệ thuộc DNS?</div>
+<div class="arrow">↓ Có → Global Accelerator</div>
+<div class="node">Chỉ cần chọn Region theo latency/geo với chi phí thấp, chấp nhận TTL</div>
+<div class="arrow">↓</div>
+<div class="node">Route 53 latency/geolocation/failover + health check</div></div>
+<ul>
+<li>Outbound toàn cầu từ AWS (ví dụ gọi API đối tác cố định IP nguồn) không phải bài toán của CloudFront/GA → dùng NAT GW với Elastic IP.</li>
+<li>Kết hợp hợp lệ: Route 53 alias → CloudFront → ALB; Route 53 → GA → ALB đa Region.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tích hợp edge với ELB, API Gateway, WAF &amp; Shield">
+<summary><span class="t-title">Tích hợp edge với ELB, API Gateway, WAF &amp; Shield</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kết hợp</th><th scope="col">Điểm cần nhớ</th></tr></thead><tbody>
+<tr><td>CloudFront + ALB</td><td>HTTPS tới origin; khóa ALB bằng prefix list origin-facing + custom header, hoặc VPC origins để ALB internal.</td></tr>
+<tr><td>GA + ALB/NLB</td><td>ALB có thể internal; client IP preservation giúp ALB/SG thấy IP thật; IP tĩnh trước ALB (ALB không có static IP).</td></tr>
+<tr><td>NLB + ALB target</td><td>Cách khác để có static IP/Elastic IP trước ALB trong 1 Region (xem section Load balancing).</td></tr>
+<tr><td>API Gateway</td><td>Edge-optimized (CloudFront do AWS quản lý, không tùy biến), Regional (tự đặt CloudFront phía trước nếu cần tùy biến cache/WAF), Private (chỉ qua interface endpoint <code>execute-api</code>).</td></tr>
+<tr><td>WAF</td><td>Web ACL scope CloudFront tạo ở us-east-1 (global); web ACL cho ALB/API GW là regional. Đặt WAF tại CloudFront chặn sớm ở edge.</td></tr>
+<tr><td>Shield</td><td>Standard tự động cho mọi khách hàng (L3/L4). Advanced bảo vệ CloudFront, Route 53, GA, ELB, Elastic IP (xem section Network Firewall, WAF &amp; Shield).</td></tr>
+</tbody></table></div>
+<h3>Lưu lượng ra (outbound) &amp; tối ưu băng thông</h3>
+<ul>
+<li>CloudFront giảm data transfer từ origin: dữ liệu origin AWS → CloudFront không tính phí DTO; người dùng nhận từ cache.</li>
+<li>Upload xa (người dùng toàn cầu → S3): S3 Transfer Acceleration hoặc CloudFront PUT.</li>
+<li>Theo dõi trải nghiệm người dùng Internet: CloudWatch Internet Monitor (section Giám sát).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Game UDP toàn cầu, cần latency thấp và 2 IP cố định cho firewall đối tác</td><td>Global Accelerator (standard) trước NLB đa Region</td><td>CloudFront không hỗ trợ UDP tùy ý. Route 53 không cho IP cố định.</td></tr>
+<tr><td>Gán người chơi vào đúng game server/port cụ thể theo logic matchmaking</td><td>GA custom routing accelerator</td><td>Standard accelerator tự chọn endpoint, không deterministic.</td></tr>
+<tr><td>Failover Region trong vài giây, client cache DNS lâu</td><td>Global Accelerator</td><td>Route 53 failover phụ thuộc TTL và client. GA đổi đường ở edge, IP không đổi.</td></tr>
+<tr><td>Chuyển 10% traffic sang Region mới để thử</td><td>GA traffic dial (hoặc Route 53 weighted nếu chấp nhận DNS)</td><td>Weight trong GA chia giữa endpoint cùng Region, không phải giữa Region.</td></tr>
+<tr><td>Website tĩnh trên S3, không cho truy cập bucket trực tiếp, bucket mã hóa SSE-KMS</td><td>CloudFront + OAC + bucket policy</td><td>OAI không hỗ trợ SSE-KMS. Bẫy: S3 website endpoint (không dùng OAC được).</td></tr>
+<tr><td>Ứng dụng ALB không được có public IP nhưng phục vụ Internet qua CDN</td><td>CloudFront VPC origins với ALB internal</td><td>Không cần custom header/prefix list; giảm bề mặt tấn công.</td></tr>
+<tr><td>Rewrite URL và thêm security header với chi phí thấp nhất, hàng triệu request/giây</td><td>CloudFront Functions</td><td>Lambda@Edge đắt và chậm hơn; chỉ cần khi gọi mạng/đọc body/origin trigger.</td></tr>
+<tr><td>Cần chọn origin theo cookie người dùng</td><td>Lambda@Edge ở origin request</td><td>CloudFront Functions không có origin trigger.</td></tr>
+<tr><td>Attach certificate ACM cho CloudFront nhưng không thấy cert</td><td>Request/import cert ở us-east-1</td><td>Cert ở Region khác chỉ dùng cho ALB/API GW Regional ở Region đó.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-edge" class="exam-tips"><h3 id="exam-tips-edge">Tóm tắt</h3><div class="body">
+<ul>
+<li>CloudFront = L7 cache; Origin Shield giảm tải origin; origin group failover chỉ GET/HEAD/OPTIONS.</li>
+<li>Khóa origin: OAC (S3), prefix list origin-facing + custom header, hoặc VPC origins.</li>
+<li>Cert CloudFront và web ACL CloudFront ở us-east-1.</li>
+<li>CloudFront Functions (viewer, nhẹ) vs Lambda@Edge (origin trigger, gọi mạng).</li>
+<li>GA: 2 anycast IP, TCP/UDP, failover không phụ thuộc DNS; traffic dial = Region, weight = endpoint.</li>
+<li>GA idle timeout TCP 340 s, UDP 30 s; custom routing cho mapping user → instance:port.</li>
+<li>API Gateway: edge-optimized vs Regional vs Private.</li>
+</ul>
+</div></aside>

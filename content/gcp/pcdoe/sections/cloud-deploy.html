@@ -1,0 +1,208 @@
+<details class="topic" data-track="Cloud Deploy: pipeline, target, release, rollout">
+<summary><span class="t-title">Cloud Deploy: pipeline, target, release, rollout</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Delivery pipeline</td><td>Thứ tự promote giữa các target (serial pipeline), định nghĩa bằng YAML</td></tr>
+<tr><td>Target</td><td>Môi trường đích: GKE, GKE attached cluster, Cloud Run (service, job, worker pool), custom target; có thể <code>requireApproval</code>; <code>multiTarget</code> để deploy song song nhiều đích</td></tr>
+<tr><td>Release</td><td>Bản phát hành gắn image cụ thể; Cloud Deploy <strong>render manifest cho mọi target ngay khi tạo release</strong> (Skaffold chạy trên Cloud Build) → manifest không đổi khi promote</td></tr>
+<tr><td>Rollout</td><td>Việc deploy một release vào một target; mỗi lần promote tạo rollout mới; canary có nhiều phase</td></tr>
+<tr><td>Job run</td><td>Từng bước trong rollout: predeploy, deploy, verify, postdeploy</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Cloud Build (CI: test, build, push image)
+   └── gcloud deploy releases create rel-abc123 --images=web=...@sha256:...
+          ├── render manifest cho dev, staging, prod (Skaffold + Kustomize/Helm)
+          └── rollout tự động vào target đầu tiên (dev)
+dev  ──promote──►  staging  ──promote + approval──►  prod (canary 10% → 50% → stable)
+Pub/Sub notification: render, deploy, approval  →  chat / ticket / automation</code></pre>
+<h3>clouddeploy.yaml</h3>
+<pre><code class="language-yaml">apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: web
+serialPipeline:
+  stages:
+  - targetId: dev
+    profiles: [dev]
+  - targetId: staging
+    profiles: [staging]
+    strategy:
+      standard:
+        verify: true            # chạy verify container định nghĩa trong skaffold.yaml
+  - targetId: prod
+    profiles: [prod]
+    strategy:
+      canary:
+        runtimeConfig:
+          kubernetes:
+            serviceNetworking:
+              service: web
+              deployment: web
+        canaryDeployment:
+          percentages: [10, 50]
+          verify: true
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: Target
+metadata:
+  name: prod
+requireApproval: true
+gke:
+  cluster: projects/prj-web-prod/locations/us-central1/clusters/prod-gke
+executionConfigs:
+- usages: [RENDER, DEPLOY, VERIFY]
+  serviceAccount: sa-deploy-prod@prj-cicd.iam.gserviceaccount.com</code></pre>
+<h3>skaffold.yaml với Kustomize</h3>
+<pre><code class="language-yaml">apiVersion: skaffold/v4beta7
+kind: Config
+manifests:
+  kustomize:
+    paths: [k8s/overlays/dev]
+deploy:
+  kubectl: {}
+verify:
+- name: smoke-test
+  container:
+    name: smoke
+    image: curlimages/curl
+    command: ["sh", "-c", "curl -fsS http://web/healthz"]
+profiles:
+- name: staging
+  manifests:
+    kustomize:
+      paths: [k8s/overlays/staging]
+- name: prod
+  manifests:
+    kustomize:
+      paths: [k8s/overlays/prod]</code></pre>
+<p>Với Cloud Run: target dùng <code>run.location</code>, canary dùng <code>runtimeConfig.cloudRun.automaticTrafficControl: true</code>, manifest là <code>run.yaml</code> và deployer là <code>cloudrun: {}</code>; verify trên Cloud Run chỉ chạy trong môi trường thực thi của Cloud Deploy.</p>
+</div>
+</details>
+<details class="topic" data-track="Approval, verify, hook, automation &amp; deploy policy">
+<summary><span class="t-title">Approval, verify, hook, automation &amp; deploy policy</span></summary>
+<div class="body">
+<h3>Lệnh vận hành thường dùng</h3>
+<pre><code class="language-bash">gcloud deploy releases create rel-abc123 --delivery-pipeline=web --region=us-central1 \
+  --images=web=us-central1-docker.pkg.dev/prj-cicd/apps/web@sha256:DIGEST
+gcloud deploy releases promote --release=rel-abc123 --delivery-pipeline=web --region=us-central1
+gcloud deploy rollouts approve ROLLOUT_ID --release=rel-abc123 --delivery-pipeline=web --region=us-central1
+gcloud deploy rollouts advance ROLLOUT_ID --release=rel-abc123 --delivery-pipeline=web --region=us-central1
+gcloud deploy targets rollback prod --delivery-pipeline=web --region=us-central1</code></pre>
+<ul><li><strong>Approval</strong>: target có <code>requireApproval: true</code>; người duyệt cần <code>roles/clouddeploy.approver</code>; Cloud Deploy gửi Pub/Sub để tích hợp hệ thống ticket.</li>
+<li><strong>Verify</strong>: container chạy sau deploy, exit 0 = pass; verify fail → rollout fail (có thể retry/ignore job).</li>
+<li><strong>Deploy hook</strong>: <code>predeploy</code>/<code>postdeploy</code> trong strategy (ví dụ migrate DB trước deploy, xóa cache sau deploy).</li>
+<li><strong>Rollback</strong>: tạo rollout mới của release thành công gần nhất với cùng tham số.</li>
+<li>IAM theo vai trò: CI chỉ cần <code>clouddeploy.releaser</code>; execution service account của target prod mới có quyền deploy lên prod.</li></ul>
+<h3>Automation</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rule</th><th scope="col">Tác dụng</th></tr></thead><tbody><tr><td><code>promoteReleaseRule</code></td><td>Tự promote sang target kế tiếp (<code>@next</code>) sau khi rollout thành công, có thời gian chờ</td></tr>
+<tr><td><code>timedPromoteReleaseRule</code></td><td>Promote theo lịch cron (ví dụ mỗi sáng thứ Ba)</td></tr>
+<tr><td><code>advanceRolloutRule</code></td><td>Tự chuyển phase canary sau khi phase trước thành công</td></tr>
+<tr><td><code>repairRolloutRule</code></td><td>Retry rollout lỗi N lần, sau đó có thể rollback</td></tr></tbody></table></div>
+<pre><code class="language-yaml">apiVersion: deploy.cloud.google.com/v1
+kind: Automation
+metadata:
+  name: web/promote-dev-to-staging
+suspended: false
+serviceAccount: sa-deploy-automation@prj-cicd.iam.gserviceaccount.com
+selector:
+  targets:
+  - id: dev
+rules:
+- promoteReleaseRule:
+    id: promote-release
+    wait: 10m
+    destinationTargetId: "@next"
+- repairRolloutRule:
+    id: repair-rollout
+    repairPhases:
+    - retry:
+        attempts: 2
+        wait: 1m
+        backoffMode: LINEAR
+    - rollback:
+        destinationPhase: stable</code></pre>
+<h3>Deploy policy (đóng băng triển khai)</h3>
+<ul><li>Chặn các hành động (CREATE, APPROVE, ADVANCE, ROLLBACK...) trong khung thời gian <code>oneTimeWindows</code> (ví dụ mùa lễ) hoặc <code>weeklyWindows</code> (cuối tuần), theo selector pipeline/target.</li>
+<li>Override khẩn cấp cần quyền <code>clouddeploy.deployPolicies.override</code> (role <code>roles/clouddeploy.policyOverrider</code>) với cờ <code>--override-deploy-policies</code>; vi phạm và override đều được ghi log.</li></ul>
+<pre><code class="language-yaml">apiVersion: deploy.cloud.google.com/v1
+kind: DeployPolicy
+metadata:
+  name: weekend-freeze
+selectors:
+- deliveryPipeline:
+    id: "*"
+  target:
+    id: prod
+rules:
+- rolloutRestriction:
+    id: no-weekend-rollouts
+    actions: [CREATE]
+    timeWindows:
+      timeZone: "Asia/Ho_Chi_Minh"
+      weeklyWindows:
+      - daysOfWeek: [SATURDAY, SUNDAY]
+        startTime: "00:00"
+        endTime: "24:00"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Chiến lược triển khai: rolling, blue/green, canary, traffic splitting">
+<summary><span class="t-title">Chiến lược triển khai: rolling, blue/green, canary, traffic splitting</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cơ chế</th><th scope="col">Ưu / nhược</th></tr></thead><tbody><tr><td>Recreate</td><td>Tắt bản cũ rồi bật bản mới</td><td>Đơn giản, có downtime</td></tr>
+<tr><td>Rolling</td><td>Thay dần instance/Pod (maxSurge, maxUnavailable)</td><td>Không downtime, không tốn gấp đôi; rollback chậm, hai phiên bản chạy song song</td></tr>
+<tr><td>Blue/green</td><td>Dựng môi trường green đầy đủ, chuyển toàn bộ traffic một lần</td><td>Rollback tức thì; tốn gấp đôi tài nguyên trong lúc chuyển</td></tr>
+<tr><td>Canary</td><td>Đưa % nhỏ traffic sang bản mới, đo, rồi tăng dần</td><td>Giảm blast radius; cần metric tốt và định tuyến theo %</td></tr>
+<tr><td>A/B testing</td><td>Định tuyến theo thuộc tính người dùng để so sánh tính năng</td><td>Mục tiêu sản phẩm, không phải giảm rủi ro</td></tr>
+<tr><td>Shadow (mirroring)</td><td>Sao chép traffic sang bản mới nhưng không trả kết quả</td><td>Không ảnh hưởng người dùng; cẩn thận với thao tác ghi</td></tr>
+<tr><td>Feature flag</td><td>Deploy code ẩn, bật tính năng bằng cấu hình</td><td>Tách deploy khỏi release; tắt tính năng không cần redeploy</td></tr></tbody></table></div>
+<h3>Theo nền tảng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Cách thực hiện</th></tr></thead><tbody><tr><td>Cloud Run</td><td>Mỗi deploy tạo revision; <code>--no-traffic --tag green</code> để test URL riêng, <code>update-traffic --to-revisions REV=10</code> cho canary, <code>--to-latest</code> để hoàn tất, <code>--to-revisions OLD=100</code> để rollback tức thì</td></tr>
+<tr><td>GKE</td><td>Rolling update của Deployment; blue/green bằng hai Deployment + đổi selector Service hoặc Gateway API; canary qua Cloud Deploy (service networking hoặc Gateway API) hoặc Cloud Service Mesh</td></tr>
+<tr><td>Compute Engine MIG</td><td>Rolling update với instance template mới (maxSurge/maxUnavailable); canary bằng cách đặt <code>targetSize</code> cho template thứ hai; blue/green bằng hai MIG sau load balancer</td></tr>
+<tr><td>Cloud Deploy</td><td>Strategy <code>standard</code> hoặc <code>canary</code> (automated, custom-automated, custom) cho GKE/Cloud Run; <strong>release đầu tiên vào target bỏ qua canary, đi thẳng stable</strong></td></tr></tbody></table></div>
+<pre><code class="language-bash"># Canary MIG: 10% instance chạy template mới
+gcloud compute instance-groups managed rolling-action start-update web-mig \
+  --version=template=web-v1 \
+  --canary-version=template=web-v2,target-size=10% \
+  --zone=us-central1-a</code></pre>
+<h3>Metric thành công (success metrics)</h3>
+<ul><li>Định nghĩa trước tiêu chí: tỉ lệ lỗi 5xx, latency p95/p99 so với baseline, SLO burn rate, metric nghiệp vụ (checkout thành công).</li>
+<li>Pipeline ML: so sánh metric chất lượng mô hình (accuracy, drift, latency suy luận) giữa bản mới và cũ trước khi tăng traffic.</li>
+<li>Tự động hóa: verify job / deploy analysis trong phase canary + <code>advanceRolloutRule</code>; fail → không advance và rollback.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Deploy hybrid/multicloud &amp; xử lý lỗi triển khai">
+<summary><span class="t-title">Deploy hybrid/multicloud &amp; xử lý lỗi triển khai</span></summary>
+<div class="body">
+<h3>Hybrid và multicloud</h3>
+<ul><li>Cluster ngoài Google Cloud (EKS, AKS, on-prem) đăng ký fleet dưới dạng GKE attached cluster / Google Distributed Cloud → Cloud Deploy target hoặc Config Sync dùng chung.</li>
+<li>Pull-based GitOps (Config Sync, Argo CD, Flux) phù hợp khi pipeline không có đường mạng tới cluster.</li>
+<li>Custom target của Cloud Deploy cho đích không được hỗ trợ sẵn (ví dụ deploy qua Terraform hay API riêng).</li></ul>
+<h3>Lỗi thường gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân hay gặp</th><th scope="col">Cách xử lý</th></tr></thead><tbody><tr><td>Render fail khi tạo release</td><td>skaffold.yaml/Kustomize lỗi, profile không tồn tại</td><td>Xem log Cloud Build của bước render; chạy <code>skaffold render</code> local</td></tr>
+<tr><td>Deploy fail: permission denied</td><td>Execution service account thiếu quyền trên cluster/Cloud Run, hoặc thiếu actAs</td><td>Cấp role cho execution SA của target, <code>iam.serviceAccountUser</code> trên runtime SA</td></tr>
+<tr><td>ImagePullBackOff</td><td>Node/Cloud Run service agent không có <code>artifactregistry.reader</code>; sai region/đường dẫn</td><td>Cấp quyền reader; dùng digest đúng</td></tr>
+<tr><td>CrashLoopBackOff / revision không ready</td><td>Lỗi ứng dụng, thiếu secret/env, probe sai, cổng sai (<code>PORT</code>)</td><td>Logs Explorer theo revision/pod; sửa probe; rollback trước, điều tra sau</td></tr>
+<tr><td>Deploy bị chặn</td><td>Deploy policy đang có hiệu lực, Binary Authorization từ chối image</td><td>Xem platform log/audit log; override có kiểm soát</td></tr></tbody></table></div>
+<p><strong>So với AWS</strong>: Cloud Deploy gần với CodePipeline + CodeDeploy cho container (ECS/EKS/Lambda); Cloud Run traffic split tương tự Lambda alias weighted routing.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Đảm bảo manifest đã test ở staging giống hệt manifest lên prod</td><td>Cloud Deploy release (render một lần, promote) với image theo digest</td><td>Build lại image cho prod phá nguyên tắc build once</td></tr>
+<tr><td>Prod cần người duyệt trước mỗi rollout, có thông báo vào hệ thống ticket</td><td><code>requireApproval</code> trên target + Pub/Sub notification + <code>clouddeploy.approver</code></td><td>Approval trên trigger Cloud Build không gắn với promotion</td></tr>
+<tr><td>Cloud Run: đưa 5% traffic sang bản mới, quan sát, rollback tức thì nếu lỗi</td><td>Deploy <code>--no-traffic</code>, <code>update-traffic --to-revisions NEW=5</code>; rollback <code>OLD=100</code></td><td>Deploy mặc định chuyển 100% sang revision mới</td></tr>
+<tr><td>Canary đã cấu hình nhưng lần deploy đầu tiên đi thẳng 100%</td><td>Hành vi đúng: release đầu tiên bỏ qua canary vì chưa có bản cũ để chia traffic</td><td>Không phải lỗi cấu hình</td></tr>
+<tr><td>Tự promote dev → staging 30 phút sau khi dev thành công</td><td>Automation <code>promoteReleaseRule</code> với <code>wait</code></td><td>Cloud Scheduler + script gọi promote là tự làm lại tính năng có sẵn</td></tr>
+<tr><td>Cấm deploy prod trong tuần lễ hội nhưng vẫn cho rollback khẩn cấp</td><td>Deploy policy <code>rolloutRestriction</code> + override bởi người có <code>policyOverrider</code></td><td>Xóa quyền deploy của mọi người làm chậm xử lý sự cố</td></tr>
+<tr><td>Muốn bật tính năng cho 1% người dùng mà không deploy lại</td><td>Feature flag</td><td>Canary chia theo request, không theo tính năng</td></tr>
+<tr><td>MIG cần thử template mới trên 10% instance</td><td><code>rolling-action start-update --canary-version ... target-size=10%</code></td><td>Tạo MIG thứ hai không có LB chung sẽ không nhận traffic</td></tr>
+<tr><td>Verify job sau deploy staging fail</td><td>Rollout fail, không promote; xem log job, sửa, retry hoặc rollback</td><td>Ignore job để "đi tiếp" làm mất ý nghĩa kiểm thử</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-deploy" class="exam-tips"><h3 id="exam-tips-cloud-deploy">Tóm tắt</h3><div class="body">
+<ul><li>Cloud Deploy: pipeline → target → release (render bằng Skaffold khi tạo) → rollout; promote cùng một release qua môi trường.</li>
+<li>requireApproval + approver role; verify, predeploy/postdeploy hook; rollback = rollout mới của release thành công trước.</li>
+<li>Automation: promote, timed promote, advance canary, repair (retry rồi rollback). Deploy policy để đóng băng, override có quyền riêng.</li>
+<li>Cloud Run: revision, tag, <code>--no-traffic</code>, <code>update-traffic</code>; MIG: rolling update, canary version; GKE: rolling, blue/green, canary.</li>
+<li>Canary chỉ áp từ release thứ hai trở đi; định nghĩa success metric trước khi rollout.</li></ul>
+</div></aside>

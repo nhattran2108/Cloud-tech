@@ -1,0 +1,141 @@
+<details class="topic" data-track="Chọn compute &amp; instance">
+<summary><span class="t-title">Chọn compute &amp; instance</span></summary>
+<div class="body">
+<h3>Nền tảng compute</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Phù hợp</th><th scope="col">Giới hạn / đánh đổi</th></tr></thead><tbody><tr><td>EC2</td><td>Toàn quyền OS, license đặc thù, hiệu năng phần cứng chuyên dụng (GPU, HPC)</td><td>Tự quản lý patch, scaling, AMI.</td></tr>
+<tr><td>ECS / EKS trên EC2</td><td>Container, tải ổn định, cần GPU hoặc tối ưu chi phí bằng Spot/commitment</td><td>Quản lý capacity (capacity provider, Karpenter).</td></tr>
+<tr><td>Fargate</td><td>Container không quản lý server, tải biến động</td><td>Đơn giá cao hơn EC2 ở utilization cao; giới hạn tùy chọn phần cứng.</td></tr>
+<tr><td>Lambda</td><td>Event-driven, ngắn, spiky</td><td>Timeout, payload, cold start (xem nhóm Serverless).</td></tr>
+<tr><td>AWS Batch</td><td>Job batch/HPC xếp hàng, tự chọn instance, hỗ trợ Spot</td><td>Không phù hợp request đồng bộ; không còn trong danh sách service SAP-C03 (job dài có thể dùng ECS/Fargate, Step Functions).</td></tr></tbody></table></div>
+<h3>Instance family</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Họ</th><th scope="col">Đặc trưng</th><th scope="col">Ví dụ workload</th></tr></thead><tbody><tr><td>General purpose (M, T)</td><td>Cân bằng; T là burstable theo CPU credit</td><td>Web, app server; T cho tải thấp có đỉnh ngắn</td></tr>
+<tr><td>Compute optimized (C)</td><td>Tỷ lệ CPU cao</td><td>Batch tính toán, encoding, game server</td></tr>
+<tr><td>Memory optimized (R, X, High Memory)</td><td>RAM lớn</td><td>Database in-memory, SAP HANA, cache lớn</td></tr>
+<tr><td>Storage optimized (I, D, Im/Is)</td><td>Instance store NVMe tốc độ cao</td><td>NoSQL tự quản, data warehouse trên EC2</td></tr>
+<tr><td>Accelerated (P, G, Inf, Trn)</td><td>GPU, AWS Inferentia, Trainium</td><td>Training/inference ML, đồ họa</td></tr></tbody></table></div>
+<ul><li><strong>Graviton</strong> (ARM): price-performance tốt hơn cho nhiều workload; cần build ARM (multi-arch container image).</li>
+<li>Hậu tố: <code>n</code> mạng cao, <code>d</code> có instance store, <code>i</code> Intel, <code>a</code> AMD, <code>g</code> Graviton.</li>
+<li>Instance store mất dữ liệu khi stop/terminate: chỉ dùng cho cache, scratch, dữ liệu đã replicate.</li></ul>
+<h3>Placement group và mạng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Bố trí</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Cluster</td><td>Gần nhau trong một AZ</td><td>HPC, độ trễ thấp, throughput cao giữa node; rủi ro chung phần cứng.</td></tr>
+<tr><td>Spread</td><td>Mỗi instance trên rack riêng; tối đa 7 instance đang chạy mỗi AZ mỗi group</td><td>Ít instance quan trọng cần cô lập lỗi.</td></tr>
+<tr><td>Partition</td><td>Nhóm instance theo partition, mỗi partition rack riêng</td><td>Hệ phân tán lớn có nhận biết topology (HDFS, Cassandra, Kafka).</td></tr></tbody></table></div>
+<p>Elastic Fabric Adapter (EFA) cho HPC/ML cần MPI/NCCL độ trễ cực thấp; ENA cho enhanced networking. Băng thông mạng tùy instance size; traffic một flow ra ngoài placement group hoặc qua Internet có giới hạn thấp hơn tổng băng thông instance.</p>
+</div>
+</details>
+<details class="topic" data-track="Auto Scaling &amp; thiết kế elastic">
+<summary><span class="t-title">Auto Scaling &amp; thiết kế elastic</span></summary>
+<div class="body">
+<h3>Chính sách scaling</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Cách hoạt động</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>Target tracking</td><td>Giữ metric quanh giá trị đích (CPU 50%, request/target, backlog per instance)</td><td>Mặc định cho đa số trường hợp.</td></tr>
+<tr><td>Step scaling</td><td>Tăng/giảm theo mức vi phạm alarm</td><td>Cần phản ứng khác nhau theo độ lớn đỉnh.</td></tr>
+<tr><td>Scheduled</td><td>Theo lịch</td><td>Đỉnh biết trước (giờ mở bán, đầu tuần).</td></tr>
+<tr><td>Predictive</td><td>ML dự báo từ lịch sử, scale trước</td><td>Chu kỳ lặp lại hằng ngày/tuần, khởi động chậm.</td></tr></tbody></table></div>
+<h3>Tăng tốc và an toàn khi scale</h3>
+<ul><li><strong>Warm pool</strong>: giữ instance đã khởi tạo ở trạng thái stopped/hibernated để scale-out nhanh với ứng dụng khởi động lâu.</li>
+<li><strong>Lifecycle hook</strong>: chạy cấu hình trước khi InService hoặc drain/lưu log trước khi terminate.</li>
+<li><strong>Instance refresh</strong>: thay AMI/launch template theo đợt với minimum healthy percentage, checkpoint, auto rollback.</li>
+<li><strong>Mixed instances policy</strong>: nhiều instance type, kết hợp On-Demand và Spot; allocation strategy <code>price-capacity-optimized</code> cho Spot; capacity rebalancing.</li>
+<li>Health check ELB thay vì chỉ EC2 status để thay instance hỏng ở tầng ứng dụng; đặt instance warmup để metric không bị lệch.</li>
+<li>Scale theo metric phản ánh tải thật: với worker SQS, dùng backlog per instance thay cho CPU.</li></ul>
+<h3>Ngoài EC2</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Cơ chế</th></tr></thead><tbody><tr><td>ECS service</td><td>Application Auto Scaling (task count) + capacity provider (EC2/Fargate/Fargate Spot)</td></tr>
+<tr><td>EKS</td><td>Horizontal Pod Autoscaler + Karpenter hoặc Cluster Autoscaler; EKS Auto Mode để AWS quản lý node</td></tr>
+<tr><td>DynamoDB provisioned, Aurora Replica, Lambda provisioned concurrency</td><td>Application Auto Scaling</td></tr>
+<tr><td>Kinesis Data Streams</td><td>On-demand mode hoặc UpdateShardCount</td></tr></tbody></table></div>
+<h3>Nguyên tắc elastic</h3>
+<p>Ứng dụng stateless (session ở ElastiCache/DynamoDB), dữ liệu dùng chung ở S3/EFS, cấu hình qua Parameter Store/AppConfig; dùng hàng đợi để tách tầng nhận request với tầng xử lý, mỗi tầng scale độc lập.</p>
+</div>
+</details>
+<details class="topic" data-track="Hiệu năng storage">
+<summary><span class="t-title">Hiệu năng storage</span></summary>
+<div class="body">
+<h3>EBS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>gp3</td><td>Baseline 3.000 IOPS; cấu hình IOPS và throughput độc lập với dung lượng; tối đa 80.000 IOPS, 2.000 MiB/s, 64 TiB (nâng cấp 09/2025)</td><td>Mặc định cho hầu hết workload; rẻ hơn gp2.</td></tr>
+<tr><td>io2 Block Express</td><td>IOPS rất cao, độ trễ dưới mili giây, độ bền cao hơn, Multi-Attach</td><td>Database quan trọng cần IOPS ổn định vượt gp3.</td></tr>
+<tr><td>st1 / sc1 (HDD)</td><td>Throughput tuần tự, giá thấp</td><td>Big data, log tuần tự (st1); dữ liệu lạnh (sc1). Không làm boot volume.</td></tr></tbody></table></div>
+<p>Hiệu năng còn bị giới hạn bởi băng thông EBS của instance (EBS-optimized); RAID 0 nhiều volume để vượt giới hạn một volume. Volume tạo từ snapshot bị chậm lần đọc đầu → Fast Snapshot Restore khi cần hiệu năng ngay.</p>
+<h3>File storage</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Giao thức</th><th scope="col">Điểm mạnh</th></tr></thead><tbody><tr><td>EFS</td><td>NFS (Linux)</td><td>Elastic, đa AZ, throughput mode Elastic tự scale; storage class IA/Archive.</td></tr>
+<tr><td>FSx for Lustre</td><td>Lustre</td><td>HPC/ML, throughput hàng trăm GB/s, liên kết S3 (lazy load, export).</td></tr>
+<tr><td>FSx for Windows File Server</td><td>SMB, tích hợp AD</td><td>Ứng dụng Windows, DFS.</td></tr>
+<tr><td>FSx for NetApp ONTAP</td><td>NFS, SMB, iSCSI</td><td>Đa giao thức, snapshot/SnapMirror, migrate từ NetApp.</td></tr>
+<tr><td>FSx for OpenZFS</td><td>NFS</td><td>Độ trễ thấp, snapshot/clone, migrate từ ZFS.</td></tr></tbody></table></div>
+<h3>S3</h3>
+<ul><li>Tối thiểu 3.500 PUT/COPY/POST/DELETE và 5.500 GET/HEAD mỗi giây trên mỗi prefix; phân tán key theo nhiều prefix để scale song song.</li>
+<li>Multipart upload (khuyến nghị với object lớn), byte-range fetch để đọc song song.</li>
+<li>S3 Transfer Acceleration: upload từ xa qua edge location.</li>
+<li>S3 Express One Zone: directory bucket một AZ, độ trễ một chữ số mili giây cho dữ liệu truy cập liên tục (ML training, analytics); đặt compute cùng AZ.</li>
+<li>KMS có quota request: nhiều request SSE-KMS → bật S3 Bucket Key.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Edge: CloudFront, Global Accelerator &amp; vị trí hạ tầng">
+<summary><span class="t-title">Edge: CloudFront, Global Accelerator &amp; vị trí hạ tầng</span></summary>
+<div class="body">
+<h3>CloudFront vs Global Accelerator</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">CloudFront</th><th scope="col">Global Accelerator</th></tr></thead><tbody><tr><td>Tầng</td><td>HTTP/HTTPS (L7), có cache</td><td>TCP/UDP (L4), không cache</td></tr>
+<tr><td>Địa chỉ</td><td>Domain, IP thay đổi</td><td>2 static anycast IPv4 (có thể BYOIP)</td></tr>
+<tr><td>Tăng tốc</td><td>Cache nội dung tại edge, tối ưu kết nối tới origin</td><td>Đưa traffic vào backbone AWS tại edge gần nhất</td></tr>
+<tr><td>Failover</td><td>Origin group (failover origin khi lỗi theo status code)</td><td>Health check endpoint, chuyển Region trong vài giây</td></tr>
+<tr><td>Dùng khi</td><td>Website, API, video, nội dung tĩnh/động qua HTTP</td><td>Game, VoIP, IoT, MQTT, client cần IP cố định, multi-Region active-active không qua DNS</td></tr></tbody></table></div>
+<h3>CloudFront nâng cao</h3>
+<ul><li>Cache policy và origin request policy tách biệt: cache key càng ít thành phần, hit ratio càng cao.</li>
+<li><strong>Origin Shield</strong>: tầng cache tập trung giảm tải origin khi có nhiều edge.</li>
+<li><strong>CloudFront Functions</strong> (JavaScript nhẹ, chỉ viewer request/response: rewrite URL, header, redirect) vs <strong>Lambda@Edge</strong> (Node.js/Python, cả origin request/response, truy cập mạng, logic nặng hơn).</li>
+<li><strong>VPC origins</strong>: ALB/NLB/EC2 private làm origin, không cần public.</li>
+<li>Origin Access Control (OAC) cho S3; signed URL/cookie cho nội dung trả phí; field-level encryption; geo restriction.</li>
+<li>Kết hợp WAF và Shield Advanced tại edge (xem nhóm Mã hóa &amp; bảo vệ workload).</li></ul>
+<h3>Đưa compute gần người dùng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Thêm Region + Route 53 latency routing</td><td>Người dùng nhiều châu lục, cần cả compute và dữ liệu gần.</td></tr>
+<tr><td>Local Zones</td><td>Độ trễ một chữ số ms tới đô thị cụ thể (render, game, media).</td></tr>
+<tr><td>Wavelength</td><td>Ứng dụng cho thiết bị di động 5G trong mạng nhà mạng (không còn trong danh sách service SAP-C03).</td></tr>
+<tr><td>Outposts</td><td>Cần chạy AWS tại data center của mình (độ trễ tới hệ thống on-prem, data residency).</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Load balancing, đo lường &amp; tìm nút thắt">
+<summary><span class="t-title">Load balancing, đo lường &amp; tìm nút thắt</span></summary>
+<div class="body">
+<h3>ALB vs NLB vs GWLB</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">ALB</th><th scope="col">NLB</th><th scope="col">GWLB</th></tr></thead><tbody><tr><td>Tầng</td><td>L7 HTTP/HTTPS/gRPC</td><td>L4 TCP/UDP/TLS</td><td>L3, GENEVE tới appliance</td></tr>
+<tr><td>Định tuyến</td><td>Path, host, header, query; weighted target group</td><td>Theo port</td><td>Đưa traffic qua firewall</td></tr>
+<tr><td>IP tĩnh</td><td>Không (đặt sau NLB hoặc Global Accelerator)</td><td>Có, Elastic IP mỗi AZ</td><td>Không áp dụng</td></tr>
+<tr><td>Hiệu năng</td><td>Tự scale</td><td>Hàng triệu request/giây, độ trễ cực thấp, giữ IP nguồn</td><td>Scale appliance</td></tr>
+<tr><td>Tính năng</td><td>Xác thực OIDC/Cognito, WAF, Lambda target, mTLS</td><td>Endpoint service PrivateLink, TLS passthrough</td><td>Inspection tập trung</td></tr></tbody></table></div>
+<h3>Từ yêu cầu nghiệp vụ tới metric</h3>
+<ul><li>Định nghĩa SLI/SLO: p99 latency, error rate, throughput; theo dõi percentile thay vì trung bình.</li>
+<li>CloudWatch Application Signals: SLO và dashboard dịch vụ dựa trên trace (OpenTelemetry/ADOT, X-Ray).</li>
+<li>CloudWatch Synthetics (canary) đo trải nghiệm chủ động; CloudWatch RUM đo người dùng thật; Internet Monitor theo dõi chất lượng Internet tới người dùng.</li>
+<li>Compute Optimizer và Performance Insights/Database Insights để chỉ ra tài nguyên thiếu/thừa.</li></ul>
+<h3>Bản đồ nút thắt và cách xử lý</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Hướng xử lý</th></tr></thead><tbody><tr><td>Database đọc quá tải</td><td>Read replica, cache (ElastiCache/DAX), CloudFront cho nội dung có thể cache</td></tr>
+<tr><td>Database ghi quá tải</td><td>Buffer bằng SQS, batch ghi, tách access pattern sang DynamoDB, sharding (Aurora Limitless)</td></tr>
+<tr><td>Static/media chậm với người dùng xa</td><td>CloudFront + S3; Transfer Acceleration cho upload</td></tr>
+<tr><td>Ứng dụng TCP/UDP toàn cầu jitter cao</td><td>Global Accelerator</td></tr>
+<tr><td>Instance CPU cao lâu dài</td><td>Đổi family (C/Graviton), scale ngang, tối ưu code (profiling)</td></tr>
+<tr><td>HPC cần độ trễ giữa node thấp</td><td>Cluster placement group + EFA + FSx for Lustre</td></tr>
+<tr><td>Cold start Lambda ảnh hưởng p99</td><td>SnapStart / provisioned concurrency</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Game multiplayer UDP toàn cầu, client cần IP cố định, failover Region nhanh</td><td>Global Accelerator + NLB/EC2 ở nhiều Region</td><td>L4, anycast IP, failover vài giây. Bẫy: CloudFront chỉ HTTP(S).</td></tr>
+<tr><td>Website toàn cầu, nội dung tĩnh và API, giảm tải origin</td><td>CloudFront (Origin Shield, cache policy) + WAF</td><td>Cache tại edge. Bẫy: Global Accelerator không cache.</td></tr>
+<tr><td>Mô phỏng HPC cần độ trễ giữa node thấp nhất, đọc dữ liệu từ S3</td><td>Cluster placement group + EFA + FSx for Lustre liên kết S3</td><td>Hiệu năng mạng và file system song song. Bẫy: EFS cho HPC throughput cực cao.</td></tr>
+<tr><td>Ứng dụng khởi động 10 phút, đỉnh tải buổi sáng hằng ngày</td><td>Predictive scaling + warm pool (hoặc scheduled scaling)</td><td>Scale trước đỉnh. Bẫy: target tracking phản ứng sau khi tải đã tăng.</td></tr>
+<tr><td>Worker xử lý SQS, CPU thấp nhưng queue tồn đọng</td><td>Target tracking theo backlog per instance</td><td>Metric phản ánh tải thật. Bẫy: scale theo CPU.</td></tr>
+<tr><td>Kafka/Cassandra tự quản trên EC2 cần cô lập lỗi theo rack</td><td>Partition placement group</td><td>Topology-aware. Bẫy: spread group giới hạn 7 instance mỗi AZ.</td></tr>
+<tr><td>Database trên EC2 cần 40.000 IOPS, chi phí hợp lý</td><td>gp3 cấu hình IOPS (tối đa nay 80.000) trên instance EBS-optimized đủ băng thông</td><td>gp3 tách IOPS khỏi dung lượng. Bẫy: tăng dung lượng gp2 để có IOPS; chọn io2 khi chưa cần.</td></tr>
+<tr><td>Upload file lớn từ nhiều quốc gia vào một bucket chậm</td><td>S3 Transfer Acceleration + multipart upload</td><td>Vào backbone tại edge. Bẫy: CRR không tăng tốc upload.</td></tr>
+<tr><td>API nội bộ cần IP tĩnh để đối tác whitelist, phía sau là ALB</td><td>Global Accelerator trước ALB (hoặc NLB với ALB target)</td><td>ALB không có IP tĩnh. Bẫy: gán Elastic IP cho ALB (không thể).</td></tr>
+<tr><td>Rewrite URL và thêm security header ở edge, độ trễ thấp nhất, chi phí thấp</td><td>CloudFront Functions</td><td>Chạy viewer event, rất nhẹ. Bẫy: Lambda@Edge khi không cần origin event hay network call.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-performance" class="exam-tips"><h3 id="exam-tips-performance">Tóm tắt</h3><div class="body">
+<ul><li>Chọn family theo tài nguyên giới hạn (C/M/R/I/P-G-Inf-Trn); Graviton cho price-performance; instance store chỉ cho dữ liệu tạm.</li>
+<li>Placement: cluster (HPC), spread (tối đa 7/AZ), partition (hệ phân tán lớn); EFA cho MPI/ML.</li>
+<li>Auto Scaling: target tracking mặc định, predictive cho chu kỳ, warm pool cho khởi động chậm, mixed instances + Spot.</li>
+<li>EBS gp3 (đến 80.000 IOPS, 2.000 MiB/s), io2 Block Express; FSx for Lustre cho HPC; S3 3.500/5.500 request/giây mỗi prefix, Express One Zone.</li>
+<li>CloudFront (L7, cache, Functions vs Lambda@Edge, VPC origins) vs Global Accelerator (L4, static anycast IP, failover nhanh).</li>
+<li>Đo bằng percentile/SLO (Application Signals, Synthetics, RUM) rồi xử lý nút thắt bằng cache, replica, buffer, scale ngang.</li></ul>
+</div></aside>

@@ -1,0 +1,153 @@
+<details class="topic" data-track="Mã hóa dữ liệu at rest: KMS, CloudHSM">
+<summary><span class="t-title">Mã hóa dữ liệu at rest: KMS, CloudHSM</span></summary>
+<div class="body">
+<h3>Loại key trong KMS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ai quản lý key policy</th><th scope="col">Rotation</th><th scope="col">Cross-account</th></tr></thead><tbody><tr><td>Customer managed key</td><td>Khách hàng</td><td>Tùy chọn tự động (chu kỳ cấu hình 90–2.560 ngày, mặc định 1 năm) và on-demand</td><td>Có (key policy + IAM)</td></tr>
+<tr><td>AWS managed key (<code>aws/service</code>)</td><td>AWS</td><td>Tự động hằng năm</td><td>Không</td></tr>
+<tr><td>AWS owned key</td><td>AWS, không hiển thị</td><td>AWS</td><td>Không kiểm soát</td></tr></tbody></table></div>
+<ul><li>Key policy là nguồn quyền chính; IAM policy chỉ có hiệu lực nếu key policy cho phép account dùng IAM. <strong>Grant</strong> cấp quyền tạm thời, chi tiết cho service (EBS, RDS).</li>
+<li><strong>Envelope encryption</strong>: data key mã hóa dữ liệu, KMS key mã hóa data key; dữ liệu lớn không gửi lên KMS.</li>
+<li>KMS có quota request mỗi giây: S3 SSE-KMS khối lượng lớn → bật <strong>S3 Bucket Key</strong>; client-side dùng data key caching.</li>
+<li><strong>Multi-Region key</strong>: cùng key ID và key material ở nhiều Region, giải mã ở Region khác không cần gọi cross-Region (DR, global table, dữ liệu replicate).</li>
+<li>Condition <code>kms:ViaService</code>, <code>kms:EncryptionContext</code> để giới hạn key chỉ dùng qua service/ngữ cảnh nhất định.</li>
+<li>Xóa key có thời gian chờ 7–30 ngày; nên disable trước để kiểm tra ảnh hưởng.</li></ul>
+<h3>Yêu cầu kiểm soát key cao hơn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>KMS với key material do AWS sinh</td><td>HSM do AWS quản lý (FIPS 140-3), tích hợp sâu với service</td><td>Mặc định cho hầu hết yêu cầu.</td></tr>
+<tr><td>Imported key material (BYOK)</td><td>Bạn sinh key, import vào KMS, có thể đặt hết hạn/xóa ngay</td><td>Yêu cầu tự sinh key hoặc khả năng hủy key tức thì.</td></tr>
+<tr><td>Custom key store với CloudHSM</td><td>Key nằm trong cluster CloudHSM của bạn, dùng qua API KMS</td><td>Cần HSM single-tenant nhưng vẫn muốn tích hợp service AWS.</td></tr>
+<tr><td>External key store (XKS)</td><td>Key nằm ở HSM ngoài AWS, KMS gọi ra ngoài</td><td>Quy định bắt buộc key nằm ngoài AWS; đánh đổi độ trễ và phụ thuộc sẵn sàng.</td></tr>
+<tr><td>AWS CloudHSM trực tiếp</td><td>HSM single-tenant, bạn quản lý user/key; API chuẩn PKCS#11, JCE, CNG</td><td>Ứng dụng cần HSM trực tiếp (TDE Oracle, SSL offload, ký số).</td></tr></tbody></table></div>
+<h3>Mã hóa theo service</h3>
+<ul><li>S3: SSE-S3 (mặc định cho object mới), SSE-KMS, DSSE-KMS (hai lớp), SSE-C (khách hàng cung cấp key mỗi request); bucket policy deny <code>PutObject</code> không đúng loại mã hóa.</li>
+<li>EBS: bật encryption by default theo Region; snapshot của volume mã hóa cũng được mã hóa; chia sẻ snapshot cross-account cần customer managed key.</li>
+<li>RDS/Aurora: chỉ bật lúc tạo; mã hóa database có sẵn qua snapshot → copy có mã hóa → restore.</li>
+<li>DynamoDB luôn mã hóa at rest; chọn AWS owned, AWS managed hoặc customer managed key.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Mã hóa in transit &amp; quản lý certificate">
+<summary><span class="t-title">Mã hóa in transit &amp; quản lý certificate</span></summary>
+<div class="body">
+<h3>AWS Certificate Manager (ACM) và Private CA</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>TLS công khai cho ALB, CloudFront, API Gateway</td><td>ACM public certificate</td><td>Tự gia hạn (DNS validation khuyến nghị); certificate là tài nguyên theo Region; CloudFront cần certificate ở us-east-1.</td></tr>
+<tr><td>Certificate public cho server tự quản (EC2, on-prem)</td><td>ACM exportable public certificate (tính phí) hoặc tự quản</td><td>Certificate ACM thông thường không export private key.</td></tr>
+<tr><td>Certificate nội bộ (mTLS service-to-service, thiết bị IoT)</td><td>AWS Private CA</td><td>Phân cấp root/subordinate CA, chia sẻ qua RAM; certificate có thể export để cài lên workload.</td></tr>
+<tr><td>Chứng chỉ bên thứ ba</td><td>Import vào ACM</td><td>Không tự gia hạn; theo dõi hết hạn bằng ACM/EventBridge.</td></tr></tbody></table></div>
+<h3>Ép TLS ở các lớp</h3>
+<ul><li>S3/SQS/SNS: resource policy deny khi <code>aws:SecureTransport</code> = false (có thể áp đồng loạt bằng RCP).</li>
+<li>ELB: security policy TLS tối thiểu; mTLS trên ALB (verify với trust store); NLB TLS listener hoặc passthrough.</li>
+<li>Database: bắt buộc SSL (parameter như <code>rds.force_ssl</code>), dùng CA bundle của RDS.</li>
+<li>Trong VPC giữa service: VPC Lattice với auth policy, ECS Service Connect TLS, hoặc mTLS bằng Private CA.</li>
+<li>Kết nối hybrid: IPsec VPN, MACsec trên Direct Connect (xem nhóm Mạng hybrid).</li>
+<li>Post-quantum: KMS, ACM và một số endpoint AWS hỗ trợ trao đổi khóa lai ML-KEM trong TLS; KMS hỗ trợ khóa ký ML-DSA.</li></ul>
+<h3>Chiến lược post-quantum cryptography</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rủi ro</th><th scope="col">Hướng xử lý trên AWS</th></tr></thead><tbody><tr><td>"Harvest now, decrypt later": kẻ tấn công ghi lại traffic hôm nay, giải mã khi có máy tính lượng tử</td><td>Ưu tiên bảo vệ <strong>key exchange</strong> của dữ liệu cần bí mật lâu dài: TLS lai (classical + ML-KEM) tới endpoint AWS hỗ trợ, dùng SDK/thư viện TLS có hỗ trợ; TLS 1.3 là nền tảng cho key exchange lai.</td></tr>
+<tr><td>Chữ ký số cần có giá trị nhiều năm (firmware, tài liệu pháp lý, code)</td><td>KMS asymmetric key ML-DSA (key spec ML_DSA_44/65/87, usage SIGN_VERIFY); AWS Private CA phát hành certificate ML-DSA cho code signing/PKI nội bộ.</td></tr>
+<tr><td>Dữ liệu at rest mã hóa đối xứng</td><td>AES-256 (KMS symmetric key) được xem là vẫn đủ mạnh trước máy tính lượng tử; không cần đổi thuật toán, tập trung vào lớp trao đổi khóa và chữ ký.</td></tr></tbody></table></div>
+<ul><li>Bước thực hiện: kiểm kê nơi dùng mật mã bất đối xứng (TLS, VPN, chữ ký, PKI), phân loại theo thời gian cần bảo mật, thiết kế <strong>crypto agility</strong> (thuật toán cấu hình được, không hard-code), chạy song song classical và post-quantum trong giai đoạn chuyển tiếp.</li>
+<li>Ép dùng thuật toán đã duyệt: SCP/IAM với condition key của KMS về key spec khi tạo key.</li>
+<li>Lưu ý kích thước: chữ ký ML-DSA lớn hơn nhiều so với ECDSA (hàng nghìn byte so với vài chục byte), ảnh hưởng header, token, giới hạn payload.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Quản lý secret &amp; credential">
+<summary><span class="t-title">Quản lý secret &amp; credential</span></summary>
+<div class="body">
+<h3>Secrets Manager vs Parameter Store</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Secrets Manager</th><th scope="col">SSM Parameter Store</th></tr></thead><tbody><tr><td>Mục đích</td><td>Secret cần vòng đời: password DB, API key</td><td>Cấu hình và secret đơn giản</td></tr>
+<tr><td>Rotation tự động</td><td>Có (Lambda rotation; managed rotation cho RDS, Aurora, Redshift, DocumentDB...)</td><td>Không có sẵn (tự xây bằng EventBridge + Lambda)</td></tr>
+<tr><td>Replication cross-Region</td><td>Có (replica secret cho DR)</td><td>Không</td></tr>
+<tr><td>Cross-account</td><td>Resource policy + customer managed KMS key</td><td>Advanced parameter chia sẻ qua RAM</td></tr>
+<tr><td>Kích thước</td><td>Đến 64 KB</td><td>Standard 4 KB, Advanced 8 KB</td></tr>
+<tr><td>Chi phí</td><td>Theo secret/tháng + API call</td><td>Standard miễn phí; Advanced tính phí</td></tr></tbody></table></div>
+<h3>Mẫu sử dụng an toàn</h3>
+<ul><li>Không hard-code secret trong code, AMI, biến môi trường dạng plaintext; ECS task definition tham chiếu secret ARN; Lambda dùng extension cache để giảm call.</li>
+<li>RDS: <code>ManageMasterUserPassword</code> để Secrets Manager tạo và xoay mật khẩu master.</li>
+<li>Thay secret dài hạn bằng credential tạm thời khi có thể: IAM role, IAM database authentication, Roles Anywhere cho on-prem.</li>
+<li>Phát hiện access key bị lộ: GuardDuty finding, AWS Health thông báo key bị public; phản ứng: vô hiệu hóa key, kiểm tra CloudTrail, xoay mọi credential liên quan.</li>
+<li>Ép dùng IMDSv2 trên EC2 (declarative policy hoặc SCP condition <code>ec2:MetadataHttpTokens</code>) chống đánh cắp credential qua SSRF.</li></ul>
+<h3>Kiểm toán least privilege</h3>
+<div class="flow flow-h"><span class="node">IAM Access Analyzer unused access</span>
+<span class="arrow">→</span>
+<span class="node">Last accessed (service/action)</span>
+<span class="arrow">→</span>
+<span class="node">Policy generation từ CloudTrail</span>
+<span class="arrow">→</span>
+<span class="node">Permissions boundary / SCP giới hạn trần</span></div>
+</div>
+</details>
+<details class="topic" data-track="Bảo vệ ứng dụng web &amp; DDoS">
+<summary><span class="t-title">Bảo vệ ứng dụng web &amp; DDoS</span></summary>
+<div class="body">
+<h3>AWS WAF</h3>
+<ul><li>Gắn với CloudFront, ALB, API Gateway REST, AppSync, Cognito user pool, Verified Access (và một số service khác).</li>
+<li>Rule: AWS Managed Rules (core rule set, SQLi, known bad inputs, IP reputation), rate-based rule, geo match, regex, label; Bot Control; Fraud Control (account takeover, account creation fraud).</li>
+<li>Logging tới CloudWatch Logs, S3 hoặc Firehose; chạy rule ở chế độ Count trước khi Block.</li>
+<li>AWS WAF Classic đã đến lịch ngừng hoàn toàn (10/2026); dùng WAF (v2).</li></ul>
+<h3>Shield Standard vs Shield Advanced</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Shield Standard</th><th scope="col">Shield Advanced</th></tr></thead><tbody><tr><td>Chi phí</td><td>Miễn phí, tự động</td><td>Phí thuê bao hằng tháng (theo Organization) + data transfer</td></tr>
+<tr><td>Bảo vệ</td><td>L3/L4 phổ biến</td><td>L3/L4/L7 nâng cao, phát hiện theo health check, tự động giảm thiểu L7 bằng WAF</td></tr>
+<tr><td>Hỗ trợ</td><td>Không</td><td>Shield Response Team (cần gói Support phù hợp), proactive engagement</td></tr>
+<tr><td>Bảo vệ chi phí</td><td>Không</td><td>Credit cho chi phí scale do tấn công DDoS</td></tr>
+<tr><td>Tài nguyên</td><td>Mọi khách hàng</td><td>CloudFront, Route 53, Global Accelerator, ELB, Elastic IP</td></tr></tbody></table></div>
+<h3>Kiến trúc chống DDoS</h3>
+<pre class="flow-diagram"><code class="language-text">Route 53 (Shield) → CloudFront + WAF (rate-based, managed rules, Shield Advanced)
+                    → ALB (private qua VPC origin hoặc SG chỉ cho CloudFront prefix list)
+                      → Auto Scaling group đa AZ
+Giảm bề mặt tấn công: không public IP cho backend, origin chỉ nhận từ CloudFront,
+hấp thụ bằng edge và scale; API dùng throttling + usage plan.</code></pre>
+<h3>AWS Firewall Manager</h3>
+<p>Áp tập trung WAF rule, Shield Advanced, Security Group policy (audit/khắc phục SG mở rộng), Network Firewall, Route 53 Resolver DNS Firewall, chính sách third-party firewall cho mọi account trong Organization, kể cả account mới. Yêu cầu Organizations, admin account được chỉ định, AWS Config bật.</p>
+</div>
+</details>
+<details class="topic" data-track="Phát hiện mối đe dọa, lỗ hổng &amp; phản ứng tự động">
+<summary><span class="t-title">Phát hiện mối đe dọa, lỗ hổng &amp; phản ứng tự động</span></summary>
+<div class="body">
+<h3>Ai phát hiện gì</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Phát hiện</th><th scope="col">Không làm</th></tr></thead><tbody><tr><td>GuardDuty</td><td>Hành vi độc hại: credential bị dùng bất thường, crypto mining, liên lạc C2, truy cập S3 bất thường, malware trên EBS/S3, runtime EKS/ECS/EC2; Extended Threat Detection ghép chuỗi tấn công</td><td>Không quét lỗ hổng phần mềm</td></tr>
+<tr><td>Amazon Inspector</td><td>CVE và network reachability của EC2, image ECR, Lambda; quét code</td><td>Không phát hiện hành vi đang tấn công</td></tr>
+<tr><td>Amazon Macie</td><td>PII/dữ liệu nhạy cảm trong S3, bucket public/không mã hóa</td><td>Chỉ S3</td></tr>
+<tr><td>Security Hub CSPM</td><td>Kiểm tra cấu hình theo standard, gom finding</td><td>Không tự phát hiện mối đe dọa runtime</td></tr>
+<tr><td>Amazon Detective</td><td>Điều tra nguyên nhân, phạm vi từ finding</td><td>Không cảnh báo chủ động</td></tr>
+<tr><td>AWS Config</td><td>Lịch sử cấu hình, rule tuân thủ</td><td>Không phân tích log hành vi</td></tr></tbody></table></div>
+<h3>Phản ứng tự động với instance bị xâm nhập</h3>
+<div class="flow"><div class="node">GuardDuty finding (EC2 liên lạc C2)</div>
+<div class="arrow">↓ EventBridge</div>
+<div class="node">Step Functions / SSM Automation</div>
+<div class="arrow">↓</div>
+<div class="node">Đổi SG cô lập (không inbound/outbound), tách khỏi ASG/ELB, bật termination protection</div>
+<div class="arrow">↓</div>
+<div class="node">Snapshot EBS, thu memory/log cho forensic, gắn tag sự cố</div>
+<div class="arrow">↓</div>
+<div class="node">Thông báo SOC, điều tra bằng Detective; thay instance sạch từ AMI chuẩn</div></div>
+<ul><li>Không terminate ngay instance bị nghi ngờ: mất bằng chứng forensic.</li>
+<li>Lưu ý connection tracking: đổi SG không cắt kết nối đang được track; NACL có thể dùng để chặn ngay ở mức subnet.</li>
+<li>Credential bị lộ: vô hiệu hóa access key, revoke session của role (policy deny theo <code>aws:TokenIssueTime</code>), xoay secret.</li></ul>
+<h3>Patch và lỗ hổng</h3>
+<p>Inspector phát hiện → Security Hub ưu tiên → Systems Manager Patch Manager vá theo maintenance window; với container, rebuild image từ base mới và redeploy (immutable) thay vì patch trong container đang chạy; golden AMI pipeline (EC2 Image Builder) cập nhật định kỳ.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>S3 SSE-KMS bị throttle ở KMS khi ghi hàng triệu object</td><td>Bật S3 Bucket Key</td><td>Giảm số request tới KMS. Bẫy: xin tăng quota KMS là phương án đầu tiên, hoặc đổi sang SSE-S3 khi yêu cầu customer managed key.</td></tr>
+<tr><td>Dữ liệu replicate sang Region DR cần giải mã ngay ở đó với cùng key</td><td>KMS multi-Region key</td><td>Cùng key material, không gọi cross-Region. Bẫy: tạo key riêng mỗi Region phải re-encrypt.</td></tr>
+<tr><td>Quy định yêu cầu HSM single-tenant nhưng vẫn dùng SSE-KMS cho S3/EBS</td><td>KMS custom key store với CloudHSM</td><td>Tích hợp service + HSM riêng. Bẫy: CloudHSM trực tiếp không tích hợp SSE của service.</td></tr>
+<tr><td>Key phải nằm ngoài AWS trong HSM của doanh nghiệp</td><td>KMS External Key Store (XKS)</td><td>Key không rời hệ thống của khách hàng. Bẫy: imported key material vẫn nằm trong KMS.</td></tr>
+<tr><td>Mật khẩu RDS phải xoay mỗi 30 ngày, ứng dụng không gián đoạn</td><td>Secrets Manager rotation (managed rotation / ManageMasterUserPassword), ứng dụng đọc secret lúc kết nối</td><td>Rotation tích hợp. Bẫy: Parameter Store không có rotation sẵn.</td></tr>
+<tr><td>Website bị bot đăng nhập dò mật khẩu</td><td>WAF Fraud Control (account takeover prevention) + rate-based rule</td><td>Chuyên cho credential stuffing. Bẫy: Shield chỉ chống DDoS, Security Group không lọc L7.</td></tr>
+<tr><td>Cần đội ứng cứu DDoS 24/7 và hoàn chi phí scale khi bị tấn công</td><td>Shield Advanced</td><td>SRT + cost protection. Bẫy: Shield Standard không có hai quyền lợi này.</td></tr>
+<tr><td>Áp WAF rule chung cho mọi ALB/CloudFront của 200 account, kể cả account mới</td><td>AWS Firewall Manager WAF policy</td><td>Tự áp và khắc phục. Bẫy: StackSets tạo web ACL không quản lý được việc gắn vào resource mới.</td></tr>
+<tr><td>Phát hiện instance đào tiền ảo và tự cô lập</td><td>GuardDuty → EventBridge → Lambda/SSM Automation đổi SG, snapshot</td><td>Phát hiện hành vi + phản ứng tự động. Bẫy: Inspector chỉ quét lỗ hổng; terminate ngay làm mất bằng chứng.</td></tr>
+<tr><td>Tìm PII trong hàng nghìn bucket</td><td>Amazon Macie (automated sensitive data discovery)</td><td>Chuyên dữ liệu nhạy cảm S3. Bẫy: GuardDuty S3 Protection phát hiện truy cập bất thường, không phân loại dữ liệu.</td></tr>
+<tr><td>Ứng dụng trên EC2 bị SSRF lấy credential từ metadata</td><td>Ép IMDSv2 (declarative policy / launch template), giới hạn hop limit</td><td>IMDSv2 cần token PUT. Bẫy: chỉ sửa Security Group.</td></tr>
+<tr><td>Tài liệu ký số phải xác minh được sau 15 năm, lo ngại máy tính lượng tử</td><td>KMS asymmetric key ML-DSA (SIGN_VERIFY), có thể kết hợp Private CA certificate ML-DSA</td><td>Chữ ký post-quantum do KMS quản lý khóa. Bẫy: tăng độ dài khóa RSA/ECDSA (vẫn không kháng lượng tử).</td></tr>
+<tr><td>Dữ liệu truyền tới AWS phải giữ bí mật hàng chục năm, lo "harvest now, decrypt later"</td><td>TLS lai với ML-KEM tới endpoint AWS hỗ trợ (SDK/thư viện TLS tương thích)</td><td>Bảo vệ key exchange. Bẫy: đổi thuật toán mã hóa at rest AES-256 (vốn không phải điểm yếu chính).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-security-improvement" class="exam-tips"><h3 id="exam-tips-security-improvement">Tóm tắt</h3><div class="body">
+<ul><li>KMS: customer managed key cho kiểm soát và cross-account; key policy là trung tâm; multi-Region key cho DR; S3 Bucket Key giảm request. Kiểm soát cao hơn: imported material, CloudHSM key store, XKS, CloudHSM trực tiếp.</li>
+<li>In transit: ACM (CloudFront cần us-east-1), Private CA cho mTLS nội bộ, <code>aws:SecureTransport</code>, MACsec/VPN cho hybrid.</li>
+<li>Secret: Secrets Manager (rotation, replication) vs Parameter Store (rẻ, đơn giản); ưu tiên credential tạm thời; IMDSv2.</li>
+<li>Web: WAF (managed rules, rate-based, Bot/Fraud Control), Shield Advanced (SRT, cost protection), Firewall Manager áp toàn tổ chức.</li>
+<li>Phát hiện: GuardDuty (hành vi), Inspector (lỗ hổng), Macie (PII S3), Security Hub (posture), Detective (điều tra) → EventBridge → tự động cô lập, giữ bằng chứng.</li>
+<li>Post-quantum: ML-KEM (key exchange lai trong TLS) chống harvest-now-decrypt-later; ML-DSA trong KMS/Private CA cho chữ ký dài hạn; AES-256 at rest vẫn ổn; thiết kế crypto agility.</li></ul>
+</div></aside>

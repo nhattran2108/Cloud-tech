@@ -1,0 +1,249 @@
+<details class="topic" data-track="Amazon RDS fundamentals &amp; operations">
+<summary><span class="t-title">Amazon RDS fundamentals &amp; operations</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon RDS (Relational Database Service) là dịch vụ Managed Relational Database, hỗ trợ MySQL, PostgreSQL, MariaDB, Oracle, SQL Server và Db2.</p>
+<ul><li>AWS quản lý: Provisioning, OS, Patching, Backup và các tính năng HA được cấu hình.</li>
+<li>Người dùng quản lý: Schema, Query, Index, Database User, Capacity và quyền truy cập.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Application → Database Endpoint → RDS
+                                   ├── Database Engine
+                                   ├── Storage
+                                   └── Backup</code></pre>
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>DB Instance Class</td><td>Xác định CPU và RAM.</td></tr>
+<tr><td>DB Subnet Group</td><td>Xác định các subnet triển khai Database.</td></tr>
+<tr><td>Parameter Group</td><td>Cấu hình tham số Database Engine, ví dụ rds.force_ssl.</td></tr>
+<tr><td>Option Group</td><td>Bổ sung tính năng cho Engine được hỗ trợ.</td></tr>
+<tr><td>Private DB Endpoint</td><td>DNS hostname kết nối Database qua Private IP, không phải VPC Endpoint.</td></tr>
+<tr><td>Maintenance Window</td><td>Khoảng thời gian thực hiện bảo trì.</td></tr></tbody></table></div>
+<h3>RDS Storage</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>gp2</td><td>SSD, IOPS phụ thuộc dung lượng.</td></tr>
+<tr><td>gp3</td><td>SSD, hỗ trợ cấu hình IOPS và Throughput riêng.</td></tr>
+<tr><td>io1/io2</td><td>Provisioned IOPS, phù hợp Database hiệu năng cao.</td></tr></tbody></table></div>
+<p>Storage Auto Scaling: Tự động tăng Storage khi đáp ứng các điều kiện:</p>
+<ul><li>Dung lượng trống dưới 10% trong ít nhất 5 phút.</li>
+<li>Đã qua ít nhất 6 giờ kể từ lần thay đổi Storage hoặc hoàn tất Storage Optimization, lấy mốc muộn hơn.</li>
+<li>Không vượt Maximum Storage đã cấu hình.</li></ul>
+<p>Không tự giảm Storage hoặc tăng CPU/RAM.</p>
+<h3>RDS Monitoring</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>CloudWatch Metrics</td><td>Thu thập metrics mặc định mỗi 1 phút.</td></tr>
+<tr><td>Enhanced Monitoring</td><td>Thu thập OS/Process Metrics bằng Agent, nhanh nhất mỗi 1 giây, gửi về CloudWatch Logs.</td></tr></tbody></table></div>
+<p>Enhanced Monitoring cần IAM Monitoring Role.</p>
+<h3>RDS vs RDS Custom vs EC2</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>RDS</td><td>Managed Database, không truy cập trực tiếp OS.</td></tr>
+<tr><td>RDS Custom</td><td>Managed Database cho Oracle/SQL Server, cho phép tùy chỉnh sâu OS và Database.</td></tr>
+<tr><td>Database trên EC2</td><td>Toàn quyền kiểm soát nhưng phải tự quản lý Backup, Patching và HA.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="RDS Multi-AZ &amp; Read Replicas">
+<summary><span class="t-title">RDS Multi-AZ &amp; Read Replicas</span></summary>
+<div class="body">
+<h3>Multi-AZ DB Instance</h3>
+<p>Sử dụng Standby Instance ở AZ khác để tăng High Availability và tự động Failover.</p>
+<div class="flow"><div class="node">Application → DB Endpoint → Primary (AZ A)</div>
+<div class="arrow">↓ Synchronous</div>
+<div class="node">Standby (AZ B)</div></div>
+<p>Standby không phục vụ truy vấn đọc. Khi Primary lỗi, RDS tự chuyển sang Standby mà không cần đổi Endpoint trong ứng dụng, nhưng ứng dụng cần kết nối lại.</p>
+<h3>Multi-AZ DB Cluster</h3>
+<p>Gồm một Writer và hai Reader trên ba AZ, hỗ trợ cả HA và Read Scaling.</p>
+<pre class="flow-diagram"><code class="language-text">Application
+├── Writer Endpoint → Writer (AZ A)
+└── Reader Endpoint
+    ├── Reader (AZ B)
+    └── Reader (AZ C)</code></pre>
+<p>Sử dụng Semisynchronous Replication. Khi Writer lỗi, một Reader được tự động Promote thành Writer.</p>
+<h3>Read Replica</h3>
+<p>Tạo bản sao Database để giảm tải truy vấn đọc trên Primary.</p>
+<pre class="flow-diagram"><code class="language-text">Application
+├── Write → Primary
+│              ↓ Asynchronous Replication
+└── Read  → Read Replica</code></pre>
+<p>Read Replica có Endpoint riêng, có thể triển khai Cross-Region tùy Engine. Do sao chép bất đồng bộ, dữ liệu có thể bị trễ (Replication Lag).</p>
+<p>Có thể Promote Replica thành Database độc lập để phục vụ DR.</p>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Multi-AZ Instance</th><th scope="col">Multi-AZ Cluster</th><th scope="col">Read Replica</th></tr></thead><tbody><tr><td>Mục đích</td><td>HA</td><td>HA + Read Scaling</td><td>Read Scaling</td></tr>
+<tr><td>Replication</td><td>Synchronous</td><td>Semisynchronous</td><td>Asynchronous</td></tr>
+<tr><td>Phục vụ đọc</td><td>Standby không đọc</td><td>Có 2 Reader</td><td>Có</td></tr>
+<tr><td>Failover</td><td>Automatic</td><td>Automatic</td><td>Manual Promotion</td></tr>
+<tr><td>Cross-Region</td><td>Không</td><td>Không</td><td>Có, tùy Engine</td></tr></tbody></table></div>
+<h3>RTO &amp; RPO</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiến trúc</th><th scope="col">RTO tham khảo</th><th scope="col">RPO tham khảo</th></tr></thead><tbody><tr><td>RDS Read Replica</td><td>Vài phút trở lên</td><td>Phụ thuộc Lag</td></tr>
+<tr><td>Multi-AZ Instance</td><td>60–120 giây</td><td>Gần 0</td></tr>
+<tr><td>Multi-AZ Cluster</td><td>Dưới 35 giây</td><td>Gần 0</td></tr>
+<tr><td>Aurora Cluster có Replica</td><td>Thường dưới 30 giây</td><td>Gần 0</td></tr>
+<tr><td>Aurora Global Database</td><td>Thường dưới 1 phút</td><td>Thường dưới 1 giây</td></tr></tbody></table></div>
+<p>Các mốc trên mang tính tham khảo, không phải SLA đảm bảo cho mọi sự cố.</p>
+<p>Multi-AZ bảo vệ tính sẵn sàng; Read Replica mở rộng khả năng đọc; Backup bảo vệ khả năng khôi phục dữ liệu cũ.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Aurora architecture &amp; scaling">
+<summary><span class="t-title">Amazon Aurora architecture &amp; scaling</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Aurora là Managed Relational Database tương thích MySQL/PostgreSQL, có kiến trúc tách biệt Compute và Storage.</p>
+<pre class="flow-diagram"><code class="language-text">Application
+├── Writer Endpoint → Writer
+└── Reader Endpoint → Reader 1, Reader 2...
+                          ↓
+               Shared Distributed Storage
+                 ├── AZ A: 2 bản sao
+                 ├── AZ B: 2 bản sao
+                 └── AZ C: 2 bản sao</code></pre>
+<ul><li>Một Writer, tối đa 15 Aurora Replicas.</li>
+<li>Storage tự động mở rộng và lưu 6 bản sao trên 3 AZ.</li>
+<li>Quorum: 4/6 cho Write, 3/6 cho Read.</li>
+<li>Khi Writer lỗi, Aurora có thể Promote Reader thành Writer.</li></ul>
+<p>6 bản sao Storage không đồng nghĩa với 6 Database Instance.</p>
+<h3>Aurora Endpoints</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Endpoint</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Writer Endpoint</td><td>Kết nối Writer hiện tại, hỗ trợ đọc/ghi.</td></tr>
+<tr><td>Reader Endpoint</td><td>Phân phối kết nối đọc đến các Reader.</td></tr>
+<tr><td>Instance Endpoint</td><td>Kết nối một Database Instance cụ thể.</td></tr>
+<tr><td>Custom Endpoint</td><td>Kết nối một nhóm Instance được lựa chọn, ví dụ nhóm chạy Reporting.</td></tr></tbody></table></div>
+<p>Reader Endpoint cân bằng ở cấp Connection, không phải từng SQL Query. Nếu không có Reader, nó có thể trỏ đến Writer.</p>
+<h3>Aurora Scaling</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Storage Scaling</td><td>Tự động tăng dung lượng lưu trữ.</td></tr>
+<tr><td>Aurora Auto Scaling</td><td>Tăng/giảm số lượng Reader.</td></tr>
+<tr><td>Aurora Serverless v2</td><td>Tăng/giảm Compute Capacity của từng Instance.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Aurora Serverless, Global &amp; advanced capabilities">
+<summary><span class="t-title">Aurora Serverless, Global &amp; advanced capabilities</span></summary>
+<div class="body">
+<h3>Aurora Serverless v2</h3>
+<p>Tự động điều chỉnh Compute Capacity theo workload trong giới hạn ACU (Aurora Capacity Unit) được cấu hình.</p>
+<pre class="flow-diagram"><code class="language-text">Traffic tăng → ACU tăng
+Traffic giảm → ACU giảm</code></pre>
+<p>Hỗ trợ Auto-pause khi không hoạt động nếu Engine Version và cấu hình đáp ứng điều kiện.</p>
+<p>Dùng khi: Workload biến động, Flash Sale, ứng dụng khó dự đoán tải.</p>
+<h3>Aurora Global Database</h3>
+<p>Sao chép dữ liệu từ Primary Region sang Secondary Regions để giảm độ trễ đọc toàn cầu và hỗ trợ Disaster Recovery.</p>
+<pre class="flow-diagram"><code class="language-text">Primary Region (Singapore)
+├── Writer + Readers
+│
+└── Asynchronous Replication
+        ├── Secondary Region (Tokyo)
+        └── Secondary Region (US)</code></pre>
+<p>Secondary Region có thể được Promote thành Primary khi Region chính gặp sự cố. Do replication bất đồng bộ, dữ liệu chưa được sao chép có thể bị mất.</p>
+<p>Multi-AZ chịu lỗi trong một Region; Global Database hỗ trợ chịu lỗi cấp Region.</p>
+<h3>Các tính năng nâng cao</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Database Cloning</td><td>Tạo Database thử nghiệm nhanh bằng Copy-on-Write, chỉ lưu riêng dữ liệu thay đổi.</td></tr>
+<tr><td>Babelfish</td><td>Giúp ứng dụng SQL Server migrate sang Aurora PostgreSQL với ít thay đổi code hơn.</td></tr>
+<tr><td>Aurora Machine Learning</td><td>Tích hợp SageMaker/Comprehend để sử dụng kết quả ML trong Database.</td></tr></tbody></table></div>
+<h3>Aurora Standard vs I/O-Optimized</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard</th><th scope="col">I/O-Optimized</th></tr></thead><tbody><tr><td>Compute/Storage</td><td>Chi phí thấp hơn</td><td>Chi phí cao hơn</td></tr>
+<tr><td>I/O Request</td><td>Tính phí</td><td>Không tính phí riêng</td></tr>
+<tr><td>Dùng khi</td><td>I/O thông thường</td><td>Workload có I/O lớn</td></tr></tbody></table></div>
+<p>Cân nhắc I/O-Optimized khi chi phí I/O vượt khoảng 25% tổng chi phí Aurora.</p>
+</div>
+</details>
+<details class="topic" data-track="RDS/Aurora backup, restore, security &amp; RDS Proxy">
+<summary><span class="t-title">RDS/Aurora backup, restore, security &amp; RDS Proxy</span></summary>
+<div class="body">
+<h3>Backup &amp; Restore</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Automated Backup</td><td>Tự động Backup và lưu Transaction Logs.</td></tr>
+<tr><td>Point-in-Time Recovery (PITR)</td><td>Khôi phục Database về thời điểm cụ thể trong Retention Window.</td></tr>
+<tr><td>Manual Snapshot</td><td>Backup thủ công, giữ đến khi người dùng xóa.</td></tr></tbody></table></div>
+<p>RDS hỗ trợ Automated Backup Retention tối đa 35 ngày. Aurora sử dụng Continuous Backup theo Retention được cấu hình.</p>
+<div class="flow"><div class="node">Xóa nhầm dữ liệu</div>
+<div class="arrow">↓</div>
+<div class="node">PITR về trước thời điểm xảy ra sự cố</div>
+<div class="arrow">↓</div>
+<div class="node">Tạo Database mới</div>
+<div class="arrow">↓</div>
+<div class="node">Kiểm tra → Đổi Endpoint ứng dụng</div></div>
+<p>Restore tạo Database mới, không ghi đè Database hiện tại. Read Replica có thể sao chép cả thao tác xóa nhầm nên không thay thế Backup.</p>
+<p>Một số Engine hỗ trợ Restore từ S3 với định dạng Backup phù hợp, ví dụ MySQL sử dụng Percona XtraBackup.</p>
+<h3>RDS Security</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Private Subnet</td><td>Không cần mở Database ra Internet.</td></tr>
+<tr><td>Security Group</td><td>Chỉ cho phép Application kết nối DB.</td></tr>
+<tr><td>KMS</td><td>Mã hóa dữ liệu At Rest và Backup.</td></tr>
+<tr><td>TLS</td><td>Mã hóa dữ liệu In Transit.</td></tr>
+<tr><td>Secrets Manager</td><td>Lưu trữ và tự động Rotate Password.</td></tr>
+<tr><td>IAM DB Authentication</td><td>Sử dụng IAM Auth Token thay cho Password tĩnh.</td></tr></tbody></table></div>
+<p>Mã hóa RDS chưa được mã hóa:</p>
+<div class="flow"><div class="node">Unencrypted RDS → Snapshot</div>
+<div class="arrow">↓ Copy + KMS</div>
+<div class="node">Encrypted Snapshot</div>
+<div class="arrow">↓ Restore</div>
+<div class="node">Encrypted RDS</div></div>
+<h3>IAM Database Authentication</h3>
+<p>Hỗ trợ xác thực vào các Engine tương thích MySQL, PostgreSQL và MariaDB bằng Token có hiệu lực 15 phút.</p>
+<div class="flow"><div class="node">EC2 / Lambda (IAM Role)</div>
+<div class="arrow">↓ rds-db:connect</div>
+<div class="node">Tạo IAM Auth Token</div>
+<div class="arrow">↓ TLS</div>
+<div class="node">RDS / Aurora</div></div>
+<p>Cần bật IAM Database Authentication và cấu hình Database User tương ứng. Token hết hạn không làm ngắt kết nối đã được thiết lập.</p>
+<h3>RDS Proxy</h3>
+<p>Managed Database Proxy giúp tái sử dụng kết nối bằng Connection Pooling, giảm áp lực lên Database và cải thiện quá trình Failover.</p>
+<pre class="flow-diagram"><code class="language-text">Lambda A ──┐
+Lambda B ──┼── RDS Proxy → Connection Pool → RDS
+Lambda C ──┘</code></pre>
+<ul><li>Phù hợp Lambda hoặc ứng dụng tạo nhiều Connection ngắn hạn.</li>
+<li>Hỗ trợ Secrets Manager hoặc IAM Authentication.</li>
+<li>Không Cache kết quả SQL và không tăng tốc trực tiếp Query nặng.</li></ul>
+<p>Cross-VPC RDS Proxy Endpoint: Cho phép Application ở VPC khác kết nối Database qua Private Endpoint sử dụng AWS PrivateLink.</p>
+<div class="flow"><div class="node">Lambda (VPC A)</div>
+<div class="arrow">↓</div>
+<div class="node">RDS Proxy Endpoint (VPC A)</div>
+<div class="arrow">↓ PrivateLink</div>
+<div class="node">RDS Proxy + RDS (VPC B)</div></div>
+<pre class="flow-diagram"><code class="language-text">RDS Event Notifications
+RDS Event → SNS / EventBridge → Notification / Automation</code></pre>
+<p>Dùng để theo dõi Failover, Snapshot hoặc thay đổi trạng thái Database. Không dùng để theo dõi thay đổi từng Row; nhu cầu đó cần CDC (Change Data Capture).</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon ElastiCache">
+<summary><span class="t-title">Amazon ElastiCache</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon ElastiCache là Managed In-memory Cache, lưu dữ liệu trong RAM để giảm độ trễ và số lượng Query đến Database.</p>
+<h3>Caching Strategies</h3>
+<p>Cache-aside (Lazy Loading): Chỉ đưa dữ liệu vào Cache khi được yêu cầu.</p>
+<pre class="flow-diagram"><code class="language-text">Application → ElastiCache
+              ├── Hit  → Trả dữ liệu
+              └── Miss → Đọc RDS
+                           ↓
+                       Ghi Cache + TTL
+                           ↓
+                       Trả dữ liệu</code></pre>
+<p>Write-through: Cập nhật Cache khi ứng dụng ghi dữ liệu vào Database.</p>
+<pre class="flow-diagram"><code class="language-text">Application
+    ├── Write → RDS
+    └── Update → ElastiCache</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Cache-aside</th><th scope="col">Write-through</th></tr></thead><tbody><tr><td>Cập nhật Cache</td><td>Khi đọc và Cache Miss</td><td>Khi ghi dữ liệu</td></tr>
+<tr><td>Ưu điểm</td><td>Chỉ Cache dữ liệu cần thiết</td><td>Dữ liệu sẵn sàng để đọc</td></tr>
+<tr><td>Nhược điểm</td><td>Lần đọc đầu chậm, có thể trả dữ liệu cũ</td><td>Tăng chi phí xử lý ghi</td></tr></tbody></table></div>
+<p>TTL và Cache Invalidation giúp hạn chế dữ liệu cũ. Ứng dụng phải tự triển khai logic Cache.</p>
+<h3>Redis OSS / Valkey vs Memcached</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Redis OSS / Valkey</th><th scope="col">Node-based Memcached</th></tr></thead><tbody><tr><td>Data Structure</td><td>Phong phú</td><td>Key-Value đơn giản</td></tr>
+<tr><td>Replication</td><td>Có</td><td>Không</td></tr>
+<tr><td>Multi-AZ Failover</td><td>Có</td><td>Không</td></tr>
+<tr><td>Backup/Snapshot</td><td>Có</td><td>Không</td></tr>
+<tr><td>Dùng khi</td><td>Session, Leaderboard, HA</td><td>Cache đơn giản</td></tr></tbody></table></div>
+<p>Serverless Memcached hỗ trợ Snapshot/Restore, khác với Node-based Memcached.</p>
+<h3>Trường hợp sử dụng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Giảm Query lặp lại đến RDS</td><td>Cache-aside</td></tr>
+<tr><td>Cache dữ liệu thay đổi thường xuyên</td><td>Write-through</td></tr>
+<tr><td>Chia sẻ Session giữa nhiều EC2</td><td>Redis/Valkey</td></tr>
+<tr><td>Game Leaderboard</td><td>Redis/Valkey Sorted Sets</td></tr>
+<tr><td>Cache đơn giản, có thể tạo lại</td><td>Memcached</td></tr></tbody></table></div>
+<p>ElastiCache hỗ trợ Private Network, Security Group, TLS và các cơ chế Authentication tùy Engine. Không nên lưu bản duy nhất của dữ liệu quan trọng trong Cache.</p>
+<h3>ElastiCache vs Read Replica vs RDS Proxy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>ElastiCache</td><td>Cache dữ liệu hoặc kết quả Query trong RAM.</td></tr>
+<tr><td>Read Replica</td><td>Chia tải đọc nhưng vẫn thực thi SQL Query.</td></tr>
+<tr><td>RDS Proxy</td><td>Quản lý và tái sử dụng Database Connection.</td></tr>
+<tr><td>DynamoDB DAX</td><td>In-memory Cache dành riêng cho DynamoDB.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-rdsauroraelasticcache" class="exam-tips"><h3 id="exam-tips-rdsauroraelasticcache">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chủ đề</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>RDS</td><td>Managed Relational Database.</td></tr>
+<tr><td>Multi-AZ</td><td>High Availability và Automatic Failover.</td></tr>
+<tr><td>Read Replica</td><td>Read Scaling, Asynchronous Replication.</td></tr>
+<tr><td>Aurora</td><td>Shared Storage, 6 bản sao trên 3 AZ, tối đa 15 Reader.</td></tr>
+<tr><td>Aurora Serverless v2</td><td>Tự động Scale Compute Capacity.</td></tr>
+<tr><td>Aurora Global Database</td><td>Cross-Region Replication và DR.</td></tr>
+<tr><td>PITR</td><td>Khôi phục Database về thời điểm cụ thể.</td></tr>
+<tr><td>RDS Proxy</td><td>Connection Pooling, giảm quá tải Connection.</td></tr>
+<tr><td>ElastiCache</td><td>In-memory Cache, giảm độ trễ và tải Database.</td></tr></tbody></table></div>
+</div></aside>

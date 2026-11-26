@@ -1,0 +1,136 @@
+<details class="topic" data-track="Bản đồ mã hóa đường truyền theo lớp">
+<summary><span class="t-title">Bản đồ mã hóa đường truyền theo lớp</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Cơ chế</th><th scope="col">Phạm vi bảo vệ</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Vật lý (AWS)</td><td>AWS mã hóa ở physical layer trên mạng toàn cầu giữa data center/Region và giữa DX location với Region</td><td>Backbone AWS</td><td>Tự động, khách hàng không cấu hình.</td></tr>
+<tr><td>L2</td><td>MACsec trên Direct Connect</td><td>Router khách hàng ↔ thiết bị DX (cross connect)</td><td>Point-to-point, không end-to-end; dedicated 10/100/400G.</td></tr>
+<tr><td>Hạ tầng EC2</td><td>Nitro tự mã hóa giữa instance hỗ trợ</td><td>Instance cùng Region, cùng VPC hoặc VPC peer, không qua LB/TGW</td><td>Không cấu hình; phụ thuộc loại instance.</td></tr>
+<tr><td>L3</td><td>IPsec (Site-to-Site VPN, VPN qua DX, Client VPN dùng TLS/OpenVPN)</td><td>Gateway ↔ gateway</td><td>1,25 Gbps/tunnel chuẩn; ECMP trên TGW.</td></tr>
+<tr><td>L4–L7</td><td>TLS (ALB, NLB TLS, CloudFront, API Gateway, ứng dụng)</td><td>Client ↔ LB ↔ target, end-to-end nếu re-encrypt/passthrough</td><td>Quản lý cert bằng ACM/ACM Private CA.</td></tr>
+<tr><td>DNS</td><td>DNSSEC (tính toàn vẹn), DoH tới Resolver endpoint (bảo mật đường truyền)</td><td>Phân giải tên</td><td>Xem section DNS hybrid.</td></tr>
+</tbody></table></div>
+<ul>
+<li>GRE của TGW Connect <strong>không</strong> mã hóa; DX mặc định không mã hóa (trừ MACsec hoặc IPsec phía trên).</li>
+<li>TGW inter-Region peering và VPC peering inter-Region đi trên backbone được mã hóa.</li>
+<li><strong>VPC Encryption Controls</strong> (mới): chế độ monitor/enforce đảm bảo traffic trong VPC được mã hóa (Nitro hoặc ứng dụng); flow log có trường <code>encryption-status</code>, <code>reject-reason = EC</code>.</li>
+</ul>
+<h3>Mô hình trách nhiệm chia sẻ</h3>
+<ul>
+<li>AWS: bảo mật hạ tầng mạng vật lý, mã hóa backbone, dịch vụ managed (endpoint HTTPS của API AWS).</li>
+<li>Khách hàng: chọn và cấu hình mã hóa cho dữ liệu của mình qua Internet/DX/VPN, TLS trên LB và ứng dụng, quản lý certificate/key, buộc TLS ở dịch vụ dữ liệu (S3, RDS…).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Mã hóa kết nối hybrid: MACsec vs IPsec">
+<summary><span class="t-title">Mã hóa kết nối hybrid: MACsec vs IPsec</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">MACsec</th><th scope="col">IPsec VPN qua public VIF</th><th scope="col">Private IP VPN (transit VIF + TGW)</th></tr></thead><tbody>
+<tr><td>Lớp</td><td>L2</td><td>L3</td><td>L3</td></tr>
+<tr><td>Throughput</td><td>Line rate 10/100/400G</td><td>1,25 Gbps/tunnel, ECMP nhiều tunnel</td><td>1,25 Gbps/tunnel, ECMP</td></tr>
+<tr><td>Yêu cầu</td><td>Dedicated connection, location hỗ trợ, router hỗ trợ MACsec</td><td>Public VIF, prefix public, endpoint VPN public</td><td>Transit VIF, DXGW, TGW, TGW CIDR block</td></tr>
+<tr><td>Phạm vi mã hóa</td><td>Chỉ chặng cross connect</td><td>CGW ↔ VPN endpoint AWS</td><td>CGW ↔ TGW</td></tr>
+<tr><td>Không dùng IP public</td><td>Có</td><td>Không</td><td>Có</td></tr>
+<tr><td>Hosted connection</td><td>Không</td><td>Có</td><td>Có</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Cần mã hóa trên DX?</div>
+<div class="arrow">↓ Băng thông lớn, dedicated, chấp nhận point-to-point → MACsec (must_encrypt nếu compliance bắt buộc)</div>
+<div class="node">Cần end-to-end tới AWS gateway hoặc hosted connection?</div>
+<div class="arrow">↓ Không muốn IP public → Private IP VPN; ngược lại → VPN qua public VIF</div>
+<div class="node">Cần &gt; 1,25 Gbps IPsec → nhiều tunnel + ECMP trên TGW, hoặc TLS ở lớp ứng dụng</div></div>
+<ul>
+<li>MACsec <code>should_encrypt</code> có thể rơi về không mã hóa — compliance nghiêm ngặt chọn <code>must_encrypt</code> và giám sát <code>ConnectionEncryptionState</code>.</li>
+<li>Khi xóa CKN cuối cùng ở mode must_encrypt, AWS chuyển về should_encrypt để tránh mất kết nối.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="TLS &amp; quản lý certificate">
+<summary><span class="t-title">TLS &amp; quản lý certificate</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>ACM public certificate</td><td>Miễn phí, DNS/email validation, tự gia hạn (DNS validation), regional</td><td>ELB, CloudFront (us-east-1), API Gateway, App Runner…</td></tr>
+<tr><td>ACM imported certificate</td><td>Không tự gia hạn; ACM phát sự kiện sắp hết hạn qua EventBridge, Config rule kiểm tra hạn</td><td>Cert từ CA bên ngoài</td></tr>
+<tr><td>ACM exportable public certificate (mới)</td><td>Xuất được private key để cài lên EC2/on-prem, có phí</td><td>Workload không tích hợp ACM</td></tr>
+<tr><td>AWS Private CA</td><td>PKI riêng (root/subordinate), chế độ general-purpose hoặc short-lived certificate; share CA qua RAM</td><td>mTLS nội bộ, VPN certificate auth, service mesh, IoT, cert cho EC2</td></tr>
+</tbody></table></div>
+<h3>Buộc mã hóa trong dịch vụ</h3>
+<ul>
+<li>S3: bucket policy deny khi <code>aws:SecureTransport = false</code>; có thể đặt TLS phiên bản tối thiểu bằng <code>s3:TlsVersion</code>.</li>
+<li>RDS/Aurora: parameter buộc SSL (ví dụ <code>rds.force_ssl</code>, <code>require_secure_transport</code>), client dùng CA bundle của RDS.</li>
+<li>ELB: security policy TLS 1.2+/1.3; listener HTTP chỉ redirect sang HTTPS; target group HTTPS cho re-encrypt.</li>
+<li>CloudFront: viewer protocol policy HTTPS only/redirect, origin protocol policy HTTPS only, minimum TLS version.</li>
+<li>API Gateway: custom domain với TLS policy; mTLS với truststore trong S3.</li>
+<li>Ứng dụng tự quản trên EC2: TLS end-to-end, cert từ Private CA, rotate tự động.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm soát truy cập &amp; ranh giới mạng">
+<summary><span class="t-title">Kiểm soát truy cập &amp; ranh giới mạng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Ví dụ sử dụng</th></tr></thead><tbody>
+<tr><td>VPC endpoint policy</td><td>Chỉ cho truy cập bucket của công ty qua endpoint (chống exfiltration sang bucket lạ)</td></tr>
+<tr><td>Resource policy với điều kiện mạng</td><td><code>aws:SourceVpce</code>, <code>aws:SourceVpc</code>, <code>aws:VpcSourceIp</code>; kết hợp <code>aws:PrincipalOrgID</code> / <code>aws:ResourceOrgID</code> làm data perimeter</td></tr>
+<tr><td>Service Control Policy</td><td>Cấm tạo/attach IGW, cấm tạo VPC peering, cấm tắt flow logs ở OU workload</td></tr>
+<tr><td>VPC Block Public Access</td><td>Chặn traffic qua IGW/EIGW ở cấp account/Region (bidirectional hoặc ingress-only), có exclusion cho VPC/subnet cụ thể</td></tr>
+<tr><td>VPC Lattice auth policy</td><td>Xác thực/ủy quyền service-to-service bằng IAM SigV4</td></tr>
+<tr><td>AWS Client VPN</td><td>Người dùng từ xa: xác thực AD, SAML hoặc mutual certificate; authorization rule theo nhóm; split-tunnel; client CIDR không trùng VPC</td></tr>
+<tr><td>AWS Verified Access</td><td>Truy cập ứng dụng nội bộ theo zero-trust (danh tính + trạng thái thiết bị) không cần VPN</td></tr>
+</tbody></table></div>
+<ul>
+<li>Xác thực tập trung: SAML/IAM Identity Center cho console/CLI; AD (AWS Managed Microsoft AD hoặc AD Connector) cho Client VPN, WorkSpaces.</li>
+<li>Kết hợp nhiều lớp: SCP (cấm) → endpoint policy → resource policy → IAM → SG/NACL/Network Firewall.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Audit, log delivery &amp; kiểm chứng compliance">
+<summary><span class="t-title">Audit, log delivery &amp; kiểm chứng compliance</span></summary>
+<div class="body">
+<h3>Kho log tập trung</h3>
+<pre class="flow-diagram"><code class="language-text">Account workload: VPC Flow Logs, ELB/CloudFront access log, WAF log,
+                  Network Firewall log, Resolver query log, CloudTrail
+        │ (S3 cross-account / CW Logs subscription → Firehose)
+        ▼
+Log archive account: S3 (Object Lock, lifecycle) → Athena / OpenSearch / SIEM
+Security account: GuardDuty, Security Hub, Config aggregator, Firewall Manager</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế giao log</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td>CloudWatch Logs subscription filter</td><td>Gần thời gian thực tới Lambda, Kinesis Data Streams, Firehose, OpenSearch; cross-account qua destination</td></tr>
+<tr><td>Kinesis Data Firehose</td><td>Đệm/chuyển đổi/nén rồi đưa tới S3, OpenSearch, Splunk, HTTP endpoint</td></tr>
+<tr><td>S3 trực tiếp</td><td>Rẻ, phân tích bằng Athena; flow logs dạng Parquet giảm chi phí truy vấn</td></tr>
+<tr><td>CloudWatch metric filter / custom metric</td><td>Đếm REJECT, lỗi TLS… → alarm → SNS</td></tr>
+</tbody></table></div>
+<h3>Kiểm chứng yêu cầu ban đầu</h3>
+<ul>
+<li>Failover test: DX Resiliency Toolkit failover test (tắt BGP session có thời hạn), tắt tunnel VPN, AWS Fault Injection Service với action gián đoạn kết nối mạng.</li>
+<li>Xác minh cấu hình: Reachability Analyzer (đường phải có/không được có), Network Access Analyzer (audit toàn cục), Config rules/conformance pack (flow logs bật, SG không mở, endpoint policy…).</li>
+<li>Theo dõi thay đổi: CloudTrail + Config timeline; Firewall Manager báo cáo vi phạm.</li>
+<li>Bằng chứng mã hóa: <code>ConnectionEncryptionState</code> (MACsec), <code>TunnelState</code>, ELB security policy, flow log <code>encryption-status</code>.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Compliance: mọi dữ liệu qua DX 10 Gbps phải mã hóa, không giảm throughput</td><td>MACsec (must_encrypt) trên dedicated connection hỗ trợ</td><td>VPN qua DX bị giới hạn 1,25 Gbps/tunnel. Hosted connection không có MACsec.</td></tr>
+<tr><td>IPsec qua DX, không quảng bá IP public, nhiều VPC</td><td>Private IP VPN trên transit VIF + TGW</td><td>VPN qua public VIF cần IP public.</td></tr>
+<tr><td>Traffic giữa EC2 cùng VPC phải mã hóa, không sửa ứng dụng</td><td>Dùng instance type hỗ trợ Nitro encryption-in-transit (cùng VPC/peer, không qua LB/TGW)</td><td>Nếu qua NLB/TGW thì cần TLS ở ứng dụng.</td></tr>
+<tr><td>Private key không được rời server, ALB không được giải mã</td><td>NLB TCP passthrough + cert trên EC2 (Private CA hoặc exportable cert)</td><td>ACM cert thường không xuất key; ALB luôn terminate TLS.</td></tr>
+<tr><td>Cert import vào ACM hết hạn làm sập site</td><td>EventBridge rule cho sự kiện sắp hết hạn + Config rule; hoặc chuyển sang ACM public cert tự gia hạn</td><td>Imported cert không tự gia hạn.</td></tr>
+<tr><td>Chặn exfiltration dữ liệu sang bucket S3 ngoài công ty từ VPC</td><td>Gateway endpoint policy giới hạn bucket/<code>aws:ResourceOrgID</code> + không cho đường Internet</td><td>SG không lọc theo bucket.</td></tr>
+<tr><td>Người dùng từ xa truy cập ứng dụng nội bộ theo danh tính và trạng thái thiết bị, không VPN</td><td>AWS Verified Access</td><td>Client VPN là VPN truyền thống.</td></tr>
+<tr><td>Kỹ sư cần VPN từ laptop, xác thực bằng IdP SAML, chỉ vào một số subnet</td><td>Client VPN với SAML + authorization rules + split-tunnel</td><td>Site-to-Site VPN dành cho mạng tới mạng.</td></tr>
+<tr><td>Đảm bảo không VPC nào trong account có thể ra Internet trực tiếp</td><td>VPC Block Public Access (bidirectional) hoặc SCP cấm IGW</td><td>NACL/SG dễ bị sửa từng VPC.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-encryption-compliance" class="exam-tips"><h3 id="exam-tips-encryption-compliance">Tóm tắt</h3><div class="body">
+<ul>
+<li>MACsec = L2, DX dedicated, line rate, point-to-point; IPsec VPN = L3, 1,25 Gbps/tunnel; TLS = L4–L7.</li>
+<li>Private IP VPN (transit VIF + TGW) khi cần IPsec qua DX không dùng IP public.</li>
+<li>Nitro mã hóa tự động giữa instance hỗ trợ trong cùng VPC/peer, không qua LB/TGW.</li>
+<li>TGW Connect GRE và DX thuần không mã hóa.</li>
+<li>ACM public (tự gia hạn), imported (không tự gia hạn), Private CA (PKI nội bộ, mTLS); cert CloudFront ở us-east-1.</li>
+<li>Buộc TLS: <code>aws:SecureTransport</code> (S3), force SSL (RDS), HTTPS only (CloudFront/ELB).</li>
+<li>Ranh giới: SCP, endpoint policy, <code>aws:SourceVpce</code>, VPC Block Public Access, Verified Access, Client VPN.</li>
+<li>Audit: CloudTrail, Config, Firewall Manager, Network Access Analyzer; log tập trung qua S3/Firehose.</li>
+</ul>
+</div></aside>

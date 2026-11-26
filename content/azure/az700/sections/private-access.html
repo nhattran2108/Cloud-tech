@@ -1,0 +1,139 @@
+<details class="topic">
+<summary><span class="t-title">Private endpoint vs service endpoint: chọn gì?</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Private endpoint (Private Link)</th><th scope="col">Service endpoint</th></tr></thead><tbody>
+<tr><td>Cơ chế</td><td>NIC với <strong>IP private</strong> trong subnet của bạn, ánh xạ tới một instance dịch vụ cụ thể</td><td>Mở rộng danh tính VNet tới dịch vụ; traffic vẫn tới <strong>IP public</strong> của dịch vụ qua backbone, nguồn là IP private</td></tr>
+<tr><td>Phạm vi</td><td>Một tài nguyên cụ thể (ví dụ một storage account, sub-resource blob)</td><td>Toàn bộ dịch vụ trong region (giới hạn bằng firewall của tài nguyên / service endpoint policy)</td></tr>
+<tr><td>Truy cập từ on-prem / peered VNet / region khác</td><td><strong>Có</strong> (qua VPN/ER/peering)</td><td>Không – chỉ từ subnet đã bật</td></tr>
+<tr><td>DNS</td><td>Cần cấu hình (zone <code>privatelink.*</code>)</td><td>Không đổi DNS</td></tr>
+<tr><td>Chống data exfiltration</td><td>Mạnh – chỉ tới tài nguyên đã map</td><td>Cần service endpoint policy (chỉ Storage)</td></tr>
+<tr><td>Chi phí</td><td>Phí giờ + phí dữ liệu</td><td>Miễn phí</td></tr>
+<tr><td>Tắt public access tài nguyên</td><td>Được (disable public network access)</td><td>Không – vẫn dùng public endpoint</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Cần truy cập từ on-prem, VNet peer, hay tắt hoàn toàn public endpoint?</div><div class="arrow">↓ có → Private endpoint</div><div class="node">Chỉ VM trong vài subnet cùng region tới Storage/SQL, cần đơn giản, miễn phí?</div><div class="arrow">↓ có → Service endpoint (+ policy nếu cần chặn tài khoản lạ)</div><div class="node">Cung cấp dịch vụ của chính bạn cho khách hàng/tenant khác qua IP private?</div><div class="arrow">↓ → Private Link service (sau Standard internal LB)</div></div>
+<p><strong>So với AWS/GCP:</strong> private endpoint ~ Interface VPC endpoint (PrivateLink) / GCP PSC endpoint; service endpoint ~ Gateway endpoint (S3/DynamoDB) theo tinh thần, nhưng Azure gắn ở subnet thay vì route table; Private Link service ~ VPC endpoint service / PSC service attachment.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Lập kế hoạch &amp; tạo private endpoint</span></summary>
+<div class="body">
+<ul>
+<li>Private endpoint gồm: subnet (không cần delegation, có thể chung subnet), tài nguyên đích + <strong>target sub-resource</strong> (group ID: <code>blob</code>, <code>file</code>, <code>dfs</code>, <code>sqlServer</code>, <code>vault</code>, <code>sites</code>, <code>registry</code>…), IP động hoặc static, DNS integration.</li>
+<li>Mỗi sub-resource cần một private endpoint riêng (ví dụ storage dùng cả blob và file → hai PE).</li>
+<li>Kết nối <strong>approval</strong>: tự động nếu bạn có quyền trên tài nguyên đích; ngược lại <em>manual</em> – chủ tài nguyên Approve/Reject (dùng khi cross-tenant).</li>
+<li>Network policies trên subnet PE mặc định <strong>tắt</strong>: bật <code>privateEndpointNetworkPolicies</code> (NSG, RouteTable hoặc Enabled) để NSG/UDR áp dụng cho traffic tới PE.</li>
+<li>Azure thêm route <code>/32</code> cho IP của PE vào mọi VNet liên quan – UDR muốn ép traffic PE qua firewall phải có prefix đủ cụ thể hoặc bật network policies.</li>
+<li>Sau khi PE hoạt động, <strong>disable public network access</strong> trên tài nguyên (hoặc firewall chỉ cho phép từ PE).</li>
+</ul>
+<pre><code class="language-bash">az network private-endpoint create -g rg-app -n pe-stdata-blob \
+  --vnet-name vnet-spoke1 --subnet snet-pe \
+  --private-connection-resource-id /subscriptions/&lt;sub&gt;/resourceGroups/rg-data/providers/Microsoft.Storage/storageAccounts/stdata01 \
+  --group-id blob --connection-name stdata-blob
+az network vnet subnet update -g rg-app --vnet-name vnet-spoke1 -n snet-pe \
+  --private-endpoint-network-policies Enabled
+az storage account update -g rg-data -n stdata01 --public-network-access Disabled</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tích hợp DNS cho Private Link</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">stdata01.blob.core.windows.net
+   └─CNAME→ stdata01.privatelink.blob.core.windows.net
+        ├─ (VNet đã link zone privatelink.blob.core.windows.net) → A 10.1.20.5   (private endpoint)
+        └─ (Internet / VNet chưa link)                           → IP public     (bị chặn nếu tắt public access)</code></pre>
+<ul>
+<li>Client luôn dùng <strong>FQDN gốc</strong> (<code>stdata01.blob.core.windows.net</code>), không dùng tên privatelink trực tiếp (TLS cert khớp tên gốc).</li>
+<li>Tạo Private DNS zone đúng tên theo dịch vụ, ví dụ <code>privatelink.blob.core.windows.net</code>, <code>privatelink.file.core.windows.net</code>, <code>privatelink.database.windows.net</code>, <code>privatelink.vaultcore.azure.net</code>, <code>privatelink.azurewebsites.net</code>.</li>
+<li><strong>Private DNS zone group</strong> trên PE tự tạo/xóa A record theo vòng đời PE.</li>
+<li>Hub-spoke: zone tập trung ở hub/subscription connectivity, link vào VNet hub (nơi có Resolver) hoặc mọi VNet; Azure Policy <em>DeployIfNotExists</em> tự tạo DNS zone group khi PE được tạo ở spoke.</li>
+<li>Không tạo nhiều zone cùng tên link vào cùng VNet; tránh mỗi spoke một zone riêng (gây phân giải không nhất quán).</li>
+</ul>
+<pre><code class="language-bash">az network private-dns zone create -g rg-dns -n privatelink.blob.core.windows.net
+az network private-dns link vnet create -g rg-dns -z privatelink.blob.core.windows.net \
+  -n link-hub -v vnet-hub-id -e false
+az network private-endpoint dns-zone-group create -g rg-app --endpoint-name pe-stdata-blob \
+  -n default --private-dns-zone privatelink.blob.core.windows.net-id --zone-name blob</code></pre>
+<h3>Client on-premises</h3>
+<ul>
+<li>On-prem DNS đặt <strong>conditional forwarder</strong> cho zone <strong>public</strong> của dịch vụ (ví dụ <code>blob.core.windows.net</code>, khuyến nghị) tới IP <strong>inbound endpoint</strong> của DNS Private Resolver (hoặc DNS forwarder VM trong Azure).</li>
+<li>Không forward trực tiếp tới 168.63.129.16 (không truy cập được từ on-prem).</li>
+<li>Đường mạng: VPN/ExpressRoute private peering tới VNet có PE (hoặc VNet hub peer với spoke chứa PE – gateway transit).</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Private Link service</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Consumer VNet (tenant B)                        Provider VNet (tenant A)
+ VM ─▶ Private endpoint 10.50.1.4 ══ Private Link ══▶ Private Link service ─(NAT IP 10.0.9.x)─▶ Standard ILB ─▶ backend VM
+       (alias: pls-app.&lt;guid&gt;.eastus.azure.privatelinkservice)        dải trùng nhau vẫn được</code></pre>
+<ul>
+<li>Expose dịch vụ của bạn (sau <strong>Standard internal Load Balancer</strong> frontend) cho consumer qua private endpoint ở VNet/tenant khác – không cần peering, chịu được address space trùng.</li>
+<li><strong>NAT IP</strong>: lấy từ subnet của provider; traffic tới backend có IP nguồn là NAT IP. Muốn biết IP client gốc → bật <strong>TCP Proxy Protocol v2</strong> (backend phải hiểu PROXY header). Subnet chứa NAT IP phải tắt <code>privateLinkServiceNetworkPolicies</code>.</li>
+<li><strong>Visibility</strong> (subscription nào thấy được service qua alias) và <strong>auto-approval</strong> (subscription nào được tự động chấp thuận); còn lại phải approve thủ công.</li>
+<li>Consumer tạo PE bằng resource ID hoặc <strong>alias</strong>; provider xem/approve connection.</li>
+<li>Front Door Premium cũng có thể dùng Private Link service làm đường vào ILB origin.</li>
+</ul>
+<pre><code class="language-bash">az network vnet subnet update -g rg-prov --vnet-name vnet-prov -n snet-pls \
+  --private-link-service-network-policies Disabled
+az network private-link-service create -g rg-prov -n pls-app --vnet-name vnet-prov \
+  --subnet snet-pls --lb-name ilb-app --lb-frontend-ip-configs fe-app \
+  --visibility "&lt;consumer-sub-id&gt;" --auto-approval "&lt;consumer-sub-id&gt;" --enable-proxy-protocol true</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Service endpoint &amp; service endpoint policy</span></summary>
+<div class="body">
+<h3>Tạo &amp; cấu hình truy cập</h3>
+<ol>
+<li>Bật service endpoint trên subnet (ví dụ <code>Microsoft.Storage</code>, <code>Microsoft.Sql</code>, <code>Microsoft.KeyVault</code>, <code>Microsoft.AzureCosmosDB</code>, <code>Microsoft.ServiceBus</code>, <code>Microsoft.EventHub</code>, <code>Microsoft.Web</code>…). Subnet nhận route <code>VirtualNetworkServiceEndpoint</code> tới prefix của dịch vụ.</li>
+<li>Trên tài nguyên (Storage/SQL/Key Vault), thêm <strong>virtual network rule</strong> cho subnet và đặt default action Deny.</li>
+<li>Tài nguyên thấy IP nguồn là IP private của VM → IP firewall rule dựa trên IP public cũ không còn khớp cho VM đó.</li>
+</ol>
+<ul>
+<li>Phạm vi region: <code>Microsoft.Storage</code> áp cho storage cùng region (và region cặp); <code>Microsoft.Storage.Global</code> cho storage mọi region.</li>
+<li>Không áp dụng cho traffic từ on-prem (on-prem phải dùng IP public NAT trong IP rule, hoặc chuyển sang private endpoint).</li>
+<li>Bật service endpoint có thể làm gián đoạn ngắn kết nối đang mở của subnet.</li>
+</ul>
+<h3>Service endpoint policy</h3>
+<ul>
+<li>Chỉ hỗ trợ <strong>Azure Storage</strong>: giới hạn VM trong subnet chỉ tới các storage account được liệt kê (theo account, resource group, subscription) → chống exfiltration sang storage account lạ.</li>
+<li>Gắn policy vào subnet đã bật <code>Microsoft.Storage</code>; có alias đặc biệt cho dịch vụ Azure cần storage của Microsoft (ví dụ <code>/services/Azure/ManagedInstance</code>).</li>
+</ul>
+<pre><code class="language-bash">az network vnet subnet update -g rg-app --vnet-name vnet-spoke1 -n snet-app \
+  --service-endpoints Microsoft.Storage Microsoft.Sql
+az storage account network-rule add -g rg-data --account-name stdata02 \
+  --vnet-name vnet-spoke1 --subnet snet-app
+az storage account update -g rg-data -n stdata02 --default-action Deny
+az network service-endpoint policy create -g rg-app -n sep-storage
+az network service-endpoint policy-definition create -g rg-app --policy-name sep-storage \
+  -n allow-stdata02 --service Microsoft.Storage --service-resources stdata02-resource-id
+az network vnet subnet update -g rg-app --vnet-name vnet-spoke1 -n snet-app \
+  --service-endpoint-policy sep-storage</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Server on-prem truy cập Azure SQL qua ExpressRoute private peering, không qua Internet</td><td>Private endpoint + DNS (Resolver inbound + conditional forwarder)</td><td>Service endpoint không áp dụng cho on-prem.</td></tr>
+<tr><td>Chặn VM gửi dữ liệu tới storage account ngoài công ty, vẫn dùng service endpoint</td><td>Service endpoint policy cho Microsoft.Storage</td><td>NSG service tag Storage cho phép mọi account.</td></tr>
+<tr><td>PE tạo xong nhưng VM vẫn phân giải IP public</td><td>Tạo zone <code>privatelink.blob.core.windows.net</code>, link VNet, DNS zone group</td><td>Sửa hosts file không mở rộng; đổi connection string sang tên privatelink là sai.</td></tr>
+<tr><td>Cung cấp API sau ILB cho khách hàng tenant khác, dải IP trùng nhau</td><td>Private Link service + PE ở phía khách hàng</td><td>Peering không cho trùng dải.</td></tr>
+<tr><td>Backend sau Private Link service cần IP client gốc</td><td>Bật TCP Proxy Protocol v2</td><td>Backend chỉ thấy NAT IP.</td></tr>
+<tr><td>NSG trên subnet PE không có tác dụng</td><td>Bật private endpoint network policies trên subnet</td><td>Mặc định policy tắt cho PE.</td></tr>
+<tr><td>Storage dùng cả blob và file qua private</td><td>Hai private endpoint (group blob, file) và hai zone</td><td>Một PE chỉ một sub-resource.</td></tr>
+<tr><td>Đơn giản, miễn phí: VM một subnet tới Key Vault cùng region</td><td>Service endpoint Microsoft.KeyVault + VNet rule</td><td>Private endpoint tốn phí, phức tạp hơn khi không cần on-prem.</td></tr>
+<tr><td>Consumer tạo PE tới service nhưng trạng thái Pending</td><td>Provider approve connection (hoặc thêm subscription vào auto-approval)</td><td>Visibility chỉ cho thấy, không tự duyệt.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-private-access" class="exam-tips"><h3 id="exam-tips-private-access">Tóm tắt</h3><div class="body">
+<ul>
+<li>Private endpoint: IP private, per-resource + sub-resource, dùng được từ on-prem/peering; tắt public access.</li>
+<li>DNS: FQDN gốc → CNAME privatelink → A record trong Private DNS zone; DNS zone group; on-prem forward zone public tới Resolver inbound.</li>
+<li>Network policies PE mặc định tắt – bật để NSG/UDR có hiệu lực.</li>
+<li>Private Link service: sau Standard ILB, NAT IP, visibility/auto-approval, alias, Proxy Protocol v2.</li>
+<li>Service endpoint: subnet-level, miễn phí, không on-prem, VNet rule trên tài nguyên; policy chỉ cho Storage.</li>
+</ul>
+</div></aside>

@@ -1,0 +1,124 @@
+<details class="topic" data-track="VPC firewall rules: cơ bản">
+<summary><span class="t-title">VPC firewall rules: cơ bản</span></summary>
+<div class="body">
+<ul>
+<li><strong>Stateful</strong>, áp tại interface VM (distributed), thuộc một VPC (global). Mỗi rule: direction (ingress/egress), priority 0–65535 (mặc định 1000, số nhỏ ưu tiên), action allow/deny, target, source/destination, protocol/port.</li>
+<li><strong>Implied rules</strong> (priority 65535, không xóa được, không log được): deny mọi ingress, allow mọi egress.</li>
+<li>Cùng priority, rule allow và deny cùng khớp → <strong>deny thắng</strong>.</li>
+<li>Target: tất cả instance, <strong>network tag</strong>, hoặc <strong>service account</strong> (không trộn tag và SA trong một rule).</li>
+<li>Một số traffic luôn bị chặn/giới hạn bất kể rule (ví dụ SMTP egress TCP 25 tới Internet bị chặn).</li>
+<li><strong>So với AWS:</strong> giống Security Group (stateful) nhưng có deny và priority như NACL; áp theo tag/SA thay vì gắn vào ENI.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách chọn VM</th><th scope="col">Ai gán được</th><th scope="col">Ghi chú bảo mật</th></tr></thead><tbody>
+<tr><td>Network tag</td><td>Ai có quyền sửa instance (instanceAdmin)</td><td>Dễ dùng nhưng người dùng có thể tự thêm tag để “mở” firewall.</td></tr>
+<tr><td>Service account</td><td>Cần quyền <code>iam.serviceAccountUser</code> để gắn SA</td><td>Kiểm soát chặt hơn tag; khuyến nghị cho micro-segmentation.</td></tr>
+<tr><td>Secure tag (Resource Manager tag)</td><td>Theo IAM trên tag key/value</td><td>Chỉ dùng trong firewall policy; có thể dùng làm nguồn xuyên peering.</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">gcloud compute firewall-rules create allow-web-from-lb --network=prod-vpc \
+    --direction=INGRESS --priority=1000 --action=ALLOW --rules=tcp:443 \
+    --source-ranges=35.191.0.0/16,130.211.0.0/22 \
+    --target-service-accounts=web-sa@prj.iam.gserviceaccount.com \
+    --enable-logging
+gcloud compute firewall-rules create deny-all-ingress-log --network=prod-vpc \
+    --direction=INGRESS --priority=65534 --action=DENY --rules=all \
+    --source-ranges=0.0.0.0/0 --enable-logging</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Firewall policies &amp; thứ tự đánh giá">
+<summary><span class="t-title">Firewall policies &amp; thứ tự đánh giá</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Gắn vào</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td>Hierarchical firewall policy</td><td>Organization, folder</td><td>Guardrail toàn tổ chức; action <code>goto_next</code> để ủy quyền xuống cấp dưới.</td></tr>
+<tr><td>Global network firewall policy</td><td>VPC network (mọi region)</td><td>Thay thế dần VPC firewall rules; hỗ trợ secure tag, address group, FQDN, geo, threat intel, IPS.</td></tr>
+<tr><td>Regional network firewall policy</td><td>VPC network trong một region</td><td>Không hỗ trợ <code>apply_security_profile_group</code>.</td></tr>
+<tr><td>Regional system policy</td><td>Google quản lý</td><td>Đánh giá ngay sau hierarchical; chỉ bật/tắt log.</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Hierarchical policy: organization → folder cha → folder con (allow/deny dừng lại; goto_next đi tiếp)</div>
+<div class="arrow">↓</div>
+<div class="node">Regional system firewall policy</div>
+<div class="arrow">↓ thứ tự tiếp theo phụ thuộc networkFirewallPolicyEnforcementOrder</div>
+<div class="node">AFTER_CLASSIC_FIREWALL (mặc định): VPC firewall rules → global network policy → regional network policy</div>
+<div class="arrow">↓ hoặc</div>
+<div class="node">BEFORE_CLASSIC_FIREWALL: global network policy → regional network policy → VPC firewall rules</div>
+<div class="arrow">↓ không rule nào khớp</div>
+<div class="node">Implied: ingress deny, egress allow</div></div>
+<ul>
+<li>Trong policy: priority 0–2.147.483.547, phải duy nhất; action <code>allow</code>, <code>deny</code>, <code>goto_next</code>, <code>apply_security_profile_group</code>.</li>
+<li>Rule allow/deny ở hierarchical policy là quyết định cuối → org admin có thể chặn (ví dụ deny RDP từ Internet) mà project không ghi đè được; dùng <code>goto_next</code> cho phần muốn giao cho team.</li>
+<li>Target type <code>INSTANCES</code> hoặc <code>INTERNAL_MANAGED_LB</code> (áp cho Envoy proxy của internal ALB/proxy NLB).</li>
+<li>Network firewall policy dùng được cho traffic tới proxy-only subnet của LB nội bộ; VPC firewall rules không áp cho LB.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute firewall-policies create --short-name=org-guardrails --organization=123456789
+gcloud compute firewall-policies rules create 100 --firewall-policy=org-guardrails \
+    --organization=123456789 --direction=INGRESS --action=deny \
+    --layer4-configs=tcp:3389 --src-ip-ranges=0.0.0.0/0 --enable-logging
+gcloud compute firewall-policies rules create 1000 --firewall-policy=org-guardrails \
+    --organization=123456789 --direction=INGRESS --action=goto_next \
+    --layer4-configs=all --src-ip-ranges=0.0.0.0/0
+gcloud compute firewall-policies associations create --firewall-policy=org-guardrails \
+    --organization=123456789 --folder=FOLDER_ID</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cloud NGFW tiers, secure tags &amp; micro-segmentation">
+<summary><span class="t-title">Cloud NGFW tiers, secure tags &amp; micro-segmentation</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Tính năng</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Essentials</td><td>Stateful firewall, VPC firewall rules, firewall policies, secure tags, address groups, logging</td><td>Không tính phí riêng cho tính năng</td></tr>
+<tr><td>Standard</td><td>FQDN objects, geolocation objects, Google Threat Intelligence lists</td><td>Tính phí theo traffic north-south (Internet ↔ VM)</td></tr>
+<tr><td>Enterprise</td><td>IPS (intrusion detection &amp; prevention), TLS inspection, URL filtering, advanced malware sandbox</td><td>Cần <strong>firewall endpoint</strong> (zonal, tính phí theo giờ) gắn với VPC; rule action <code>apply_security_profile_group</code>; tính cả east-west</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Cloud NGFW Enterprise
+security profile (threat prevention) → security profile group
+firewall endpoint (zone us-central1-a, cấp org) ── association ── prod-vpc
+global network firewall policy rule:
+   egress, dest 0.0.0.0/0, action apply_security_profile_group → traffic qua endpoint (IPS, TLS inspection tùy chọn)</code></pre>
+<h3>Secure tags vs network tags</h3>
+<ul>
+<li>Secure tag là tài nguyên Resource Manager có IAM: chỉ người có <code>tagUser</code> trên tag value mới gắn được → chống tự gán để vượt firewall.</li>
+<li>Tag key có purpose <code>GCE_FIREWALL</code>, scope một VPC hoặc cả organization; dùng làm source và target trong network firewall policy; source secure tag có thể áp cho VM ở VPC peer.</li>
+<li>Micro-segmentation: chia tầng web/app/db bằng secure tag hoặc service account; rule deny mặc định giữa tầng, allow tường minh.</li>
+</ul>
+<h3>Migrate VPC firewall rules → firewall policy</h3>
+<ol>
+<li>Dùng công cụ migration (<code>gcloud beta compute firewall-policies migrate</code>) tạo global network firewall policy từ rule hiện có (network tag → secure tag, cần ánh xạ).</li>
+<li>Associate policy với VPC, bật logging.</li>
+<li>Đổi enforcement order sang <code>BEFORE_CLASSIC_FIREWALL</code>; theo dõi hit count để xác nhận VPC rules bị “shadowed”.</li>
+<li>Xóa VPC firewall rules cũ.</li>
+</ol>
+<pre><code class="language-bash">gcloud compute networks update prod-vpc \
+    --network-firewall-policy-enforcement-order=BEFORE_CLASSIC_FIREWALL</code></pre>
+<h3>Cloud NGFW với GKE và Cloud Load Balancing</h3>
+<ul>
+<li>GKE: node là VM → rule áp theo SA/tag/secure tag của node; cho phép health check và proxy-only subnet tới Pod/Node port.</li>
+<li>Internal ALB / internal proxy NLB: dùng target type <code>INTERNAL_MANAGED_LB</code> trong firewall policy để lọc tại proxy.</li>
+<li>Third-party: NVA hoặc Network Security Integration (in-band/out-of-band) khi cần firewall vendor.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Security team muốn chặn SSH/RDP từ Internet cho mọi project, project không được ghi đè</td><td>Hierarchical firewall policy ở organization với action deny</td><td>VPC firewall rule ở từng project có thể bị sửa. Bẫy: org policy constraint.</td></tr>
+<tr><td>Org muốn đặt guardrail nhưng cho team tự quyết phần còn lại</td><td>Rule deny cụ thể + rule <code>goto_next</code> ở hierarchical policy</td><td>Allow ở hierarchical là quyết định cuối, team không chặn lại được.</td></tr>
+<tr><td>Dev tự thêm network tag “allow-ssh” vào VM để mở firewall</td><td>Dùng service account hoặc secure tag làm target</td><td>Secure tag/SA được kiểm soát bằng IAM.</td></tr>
+<tr><td>Chỉ cho VM gọi ra <code>*.partner.com</code> và chặn quốc gia rủi ro</td><td>Network firewall policy với FQDN object + geolocation (NGFW Standard)</td><td>VPC firewall rule chỉ dùng IP.</td></tr>
+<tr><td>Cần IPS chặn exploit cho traffic east-west giữa VM</td><td>Cloud NGFW Enterprise: firewall endpoint + security profile group</td><td>Standard không có IPS; Cloud Armor chỉ cho LB.</td></tr>
+<tr><td>Hai rule cùng priority 1000 khớp: allow tcp:22 và deny all</td><td>Deny thắng</td><td>Đặt allow priority nhỏ hơn nếu muốn cho phép.</td></tr>
+<tr><td>Đã migrate sang global network firewall policy nhưng VPC rules cũ vẫn quyết định</td><td>Đặt enforcement order BEFORE_CLASSIC_FIREWALL</td><td>Mặc định AFTER_CLASSIC_FIREWALL đánh giá VPC rules trước.</td></tr>
+<tr><td>Cần log traffic bị implied deny</td><td>Tạo rule deny all ingress priority 65534 có logging</td><td>Implied rule không log được.</td></tr>
+<tr><td>Rule áp theo nhóm VM ở VPC peer bằng tag không có tác dụng</td><td>Dùng dải IP nguồn hoặc secure tag (network firewall policy)</td><td>Network tag/SA không xuyên peering.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-firewall-ngfw" class="exam-tips"><h3 id="exam-tips-firewall-ngfw">Tóm tắt</h3><div class="body">
+<ul>
+<li>VPC firewall rule: stateful, priority 0–65535 (1000), implied deny ingress/allow egress (65535), cùng priority deny thắng.</li>
+<li>Target: tag, service account, secure tag (policy); SA/secure tag an toàn hơn tag.</li>
+<li>Hierarchical (org/folder, goto_next) → system → global/regional network policy và VPC rules theo enforcement order.</li>
+<li>AFTER_CLASSIC_FIREWALL mặc định; đổi BEFORE_CLASSIC_FIREWALL khi migrate.</li>
+<li>Tiers: Essentials (tags, address group), Standard (FQDN, geo, threat intel), Enterprise (IPS, TLS inspection, URL filtering, firewall endpoint).</li>
+<li>apply_security_profile_group không có trong regional policy.</li>
+<li>Logging theo rule; implied rule không log.</li>
+</ul>
+</div></aside>

@@ -1,0 +1,145 @@
+<details class="topic" data-track="AWS CDK: construct, app &amp; vòng đời lệnh">
+<summary><span class="t-title">AWS CDK: construct, app &amp; vòng đời lệnh</span></summary>
+<div class="body">
+<h3>Mô hình</h3>
+<pre class="flow-diagram"><code class="language-text">App
+└── Stage (tùy chọn, nhóm stack cho một môi trường)
+    └── Stack (= một CloudFormation stack, gắn account + Region)
+        └── Construct
+            ├── L1: Cfn* (ánh xạ 1-1 resource CloudFormation)
+            ├── L2: API cấp cao, default hợp lý (s3.Bucket, grant*)
+            └── L3: pattern (ApplicationLoadBalancedFargateService)</code></pre>
+<p>CDK viết bằng TypeScript, Python, Java, C#, Go; <code>cdk synth</code> sinh <strong>cloud assembly</strong> (<code>cdk.out</code>: template + asset), deploy vẫn qua CloudFormation.</p>
+<h3>Lệnh chính</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lệnh</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td><code>cdk bootstrap</code></td><td>Tạo stack CDKToolkit: S3 bucket asset, ECR repo, các IAM role (deploy, file/image publishing, lookup, CloudFormation execution). Một lần cho mỗi account/Region</td></tr>
+<tr><td><code>cdk synth</code></td><td>Sinh template; chạy được trong CodeBuild để kiểm tra</td></tr>
+<tr><td><code>cdk diff</code></td><td>So sánh với stack đang chạy (giống review change set)</td></tr>
+<tr><td><code>cdk deploy</code></td><td>Publish asset + tạo/execute change set</td></tr>
+<tr><td><code>cdk deploy --hotswap</code> / <code>cdk watch</code></td><td>Cập nhật nhanh Lambda/ECS bỏ qua CloudFormation, chỉ dùng cho dev (gây drift)</td></tr>
+<tr><td><code>cdk import</code>, <code>cdk migrate</code></td><td>Đưa resource có sẵn / template có sẵn vào CDK</td></tr>
+<tr><td><code>cdk destroy</code></td><td>Xóa stack</td></tr></tbody></table></div>
+<h3>Bootstrap cross-account</h3>
+<pre><code class="language-text"># Ở account Prod: tin tưởng account Tooling để pipeline deploy vào
+cdk bootstrap aws://PROD_ID/us-east-1 \
+  --trust TOOLING_ID \
+  --cloudformation-execution-policies arn:aws:iam::aws:policy/AdministratorAccess</code></pre>
+<ul><li><code>--trust</code> cho account pipeline assume các role deploy của bootstrap.</li>
+<li><code>--cloudformation-execution-policies</code> quyết định quyền thực sự khi tạo resource; production nên thay AdministratorAccess bằng policy giới hạn (hoặc permissions boundary).</li>
+<li>Lỗi "bootstrap stack version" / "SSM parameter /cdk-bootstrap/... not found" → chưa bootstrap hoặc bootstrap cũ ở account/Region đích.</li></ul>
+<h3>Thực hành tốt</h3>
+<ul><li>Commit <code>cdk.context.json</code> để lookup (VPC, AMI) cho kết quả ổn định giữa các lần synth.</li>
+<li><code>RemovalPolicy.RETAIN</code> / <code>SNAPSHOT</code> tương ứng DeletionPolicy. Đổi logical ID (đổi id construct, di chuyển construct) gây replacement.</li>
+<li><strong>Aspects</strong> duyệt toàn bộ construct tree để kiểm tra/sửa (ví dụ bắt buộc encryption, gắn tag). <code>cdk-nag</code> (OSS) dùng Aspects để kiểm tra compliance.</li>
+<li>Unit test với module <code>assertions</code> (<code>Template.fromStack</code>, <code>hasResourceProperties</code>) và snapshot test.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="CDK Pipelines: pipeline tự cập nhật">
+<summary><span class="t-title">CDK Pipelines: pipeline tự cập nhật</span></summary>
+<div class="body">
+<h3>Luồng</h3>
+<div class="flow"><div class="node">Source (CodeConnections / CodeCommit)</div>
+<div class="arrow">↓</div>
+<div class="node">Synth (ShellStep: npm ci, npx cdk synth)</div>
+<div class="arrow">↓</div>
+<div class="node">UpdatePipeline: self-mutation — pipeline tự cập nhật cấu trúc của chính nó</div>
+<div class="arrow">↓</div>
+<div class="node">Assets: publish file asset lên S3, image asset lên ECR</div>
+<div class="arrow">↓</div>
+<div class="node">Stage Dev → test (post step) → ManualApprovalStep → Stage Prod (wave nhiều Region)</div></div>
+<pre><code class="language-text">const pipeline = new CodePipeline(this, 'Pipeline', {
+  crossAccountKeys: true,
+  synth: new ShellStep('Synth', {
+    input: CodePipelineSource.connection('org/repo', 'main', { connectionArn }),
+    commands: ['npm ci', 'npx cdk synth'],
+  }),
+});
+const prod = pipeline.addStage(new AppStage(this, 'Prod', { env: { account: PROD, region: 'us-east-1' } }), {
+  pre:  [new ManualApprovalStep('PromoteToProd')],
+  post: [new ShellStep('SmokeTest', { commands: ['curl -f $URL/health'] })],
+});</code></pre>
+<ul><li>Thêm stage/account mới chỉ cần sửa code và push; pipeline tự mutation rồi chạy tiếp.</li>
+<li><code>crossAccountKeys: true</code> tạo KMS key cho artifact bucket để deploy cross-account.</li>
+<li><code>addWave</code> deploy nhiều stage song song (nhiều Region).</li>
+<li>Pipeline ban đầu phải <code>cdk deploy</code> thủ công một lần.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="AWS SAM: template &amp; CLI">
+<summary><span class="t-title">AWS SAM: template &amp; CLI</span></summary>
+<div class="body">
+<h3>Template</h3>
+<pre><code class="language-yaml">Transform: AWS::Serverless-2016-10-31
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    Tracing: Active
+Resources:
+  OrdersApi:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      CodeUri: src/
+      AutoPublishAlias: live
+      DeploymentPreference:
+        Type: Linear10PercentEvery1Minute
+        Alarms: [!Ref OrdersErrorAlarm]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OrdersTable
+      Events:
+        Get:
+          Type: Api
+          Properties: { Path: /orders, Method: get }
+  OrdersTable:
+    Type: AWS::Serverless::SimpleTable</code></pre>
+<ul><li>Resource type: Function, Api, HttpApi, SimpleTable, LayerVersion, StateMachine, Application (nested app từ Serverless Application Repository), Connector.</li>
+<li>SAM là CloudFormation transform: mọi tính năng CloudFormation (Parameters, Outputs, Conditions, change set) vẫn dùng được.</li>
+<li>Policy template (DynamoDBCrudPolicy, S3ReadPolicy, SQSPollerPolicy...) giúp least privilege nhanh.</li>
+<li><code>DeploymentPreference</code> sinh CodeDeploy application + deployment group; type: Canary10Percent5/10/15/30Minutes, Linear10PercentEvery1/2/3/10Minute(s), AllAtOnce.</li></ul>
+<h3>SAM CLI</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lệnh</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td><code>sam build</code></td><td>Build dependency, chuẩn bị artifact (<code>.aws-sam/</code>)</td></tr>
+<tr><td><code>sam local invoke</code> / <code>start-api</code> / <code>start-lambda</code></td><td>Chạy thử local bằng Docker</td></tr>
+<tr><td><code>sam deploy --guided</code></td><td>Package lên S3/ECR, tạo change set, lưu cấu hình vào <code>samconfig.toml</code></td></tr>
+<tr><td><code>sam sync --watch</code></td><td>Đồng bộ nhanh lên môi trường dev (không dùng cho prod)</td></tr>
+<tr><td><code>sam pipeline bootstrap</code> / <code>init</code></td><td>Tạo resource và cấu hình pipeline CI/CD (CodePipeline, GitHub Actions, GitLab, Jenkins...)</td></tr>
+<tr><td><code>sam logs</code>, <code>sam traces</code></td><td>Xem log CloudWatch và trace X-Ray</td></tr>
+<tr><td><code>sam package</code></td><td>Upload code, xuất template đã thay đường dẫn (tương đương <code>aws cloudformation package</code>)</td></tr></tbody></table></div>
+<h3>Trong CodePipeline (không dùng sam pipeline)</h3>
+<div class="flow flow-h"><span class="node">CodeBuild: sam build + sam package</span>
+<span class="arrow">→</span>
+<span class="node">packaged.yaml (artifact)</span>
+<span class="arrow">→</span>
+<span class="node">CloudFormation action: CHANGE_SET_REPLACE + EXECUTE (capabilities CAPABILITY_IAM, CAPABILITY_AUTO_EXPAND)</span></div>
+<p>Template có Transform cần <code>CAPABILITY_AUTO_EXPAND</code> khi deploy qua change set nested/macro; tạo IAM role cần <code>CAPABILITY_IAM</code> hoặc <code>CAPABILITY_NAMED_IAM</code>.</p>
+</div>
+</details>
+<details class="topic" data-track="So sánh công cụ IaC">
+<summary><span class="t-title">So sánh công cụ IaC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">CloudFormation</th><th scope="col">SAM</th><th scope="col">CDK</th></tr></thead><tbody><tr><td>Ngôn ngữ</td><td>YAML/JSON</td><td>YAML/JSON (cú pháp rút gọn serverless)</td><td>Ngôn ngữ lập trình</td></tr>
+<tr><td>Engine deploy</td><td>CloudFormation</td><td>CloudFormation (transform)</td><td>CloudFormation</td></tr>
+<tr><td>Thế mạnh</td><td>Chuẩn, StackSets, Hooks</td><td>Serverless, test local, deploy dần Lambda</td><td>Trừu tượng hóa, tái sử dụng, vòng lặp/điều kiện, CDK Pipelines</td></tr>
+<tr><td>Test</td><td>cfn-lint, Guard</td><td>sam local, sam validate</td><td>Unit test assertions, cdk-nag</td></tr></tbody></table></div>
+<ul><li>Terraform (bên thứ ba): state lưu S3 + lock; Control Tower có Account Factory for Terraform (AFT). Đề DOP thường ưu tiên công cụ AWS native.</li>
+<li>AWS Proton: đã vào giai đoạn sunset (thông báo 10/2025), không chọn cho giải pháp mới.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td><code>cdk deploy</code> vào account mới lỗi thiếu bucket/role của CDK</td><td>Chạy <code>cdk bootstrap</code> cho account/Region đó</td><td>Mỗi account + Region cần bootstrap riêng</td></tr>
+<tr><td>Pipeline ở tooling account deploy CDK app sang Prod</td><td>Bootstrap Prod với <code>--trust TOOLING</code>; CDK Pipelines <code>crossAccountKeys: true</code></td><td>Không cần tạo IAM user trong Prod</td></tr>
+<tr><td>Thêm môi trường mới mà không sửa pipeline thủ công</td><td>CDK Pipelines self-mutation: thêm Stage trong code rồi push</td><td>Pipeline CodePipeline thuần phải cập nhật riêng</td></tr>
+<tr><td>Bắt buộc mọi bucket trong CDK app bật encryption, phát hiện lúc synth</td><td>Aspect hoặc cdk-nag; unit test assertions</td><td>Config rule chỉ phát hiện sau khi deploy</td></tr>
+<tr><td>Lambda cần canary + rollback theo alarm, khai báo ngắn gọn</td><td>SAM AutoPublishAlias + DeploymentPreference</td><td>Tự tạo CodeDeploy resource thủ công tốn công</td></tr>
+<tr><td>Developer muốn test Lambda + API local trước khi push</td><td><code>sam local start-api</code></td><td><code>sam sync</code> deploy lên cloud thật</td></tr>
+<tr><td>Deploy SAM template qua CloudFormation action bị lỗi "Requires capabilities"</td><td>Thêm CAPABILITY_IAM và CAPABILITY_AUTO_EXPAND</td><td>Transform/macro cần AUTO_EXPAND</td></tr>
+<tr><td>Dev dùng <code>cdk deploy --hotswap</code> cho staging, sau đó stack bị drift</td><td>Chỉ dùng hotswap cho dev; staging/prod deploy qua CloudFormation đầy đủ</td><td>Hotswap bỏ qua CloudFormation</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cdk-sam" class="exam-tips"><h3 id="exam-tips-cdk-sam">Tóm tắt</h3><div class="body">
+<ul><li>CDK: L1/L2/L3 construct → synth ra CloudFormation; bootstrap mỗi account/Region; <code>--trust</code> cho cross-account.</li>
+<li>CDK Pipelines: Synth → self-mutation → Assets → Stage/Wave, có pre/post step và ManualApprovalStep.</li>
+<li>SAM: Transform serverless, Globals, policy template, AutoPublishAlias + DeploymentPreference cho deploy dần Lambda.</li>
+<li>SAM CLI: build, local, deploy --guided (samconfig.toml), sync (dev), pipeline bootstrap/init.</li></ul>
+</div></aside>

@@ -1,0 +1,112 @@
+<details class="topic">
+<summary><span class="t-title">File lớn: Git LFS &amp; git-fat</span></summary>
+<div class="body">
+<p>Git lưu mọi version của mọi file trong lịch sử → file nhị phân lớn (video, PSD, model, dataset) làm repo phình và clone chậm. Giải pháp: lưu <strong>con trỏ</strong> trong Git, nội dung thật ở kho riêng.</p>
+<pre><code class="language-bash">git lfs install                      # cài hook cho máy dev (một lần)
+git lfs track "*.psd" "*.mp4" "models/**"
+git add .gitattributes               # quy tắc track nằm trong .gitattributes
+git add design/banner.psd
+git commit -m "Thêm banner (LFS)"
+git push                             # nội dung lên LFS store, Git chỉ giữ pointer
+git lfs migrate import --include="*.zip" --everything   # chuyển file cũ trong lịch sử sang LFS (rewrite history)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Git LFS</th><th scope="col">git-fat</th></tr></thead><tbody><tr><td>Lưu nội dung</td><td>LFS server của host (Azure Repos, GitHub có sẵn)</td><td>Remote tự quản qua rsync</td></tr>
+<tr><td>Cấu hình</td><td><code>.gitattributes</code> filter=lfs</td><td><code>.gitattributes</code> filter=fat + <code>.gitfat</code></td></tr>
+<tr><td>Hỗ trợ</td><td>Rộng, tích hợp UI, pipeline checkout <code>lfs: true</code></td><td>Công cụ cũ, cộng đồng nhỏ, cần server rsync</td></tr></tbody></table></div>
+<ul><li>Pipeline Azure: <code>- checkout: self</code> với <code>lfs: true</code>; GitHub Actions: <code>actions/checkout</code> với <code>lfs: true</code>.</li>
+<li>GitHub tính quota lưu trữ/băng thông LFS; file lớn hơn giới hạn của GitHub bị chặn push nếu không dùng LFS.</li>
+<li>Bản build/binary không nên commit — đưa vào Azure Artifacts / GitHub Packages / pipeline artifact.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Scale repository: Scalar, partial clone &amp; chia sẻ giữa repo</span></summary>
+<div class="body">
+<h3>Repo lớn (monorepo)</h3>
+<pre><code class="language-bash">scalar clone https://dev.azure.com/contoso/_git/monorepo   # partial clone + sparse-checkout + maintenance nền
+cd monorepo/src
+git sparse-checkout set services/payments shared/lib     # chỉ lấy thư mục cần
+scalar register                                          # bật tối ưu cho repo đã clone sẵn
+
+git clone --filter=blob:none https://github.com/contoso/big.git   # partial clone: tải blob khi cần
+git clone --depth 1 https://github.com/contoso/big.git            # shallow clone cho CI</code></pre>
+<ul><li><strong>Scalar</strong> đi kèm Git (từ 2.38): bật partial clone, sparse-checkout cone mode, commit-graph, multi-pack-index, FSMonitor, background maintenance (<code>git maintenance</code>).</li>
+<li>Pipeline: <code>fetchDepth</code> (shallow fetch) để checkout nhanh; GitHub <code>actions/checkout</code> mặc định <code>fetch-depth: 1</code>.</li>
+<li>Bảo trì: <code>git gc</code>, <code>git maintenance start</code>; tránh commit file sinh ra (dùng <code>.gitignore</code>).</li></ul>
+<h3>Chia sẻ code giữa nhiều repo</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Ưu</th><th scope="col">Nhược</th></tr></thead><tbody><tr><td>Package (NuGet/npm qua Artifacts/Packages)</td><td>Version rõ, tách vòng đời — <strong>khuyến nghị</strong></td><td>Cần pipeline publish</td></tr>
+<tr><td>Git submodule</td><td>Tham chiếu commit cụ thể của repo khác</td><td>Dễ quên update/init (<code>submodules: true</code> khi checkout)</td></tr>
+<tr><td>Git subtree</td><td>Code nằm hẳn trong repo, không cần lệnh đặc biệt khi clone</td><td>Đồng bộ ngược phức tạp</td></tr>
+<tr><td>Multi-repo checkout trong pipeline</td><td><code>resources.repositories</code> + nhiều <code>checkout</code></td><td>Chỉ ở thời điểm build</td></tr>
+<tr><td>Template repo (GitHub) / fork</td><td>Khởi tạo repo mới theo chuẩn</td><td>Không tự đồng bộ thay đổi sau đó</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Quyền repository &amp; tag</span></summary>
+<div class="body">
+<h3>Azure Repos</h3>
+<ul><li>Quyền đặt ở cấp <em>All Git repositories</em> (project), từng repo, hoặc từng branch; kế thừa từ trên xuống. <strong>Deny thắng Allow</strong>; "Not set" = ngầm từ chối nếu không được kế thừa.</li>
+<li>Quyền chính: Read, Contribute, Create branch, Create tag, Contribute to pull requests, Force push, Bypass policies (khi push / khi complete PR), Edit policies, Manage permissions, Delete or disable repository.</li>
+<li>Nhóm mặc định: Readers (Read), Contributors (Contribute, Create branch/tag), Project Administrators (toàn quyền). Có thể chặn tạo branch ở root, chỉ cho tạo dưới <code>feature/</code>, <code>users/</code> bằng quyền Create branch theo namespace.</li>
+<li>Disable repository: chặn truy cập nhưng giữ dữ liệu (ví dụ repo legacy).</li></ul>
+<h3>GitHub</h3>
+<ul><li>Repository role: <strong>Read</strong> → <strong>Triage</strong> (quản lý issue/PR, không push) → <strong>Write</strong> → <strong>Maintain</strong> (quản lý repo, không xóa/đổi setting nhạy cảm) → <strong>Admin</strong>; custom repository role (Enterprise).</li>
+<li>Cấp quyền theo <strong>team</strong> thay vì cá nhân; base permission của org cho mọi member.</li></ul>
+<h3>Tag</h3>
+<pre><code class="language-bash">git tag -a v1.4.0 -m "Release 1.4.0"     # annotated tag: có người tạo, ngày, message (nên dùng cho release)
+git tag v1.4.0-rc1                         # lightweight tag: chỉ là con trỏ
+git tag -s v1.4.0 -m "signed"              # tag có chữ ký GPG/SSH
+git push origin v1.4.0                     # tag không tự push theo branch
+git push origin --tags
+git tag -d v1.4.0-rc1 &amp;&amp; git push origin :refs/tags/v1.4.0-rc1   # xóa tag local và remote</code></pre>
+<ul><li>Bảo vệ tag: quyền Create tag (Azure Repos); tag ruleset (GitHub) để chỉ release manager tạo <code>v*</code>.</li>
+<li>Trigger pipeline theo tag: <code>trigger: tags: include: [v*]</code> (Azure) hoặc <code>on: push: tags: ['v*']</code> (GitHub).</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Khôi phục dữ liệu bằng Git</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sự cố</th><th scope="col">Lệnh/cách khôi phục</th></tr></thead><tbody><tr><td>Lỡ <code>git reset --hard</code>, mất commit local</td><td><code>git reflog</code> tìm SHA → <code>git reset --hard HEAD@{2}</code> hoặc <code>git branch rescue SHA</code></td></tr>
+<tr><td>Cần lấy lại một file từ commit cũ</td><td><code>git restore --source=SHA -- path/file</code> (hoặc <code>git checkout SHA -- path/file</code>)</td></tr>
+<tr><td>Commit lỗi đã push lên branch chung</td><td><code>git revert SHA</code> (tạo commit đảo ngược, không viết lại lịch sử)</td></tr>
+<tr><td>Đưa một commit sang branch khác</td><td><code>git cherry-pick SHA</code></td></tr>
+<tr><td>Commit "lơ lửng" không còn ref</td><td><code>git fsck --lost-found</code></td></tr>
+<tr><td>Tìm commit gây bug</td><td><code>git bisect start / good / bad</code></td></tr>
+<tr><td>Branch bị xóa trên Azure Repos</td><td>Branches → tìm tên branch đã xóa → Restore branch</td></tr>
+<tr><td>Branch của PR đã xóa trên GitHub</td><td>Nút Restore branch trên PR đã đóng</td></tr>
+<tr><td>Repo Azure Repos bị xóa</td><td>Khôi phục từ recycle bin (REST API) trong thời hạn giữ lại</td></tr></tbody></table></div>
+<p>Nguyên tắc: trên branch chia sẻ dùng <code>revert</code>; chỉ <code>reset</code>/rewrite với branch riêng chưa ai dùng.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Xóa dữ liệu nhạy cảm khỏi source control</span></summary>
+<div class="body">
+<div class="flow"><div class="node">1. Thu hồi/rotate secret NGAY (coi như đã lộ)</div><div class="arrow">↓</div><div class="node">2. Viết lại lịch sử: git filter-repo hoặc BFG Repo-Cleaner</div><div class="arrow">↓</div><div class="node">3. Force push mọi branch và tag (tạm cho phép force push)</div><div class="arrow">↓</div><div class="node">4. Mọi người clone lại; xóa fork/clone cũ</div><div class="arrow">↓</div><div class="node">5. GitHub: liên hệ Support xóa cached view/PR refs; bật push protection để chặn lần sau</div></div>
+<pre><code class="language-bash"># Xóa hẳn một file khỏi toàn bộ lịch sử
+git filter-repo --path config/secrets.json --invert-paths
+# Thay chuỗi bí mật bằng ***REMOVED***
+git filter-repo --replace-text replacements.txt
+# BFG (công cụ Java chạy tại chỗ)
+java -jar bfg.jar --delete-files id_rsa --replace-text passwords.txt repo.git
+git push origin --force --all &amp;&amp; git push origin --force --tags</code></pre>
+<ul><li>Chỉ xóa file trong commit mới <strong>không đủ</strong> — secret vẫn trong lịch sử.</li>
+<li><code>git filter-branch</code> cũ, chậm, dễ sai; tài liệu Git khuyến nghị git filter-repo.</li>
+<li>Phòng ngừa: secret scanning push protection (GHAS / GHAzDO), <code>.gitignore</code>, pre-commit hook, dùng Key Vault thay vì file cấu hình.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Team game commit file texture hàng trăm MB, clone rất chậm</td><td>Git LFS track các đuôi file nhị phân (và <code>git lfs migrate</code> cho lịch sử)</td><td>Shallow clone không giải quyết dung lượng repo trên server</td></tr>
+<tr><td>Monorepo khổng lồ, dev chỉ làm vài thư mục</td><td>Scalar clone + sparse-checkout</td><td>Tách repo ngay là thay đổi lớn; submodule không giảm kích thước monorepo</td></tr>
+<tr><td>Chia sẻ thư viện chung cho nhiều repo, có version</td><td>Đóng gói và publish lên Azure Artifacts/GitHub Packages</td><td>Copy code dẫn đến lệch phiên bản</td></tr>
+<tr><td>Commit có connection string đã push lên GitHub</td><td>Rotate secret trước, rồi git filter-repo + force push</td><td>Chỉ xóa file ở commit mới vẫn để lộ trong lịch sử</td></tr>
+<tr><td>Dev lỡ reset hard mất commit chưa push</td><td><code>git reflog</code> rồi reset/branch tại SHA cũ</td><td><code>git revert</code> cần commit còn tồn tại trong lịch sử branch</td></tr>
+<tr><td>Commit lỗi đã lên main dùng chung</td><td><code>git revert</code></td><td>Reset + force push phá lịch sử của người khác</td></tr>
+<tr><td>Chỉ release manager được tạo tag <code>v*</code></td><td>Azure Repos: giới hạn quyền Create tag; GitHub: tag ruleset</td><td>Branch policy không áp cho tag</td></tr>
+<tr><td>Thành viên cần quản lý issue/label nhưng không được push code</td><td>GitHub role Triage</td><td>Write cho phép push; Read không quản lý issue</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Git LFS (<code>git lfs track</code>, .gitattributes, pointer); git-fat là phương án cũ dùng rsync.</li>
+<li>Repo lớn: Scalar, partial clone, sparse-checkout, shallow fetch trong CI; chia sẻ code ưu tiên package.</li>
+<li>Quyền Azure Repos kế thừa, Deny thắng; GitHub role Read/Triage/Write/Maintain/Admin; annotated tag cho release.</li>
+<li>Khôi phục: reflog, restore, revert, cherry-pick, fsck, restore branch.</li>
+<li>Lộ secret: rotate trước, filter-repo/BFG, force push, clone lại, bật push protection.</li></ul></aside>

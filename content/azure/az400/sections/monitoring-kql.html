@@ -1,0 +1,150 @@
+<details class="topic">
+<summary><span class="t-title">Azure Monitor &amp; tích hợp với công cụ DevOps</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Nguồn: App (OpenTelemetry/App Insights) · VM (Azure Monitor Agent + DCR) · AKS (Container insights, Managed Prometheus)
+       · Resource (diagnostic settings) · Activity log · Azure DevOps/GitHub audit stream
+                    │
+        ┌───────────┴────────────┐
+   Metrics (time series)    Logs (Log Analytics workspace, KQL)
+        └───────────┬────────────┘
+   Phân tích: Metrics explorer · Logs · Workbooks · Dashboard · Managed Grafana
+   Hành động: Alert rule (metric / log search / activity log) → Action group (email, SMS, webhook,
+              Logic App, Function, Event Hub, ITSM) → Teams, work item, runbook</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tích hợp</th><th scope="col">Cách làm</th></tr></thead><tbody><tr><td>Gate deploy theo sức khỏe</td><td>Check <strong>Query Azure Monitor alerts</strong> trên environment (Azure Pipelines); post-deploy theo dõi alert trước khi sang ring tiếp</td></tr>
+<tr><td>Đánh dấu thời điểm deploy trên biểu đồ</td><td><strong>Release annotation</strong> trong Application Insights, tạo từ pipeline (Azure CLI/REST) sau mỗi deploy</td></tr>
+<tr><td>Tạo work item từ sự cố</td><td>App Insights Work Items integration (Azure Boards/GitHub issue) từ trang chi tiết lỗi; hoặc action group → Logic App/webhook tạo work item</td></tr>
+<tr><td>Log của Azure DevOps</td><td>Auditing streaming tới Log Analytics / Splunk / Event Grid</td></tr>
+<tr><td>Log của GitHub</td><td>Audit log streaming (Enterprise) tới Event Hubs, Blob Storage, Splunk...</td></tr>
+<tr><td>Hạ tầng dưới dạng code</td><td>Alert rule, action group, DCR, workbook khai báo bằng Bicep/Terraform cùng ứng dụng</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Thu thập telemetry: App Insights, VM, Container, Storage, Network</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Thu thập</th><th scope="col">Cách bật</th></tr></thead><tbody><tr><td><strong>Application Insights</strong></td><td>Request, dependency, exception, trace, custom event, page view, availability</td><td>Resource <strong>workspace-based</strong> + <strong>connection string</strong>; OpenTelemetry Distro (.NET/Node.js/Python: Microsoft OpenTelemetry Distro; Java: Azure Monitor OpenTelemetry Distro); autoinstrumentation cho App Service; JavaScript SDK cho trình duyệt</td></tr>
+<tr><td><strong>VM insights</strong></td><td>CPU, memory, disk, network của guest; Map (process, kết nối) với Dependency agent</td><td>Azure Monitor Agent + Data Collection Rule; bật qua portal/Azure Policy</td></tr>
+<tr><td><strong>Container insights</strong></td><td>Log container (ContainerLogV2), inventory node/pod, sự kiện K8s; metric qua Managed Prometheus</td><td>Add-on monitoring cho AKS/Arc Kubernetes, DCR; Managed Grafana để xem dashboard</td></tr>
+<tr><td>Azure Monitor for Storage (Storage insights)</td><td>Availability, latency (E2E vs server), transactions, capacity của storage account</td><td>Có sẵn từ platform metrics; workbook trong Insights</td></tr>
+<tr><td>Azure Monitor for Networks (Network insights)</td><td>Topology, health tài nguyên mạng, Connection monitor, traffic analytics (NSG/VNet flow logs)</td><td>Có sẵn; bật Connection monitor/flow logs khi cần</td></tr></tbody></table></div>
+<ul><li>Availability test: dùng <strong>Standard test</strong> (verb, header, kiểm tra TLS); URL ping test đã deprecated, retire 30/09/2028. Khuyến nghị tối thiểu 5 location.</li>
+<li>Diagnostic settings gửi resource log/metric về workspace, Storage hoặc Event Hub.</li>
+<li>Sampling trong App Insights giảm chi phí; giữ tương quan request–dependency.</li></ul>
+<pre><code class="language-bash"># App Service: bật App Insights bằng connection string (không dùng instrumentation key)
+az monitor app-insights component create -a ai-web -g rg-web -l westeurope --workspace law-contoso
+az webapp config appsettings set -g rg-web -n web-contoso \
+  --settings APPLICATIONINSIGHTS_CONNECTION_STRING="$(az monitor app-insights component show -a ai-web -g rg-web --query connectionString -o tsv)"</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Monitoring trong GitHub &amp; alert cho pipeline</span></summary>
+<div class="body">
+<h3>GitHub insights</h3>
+<ul><li><strong>Repository Insights</strong>: Pulse, Contributors, Community, Traffic, Commits, Code frequency, Dependency graph (bật trong Settings → Code security), Network, Forks.</li>
+<li><strong>Projects Insights</strong>: tạo chart mới → chọn layout (bar, column, line, stacked area), trục X theo field (Status, Iteration, Assignee...), group by, trục Y = count hoặc sum field số; <em>current chart</em> (trạng thái hiện tại) và <em>historical chart</em> (theo thời gian, ví dụ burn-up).</li>
+<li><strong>Actions usage metrics</strong> (phút theo repo/workflow/runner) và <strong>performance metrics</strong> (thời gian chạy, queue time, failure rate) ở Insights của organization.</li></ul>
+<h3>Alert cho GitHub Actions &amp; Azure Pipelines</h3>
+<pre><code class="language-yaml"># GitHub Actions: báo Teams khi workflow lỗi
+  notify:
+    needs: [build, deploy]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+        curl -sS -H 'Content-Type: application/json' \
+          -d '{"text":"Workflow ${{ github.workflow }} lỗi: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"}' \
+          "${{ secrets.TEAMS_WEBHOOK_URL }}"</code></pre>
+<ul><li>GitHub: cài đặt notification cho Actions (chỉ khi fail), app GitHub cho Teams/Slack (<code>@github subscribe org/repo workflows</code>), webhook sự kiện <code>workflow_run</code>/<code>workflow_job</code>.</li>
+<li>Azure Pipelines: notification subscription (build failed, deployment pending approval) cho team/nhóm; service hook "Build completed"/"Run state changed" tới Teams, Slack, Web Hook, Service Bus; app Azure Pipelines cho Teams.</li>
+<li>Alert ứng dụng sau deploy: Azure Monitor alert rule + action group; liên kết với check của environment.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Phân tích metric, usage &amp; distributed tracing</span></summary>
+<div class="body">
+<h3>Chỉ số hạ tầng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Metric</th><th scope="col">Dấu hiệu</th></tr></thead><tbody><tr><td>CPU</td><td>Percentage CPU, % Processor Time</td><td>Cao kéo dài → scale out/up, tìm hot path bằng Profiler</td></tr>
+<tr><td>Memory</td><td>Available Memory Bytes, working set</td><td>Giảm dần không hồi phục → memory leak</td></tr>
+<tr><td>Disk</td><td>Disk IOPS, queue depth, read/write bytes, % used</td><td>Queue depth cao → throttling, cần disk SKU lớn hơn</td></tr>
+<tr><td>Network</td><td>Network In/Out, dropped packets, latency (Connection monitor)</td><td>Bão hòa băng thông, lỗi kết nối tới dependency</td></tr></tbody></table></div>
+<h3>Telemetry ứng dụng</h3>
+<ul><li><strong>Performance</strong>: thời gian theo operation, phân phối duration, dependency chậm; <strong>Failures</strong>: exception, response code, dependency lỗi; <strong>Live metrics</strong> real-time; <strong>Profiler</strong>, <strong>Snapshot debugger</strong> (.NET).</li>
+<li><strong>Usage</strong>: users, sessions, events, funnels, user flows, cohorts — đánh giá tính năng mới/A-B test.</li></ul>
+<h3>Distributed tracing</h3>
+<pre class="flow-diagram"><code class="language-text">Browser ──► API Gateway ──► Order API ──► Payment API ──► SQL
+   └──────── cùng operation_Id (W3C Trace Context: header traceparent) ────────┘
+   request (server span) ↔ dependency (client span) ↔ exception/trace đều mang operation_Id</code></pre>
+<ul><li><strong>Application map</strong>: đồ thị component và dependency, tỉ lệ lỗi/latency trên từng cạnh.</li>
+<li><strong>End-to-end transaction details</strong>: Gantt của một request qua mọi service, nhảy tới exception/log liên quan.</li>
+<li>Đặt <code>cloud_RoleName</code> (service.name trong OpenTelemetry) cho mỗi service để map hiển thị đúng.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">KQL cơ bản</span></summary>
+<div class="body">
+<pre><code class="language-text">// Top operation chậm nhất 1 giờ qua (bảng App Insights; trong workspace là AppRequests)
+requests
+| where timestamp &gt; ago(1h)
+| summarize calls = count(), avgMs = avg(duration), p95 = percentile(duration, 95) by name
+| order by p95 desc
+| take 10
+
+// Tỉ lệ lỗi theo 5 phút, vẽ biểu đồ
+requests
+| where timestamp &gt; ago(24h)
+| summarize failed = countif(success == false), total = count() by bin(timestamp, 5m)
+| extend failRate = round(100.0 * failed / total, 2)
+| render timechart
+
+// Dependency lỗi theo target
+dependencies
+| where timestamp &gt; ago(1d) and success == false
+| summarize count() by target, type, resultCode
+
+// Theo một transaction cụ thể
+union requests, dependencies, exceptions, traces
+| where operation_Id == "4bf92f3577b34da6a3ce929d0e0e4736"
+| project timestamp, itemType, name, duration, message
+| order by timestamp asc
+
+// CPU VM (Log Analytics)
+Perf
+| where ObjectName == "Processor" and CounterName == "% Processor Time"
+| summarize avgCpu = avg(CounterValue) by Computer, bin(TimeGenerated, 5m)
+
+// Máy mất heartbeat hơn 10 phút
+Heartbeat
+| summarize lastSeen = max(TimeGenerated) by Computer
+| where lastSeen &lt; ago(10m)
+
+// Pod không ở trạng thái Running (Container insights)
+KubePodInventory
+| where TimeGenerated &gt; ago(30m) and PodStatus != "Running"
+| distinct Name, Namespace, PodStatus</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Toán tử</th><th scope="col">Công dụng</th></tr></thead><tbody><tr><td><code>where</code>, <code>project</code>, <code>extend</code></td><td>Lọc hàng, chọn cột, thêm cột tính toán</td></tr>
+<tr><td><code>summarize ... by</code>, <code>bin()</code></td><td>Gom nhóm, tổng hợp theo khoảng thời gian</td></tr>
+<tr><td><code>count()</code>, <code>countif()</code>, <code>avg()</code>, <code>percentile()</code>, <code>dcount()</code></td><td>Hàm tổng hợp</td></tr>
+<tr><td><code>order by</code>/<code>sort</code>, <code>top N by</code>, <code>take</code></td><td>Sắp xếp, lấy N dòng</td></tr>
+<tr><td><code>join</code>, <code>union</code>, <code>distinct</code>, <code>parse</code>, <code>mv-expand</code></td><td>Kết hợp bảng, tách chuỗi/mảng</td></tr>
+<tr><td><code>render timechart</code>/<code>barchart</code></td><td>Vẽ biểu đồ; ghim lên dashboard/workbook, dùng làm log search alert</td></tr></tbody></table></div>
+<p><strong>So với AWS/GCP</strong>: Log Analytics + KQL ≈ CloudWatch Logs Insights / Cloud Logging + Log Analytics (SQL); App Insights ≈ X-Ray + CloudWatch Application Signals / Cloud Trace + Cloud Monitoring.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Thấy rõ lỗi tăng sau lần deploy nào trên biểu đồ App Insights</td><td>Tạo release annotation từ pipeline sau mỗi deploy</td><td>Đối chiếu thủ công lịch sử pipeline chậm, dễ sai</td></tr>
+<tr><td>Tìm service nào trong chuỗi microservice gây chậm</td><td>Application map + end-to-end transaction (distributed tracing)</td><td>Metric CPU từng VM không cho biết luồng request</td></tr>
+<tr><td>Theo dõi CPU, memory, disk của VM và các tiến trình kết nối ra ngoài</td><td>VM insights (AMA + DCR, Map với Dependency agent)</td><td>Platform metric của VM không có memory trong guest và map tiến trình</td></tr>
+<tr><td>Log và trạng thái pod của AKS</td><td>Container insights (ContainerLogV2, KubePodInventory)</td><td>Activity log chỉ ghi thao tác control plane Azure</td></tr>
+<tr><td>Kiểm tra endpoint public từ nhiều vùng, có kiểm tra TLS</td><td>Standard availability test</td><td>URL ping test đã deprecated</td></tr>
+<tr><td>Liệt kê máy mất kết nối agent</td><td>KQL trên <code>Heartbeat</code> với <code>max(TimeGenerated)</code> &lt; <code>ago(10m)</code></td><td>Bảng Perf chỉ có counter, không báo mất kết nối rõ ràng</td></tr>
+<tr><td>Biểu đồ số item theo Status theo thời gian trong GitHub Projects</td><td>Projects Insights historical chart</td><td>Repository Insights không đọc field của Project</td></tr>
+<tr><td>Nhận tin Teams khi workflow GitHub Actions fail</td><td>Job <code>if: failure()</code> gửi webhook, hoặc app GitHub cho Teams subscribe workflows</td><td>Email notification cá nhân không tới kênh team</td></tr>
+<tr><td>Ứng dụng mới cần instrumentation chuẩn mở</td><td>OpenTelemetry Distro + connection string</td><td>Instrumentation key là cách cũ; SDK classic không khuyến nghị cho dự án mới</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Azure Monitor: metrics + Log Analytics, AMA + DCR, diagnostic settings, alert rule + action group; tích hợp DevOps qua check Azure Monitor alerts, release annotation, work item.</li>
+<li>App Insights workspace-based, connection string, OpenTelemetry Distro; VM/Container/Storage/Network insights; Standard availability test.</li>
+<li>GitHub: repository Insights, Projects charts (current/historical), Actions usage/performance metrics; alert qua notification, app Teams, <code>if: failure()</code>.</li>
+<li>Distributed tracing: operation_Id, traceparent, Application map, transaction details, cloud_RoleName.</li>
+<li>KQL: where, project, extend, summarize by bin, percentile, render; bảng requests/dependencies/exceptions/Perf/Heartbeat/KubePodInventory.</li></ul></aside>

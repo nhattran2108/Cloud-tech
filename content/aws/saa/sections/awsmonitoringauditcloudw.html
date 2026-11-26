@@ -1,0 +1,326 @@
+<details class="topic" data-track="Amazon CloudWatch: metrics, logs, alarms &amp; insights">
+<summary><span class="t-title">Amazon CloudWatch: metrics, logs, alarms &amp; insights</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon CloudWatch là dịch vụ Monitoring &amp; Observability, giúp theo dõi hiệu năng, trạng thái và lỗi của hệ thống.</p>
+<pre class="flow-diagram"><code class="language-text">AWS Resources / Applications
+          ↓
+     Metrics + Logs
+          ↓
+      CloudWatch
+      ├── Dashboard → Hiển thị
+      ├── Insights  → Phân tích
+      └── Alarms    → Cảnh báo / Automation</code></pre>
+<p>CloudWatch trả lời câu hỏi: Hệ thống đang hoạt động như thế nào?</p>
+<h3>CloudWatch Metrics</h3>
+<p>Metric là một giá trị được đo theo thời gian, ví dụ CPUUtilization, RequestCount, Latency, Errors.</p>
+<p>Namespace: Nhóm chứa Metric của một dịch vụ, ví dụ AWS/EC2, AWS/Lambda.</p>
+<p>Dimension: Thuộc tính giúp phân biệt Metric của từng tài nguyên, ví dụ InstanceId.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Monitoring</th><th scope="col">Tần suất thu thập</th></tr></thead><tbody><tr><td>EC2 Basic Monitoring</td><td>5 phút, Status Check mỗi 1 phút</td></tr>
+<tr><td>EC2 Detailed Monitoring</td><td>1 phút, có phí</td></tr>
+<tr><td>RDS Default Monitoring</td><td>1 phút</td></tr>
+<tr><td>RDS Enhanced Monitoring</td><td>OS Metrics, nhanh nhất 1 giây</td></tr>
+<tr><td>Custom High-resolution Metrics</td><td>Có thể đạt 1 giây</td></tr></tbody></table></div>
+<p>EC2 mặc định có CPU và Network Metrics nhưng không có RAM Usage hoặc dung lượng trống của Filesystem.</p>
+<h3>CloudWatch Agent</h3>
+<p>Cài đặt trên EC2 hoặc Server On-premises để thu thập thêm System Metrics và Application Logs.</p>
+<div class="flow"><div class="node">EC2 / On-premises</div>
+<div class="arrow">↓</div>
+<div class="node">CloudWatch Agent</div>
+<div class="arrow">↓</div>
+<div class="node">RAM + Disk + Swap + Logs</div>
+<div class="arrow">↓</div>
+<div class="node">CloudWatch</div></div>
+<p>Agent cần Configuration và IAM Permission phù hợp.</p>
+<h3>CloudWatch Logs</h3>
+<p>Tập trung và lưu trữ Logs từ Lambda, ECS, EC2, API Gateway, CloudTrail, VPC Flow Logs...</p>
+<p>Log Group: Nhóm các Log có cùng mục đích và cấu hình Retention.</p>
+<p>Log Stream: Chuỗi Log Event từ một nguồn cụ thể.</p>
+<p>Logs Insights: Truy vấn, tìm kiếm và tổng hợp Logs đã lưu.</p>
+<div class="flow flow-h"><span class="node">CloudWatch Logs</span>
+<span class="arrow">→</span>
+<span class="node">Logs Insights</span>
+<span class="arrow">→</span>
+<span class="node">Filter / Search / Aggregate</span></div>
+<p>Ví dụ tìm 20 Log lỗi gần nhất:</p>
+<pre><code class="language-text">fields @timestamp, @message
+| filter @message like /ERROR/
+| sort @timestamp desc
+| limit 20</code></pre>
+<h3>Đưa Logs và Metrics ra ngoài</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>S3 Export</td><td>Xuất Logs theo Batch, không Real-time.</td></tr>
+<tr><td>Subscription Filter</td><td>Gửi Logs gần Real-time đến Lambda, Kinesis hoặc Firehose.</td></tr>
+<tr><td>Metric Filter</td><td>Chuyển thông tin trong Logs thành Metric.</td></tr>
+<tr><td>Metric Streams</td><td>Liên tục gửi Metrics sang hệ thống bên ngoài.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">CloudWatch Logs</span>
+<span class="arrow">→</span>
+<span class="node">Subscription Filter</span>
+<span class="arrow">→</span>
+<span class="node">Firehose</span>
+<span class="arrow">→</span>
+<span class="node">S3</span></div>
+<div class="flow flow-h"><span class="node">CloudWatch Metrics</span>
+<span class="arrow">→</span>
+<span class="node">Metric Streams</span>
+<span class="arrow">→</span>
+<span class="node">Firehose</span>
+<span class="arrow">→</span>
+<span class="node">Destination</span></div>
+<h3>CloudWatch Alarms</h3>
+<p>Theo dõi Metric và kích hoạt Action khi đáp ứng điều kiện đã cấu hình.</p>
+<pre class="flow-diagram"><code class="language-text">CPU &gt; 80%
+    ↓
+CloudWatch Alarm
+    ├── SNS → Notification
+    ├── Auto Scaling → Thêm EC2
+    └── Lambda → Automation</code></pre>
+<p>Alarm có ba trạng thái: OK, ALARM, INSUFFICIENT_DATA.</p>
+<p>Composite Alarm: Kết hợp trạng thái của nhiều Alarm bằng AND/OR, giúp giảm cảnh báo không cần thiết.</p>
+<div class="flow"><div class="node">CPU Alarm + Disk Alarm</div>
+<div class="arrow">↓ AND</div>
+<div class="node">Composite Alarm</div>
+<div class="arrow">↓</div>
+<div class="node">Notification</div></div>
+<p>Metric Filter + Alarm: Dùng khi muốn cảnh báo dựa trên nội dung Logs.</p>
+<div class="flow"><div class="node">Application Logs</div>
+<div class="arrow">↓ Metric Filter</div>
+<div class="node">ERROR Count Metric</div>
+<div class="arrow">↓ Alarm</div>
+<div class="node">SNS Notification</div></div>
+<h3>EC2 Status Check &amp; Recovery</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Status Check</th><th scope="col">Kiểm tra</th></tr></thead><tbody><tr><td>System Status</td><td>Hạ tầng vật lý của AWS.</td></tr>
+<tr><td>Instance Status</td><td>OS và Network bên trong Instance.</td></tr>
+<tr><td>Attached EBS Status</td><td>Khả năng truy cập EBS Volume.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">StatusCheckFailed_System</div>
+<div class="arrow">↓</div>
+<div class="node">CloudWatch Alarm</div>
+<div class="arrow">↓</div>
+<div class="node">EC2 Recover → Hardware khỏe mạnh</div></div>
+<p>CloudWatch Alarm hỗ trợ các EC2 Actions như Stop, Reboot, Terminate và Recover trong điều kiện phù hợp. </p>
+<p>Amazon CloudWatch</p>
+<h3>CloudWatch Insights</h3>
+<p>Các công cụ Monitoring chuyên biệt:</p>
+<ul><li>Container Insights: Giám sát ECS, EKS và Container.</li>
+<li>Lambda Insights: Theo dõi CPU, Memory và hiệu năng Lambda.</li>
+<li>Contributor Insights: Xác định nguồn đóng góp nhiều nhất, ví dụ IP gửi nhiều Request lỗi.</li>
+<li>Application Insights: Theo dõi ứng dụng và các Dependency.</li></ul>
+<h3>CloudWatch Network Synthetic Monitor</h3>
+<p>Giúp giám sát chất lượng kết nối mạng, bao gồm kết nối giữa AWS và On-premises qua VPN hoặc Direct Connect.</p>
+<div class="flow"><div class="node">VPC Subnet → Network Probe → On-premises Endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">CloudWatch Metrics</div>
+<div class="arrow">↓</div>
+<div class="node">Alarm</div></div>
+<p>Sử dụng Probe để đo Round-trip Time (RTT) và Packet Loss. AWS quản lý hạ tầng Probe, không cần tự triển khai EC2 để kiểm tra mạng. </p>
+<p>Amazon CloudWatch+1</p>
+<h3>Cross-Account Observability (OAM)</h3>
+<p>Giám sát tập trung Metrics, Logs và Traces từ nhiều AWS Account trong cùng Region.</p>
+<pre class="flow-diagram"><code class="language-text">Source Account A (OAM Link) ──┐
+Source Account B (OAM Link) ──┼── Monitoring Account (OAM Sink)
+Source Account C (OAM Link) ──┘</code></pre>
+<p>CloudWatch Dashboard cũng hỗ trợ chia sẻ cho người xem bên ngoài mà không cần tạo IAM User riêng.</p>
+<h3>[Ngừng hỗ trợ] CloudWatch Logs Agent (Legacy)</h3>
+<p>Agent cũ chỉ thu thập Logs và đã ngừng hỗ trợ. Sử dụng Unified CloudWatch Agent để thu thập cả Metrics và Logs. </p>
+<p>Amazon CloudWatch Logs</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon EventBridge">
+<summary><span class="t-title">Amazon EventBridge</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon EventBridge là Serverless Event Bus, giúp tiếp nhận, lọc và định tuyến Event đến các dịch vụ cần xử lý.</p>
+<p>Tên cũ là CloudWatch Events.</p>
+<div class="flow"><div class="node">Event Source</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge Event Bus</div>
+<div class="arrow">↓</div>
+<div class="node">Rule (Event Pattern)</div>
+<div class="arrow">↓</div>
+<div class="node">Target (Lambda / SQS / SNS / Step Functions)</div></div>
+<p>Producer chỉ cần phát Event, không cần biết Consumer nào sẽ xử lý.</p>
+<h3>Event Bus</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Default Event Bus</td><td>Nhận Event từ AWS Services.</td></tr>
+<tr><td>Custom Event Bus</td><td>Nhận Event từ ứng dụng tự xây dựng.</td></tr>
+<tr><td>Partner Event Bus</td><td>Nhận Event từ SaaS Partner như Datadog, Zendesk.</td></tr></tbody></table></div>
+<h3>Event Pattern &amp; Rules</h3>
+<p>Rule kiểm tra nội dung JSON của Event và chuyển đến Target nếu đáp ứng điều kiện.</p>
+<pre class="flow-diagram"><code class="language-text">Order Service → OrderCreated
+                     ↓
+                EventBridge
+                ├── Lambda → Inventory
+                ├── SQS → Email Worker
+                └── Kinesis → Analytics</code></pre>
+<p>Target là dịch vụ thực hiện công việc; EventBridge chỉ định tuyến Event.</p>
+<h3>EventBridge Scheduler</h3>
+<p>Chạy tác vụ theo thời gian bằng Cron, Rate Expression hoặc lịch chạy một lần.</p>
+<div class="flow"><div class="node">08:00 mỗi ngày</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge Scheduler</div>
+<div class="arrow">↓</div>
+<div class="node">Lambda / ECS Task / Step Functions</div></div>
+<p>[Legacy] Scheduled Rules: AWS khuyến nghị sử dụng EventBridge Scheduler thay cho Scheduled Rules cũ. </p>
+<p>Amazon EventBridge</p>
+<h3>Các tính năng khác</h3>
+<p>Archive &amp; Replay: Lưu Event và phát lại khi cần kiểm thử Consumer mới hoặc xử lý lại sau sự cố.</p>
+<p>Schema Registry: Quản lý cấu trúc Event, giúp ứng dụng biết Event chứa những Field nào.</p>
+<p>Cross-Account: Chuyển Event giữa các AWS Account, cần IAM Permission và Event Bus Policy phù hợp.</p>
+<p>Retry &amp; DLQ: Thử gửi lại Event khi Delivery thất bại và lưu Event không gửi được vào SQS DLQ. Consumer vẫn cần Idempotency.</p>
+<h3>CloudTrail + EventBridge</h3>
+<div class="flow"><div class="node">User gọi DeleteTable API</div>
+<div class="arrow">↓</div>
+<div class="node">CloudTrail ghi nhận</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge Rule</div>
+<div class="arrow">↓</div>
+<div class="node">SNS → Security Team</div></div>
+<p>EventBridge phản ứng sau khi Event xảy ra, không ngăn chặn API Call trước đó.</p>
+<h3>EventBridge vs SNS vs SQS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>EventBridge</td><td>Lọc và định tuyến Event theo Rule.</td></tr>
+<tr><td>SNS</td><td>Phân phối Message đến nhiều Subscriber.</td></tr>
+<tr><td>SQS</td><td>Lưu Message chờ Consumer xử lý.</td></tr>
+<tr><td>EventBridge Scheduler</td><td>Kích hoạt tác vụ theo thời gian.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AWS CloudTrail">
+<summary><span class="t-title">AWS CloudTrail</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS CloudTrail là dịch vụ Audit Logging, ghi lại hoạt động API trong AWS Account từ Console, CLI, SDK và AWS Services.</p>
+<p>CloudTrail trả lời bốn câu hỏi: Ai? Làm gì? Khi nào? Từ đâu?</p>
+<pre class="flow-diagram"><code class="language-text">EC2 bị Terminate
+       ↓
+CloudTrail
+├── User / IAM Role
+├── API: TerminateInstances
+├── Source IP
+└── Timestamp</code></pre>
+<h3>Event History &amp; Trail</h3>
+<p>Event History: Mặc định lưu Management Events trong 90 ngày theo từng Region.</p>
+<p>Trail: Cấu hình gửi Event lâu dài vào S3, có thể tích hợp thêm CloudWatch Logs.</p>
+<div class="flow flow-h"><span class="node">CloudTrail</span>
+<span class="arrow">→</span>
+<span class="node">Multi-Region Trail</span>
+<span class="arrow">→</span>
+<span class="node">S3</span>
+<span class="arrow">→</span>
+<span class="node">Athena</span></div>
+<p>Có thể sử dụng Organization Trail để thu thập CloudTrail Logs từ nhiều Account trong AWS Organizations.</p>
+<h3>Các loại Event</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Management Events</td><td>Quản lý tài nguyên</td><td>CreateSubnet, TerminateInstances</td></tr>
+<tr><td>Data Events</td><td>Thao tác trực tiếp trên dữ liệu</td><td>S3 GetObject, Lambda Invoke</td></tr>
+<tr><td>Insights Events</td><td>Phát hiện hoạt động API bất thường</td><td>API Call Rate tăng đột biến</td></tr>
+<tr><td>Network Activity Events</td><td>Hoạt động API qua VPC Endpoint được hỗ trợ</td><td>API Call bị Endpoint Policy từ chối</td></tr></tbody></table></div>
+<p>Data Events không được bật mặc định, có thể phát sinh chi phí lớn do số lượng Event cao.</p>
+<h3>CloudTrail Insights</h3>
+<p>Phát hiện hoạt động API bất thường dựa trên mức hoạt động thông thường (Baseline).</p>
+<h3>Bình thường: 10 API calls/phút</h3>
+<div class="flow"><div class="node">Đột nhiên:   1.000 API calls/phút</div>
+<div class="arrow">↓</div>
+<div class="node">CloudTrail Insights</div>
+<div class="arrow">↓</div>
+<div class="node">Anomaly Event</div></div>
+<h3>[Không nhận khách hàng mới] AWS CloudTrail Lake</h3>
+<p>Tính năng lưu trữ và truy vấn Audit Event bằng SQL, không nhận khách hàng mới từ 31/05/2026.</p>
+<p>Có thể sử dụng CloudTrail Trail kết hợp S3 và Athena để phân tích Audit Logs. CloudTrail thông thường vẫn được hỗ trợ. </p>
+<p>AWS CloudTrail</p>
+<h3>Phân biệt các loại Access Logs</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Log</th><th scope="col">Nội dung ghi nhận</th></tr></thead><tbody><tr><td>CloudTrail</td><td>Ai gọi AWS API nào, khi nào.</td></tr>
+<tr><td>VPC Flow Logs</td><td>Source/Destination IP, Port, Protocol, ACCEPT/REJECT.</td></tr>
+<tr><td>ALB / CloudFront Access Logs</td><td>Thông tin HTTP/HTTPS Request.</td></tr>
+<tr><td>S3 Server Access Logs</td><td>Request truy cập S3 Bucket/Object.</td></tr>
+<tr><td>AWS WAF Logs</td><td>Web Request và kết quả kiểm tra Rule.</td></tr></tbody></table></div>
+<p>VPC Flow Logs không chứa nội dung HTTP Body.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Config &amp; compliance automation">
+<summary><span class="t-title">AWS Config &amp; compliance automation</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Config theo dõi cấu hình tài nguyên theo thời gian và kiểm tra tài nguyên có tuân thủ quy tắc đã đặt hay không.</p>
+<pre class="flow-diagram"><code class="language-text">AWS Resource
+      ↓
+AWS Config
+      ├── Configuration History
+      └── Config Rules
+              ├── COMPLIANT
+              └── NON_COMPLIANT</code></pre>
+<h3>Configuration History</h3>
+<p>Lưu lịch sử thay đổi cấu hình của tài nguyên.</p>
+<pre class="flow-diagram"><code class="language-text">10:00 → S3 Bucket Private
+11:00 → S3 Bucket Public
+12:00 → S3 Bucket Private</code></pre>
+<p>Config cho biết cấu hình thay đổi như thế nào; CloudTrail giúp xác định ai thực hiện thay đổi đó.</p>
+<h3>AWS Config Rules</h3>
+<p>Kiểm tra tài nguyên có đáp ứng yêu cầu Compliance hay không.</p>
+<p>AWS Managed Rules: Quy tắc được AWS xây dựng sẵn.</p>
+<p>Custom Rules: Quy tắc tùy chỉnh bằng Lambda hoặc Guard Policy.</p>
+<p>Rule có thể được đánh giá khi cấu hình thay đổi hoặc theo lịch định kỳ, tùy loại Rule.</p>
+<p>Ví dụ:</p>
+<p>Config Rule: Không mở SSH cho toàn Internet</p>
+<pre class="flow-diagram"><code class="language-text">SG: Port 22 + Company IP → COMPLIANT
+SG: Port 22 + 0.0.0.0/0  → NON_COMPLIANT</code></pre>
+<p>AWS Config phát hiện cấu hình vi phạm nhưng không tự chặn hành động thay đổi tài nguyên. Muốn ngăn chặn, sử dụng các cơ chế như SCP hoặc IAM Policy phù hợp.</p>
+<h3>Notification &amp; Auto Remediation</h3>
+<p>AWS Config có thể kết hợp EventBridge, SNS để gửi cảnh báo hoặc SSM Automation để tự động sửa cấu hình vi phạm.</p>
+<pre class="flow-diagram"><code class="language-text">Security Group mở SSH ra Internet
+              ↓
+AWS Config → NON_COMPLIANT
+              ├── EventBridge → SNS Alert
+              └── SSM Automation → Fix Configuration</code></pre>
+<p>Auto Remediation phải được cấu hình trước và có IAM Permission phù hợp.</p>
+<h3>AWS Config Aggregator</h3>
+<p>Tổng hợp Resource Inventory, Configuration và Compliance Status từ nhiều Account, nhiều Region.</p>
+<pre class="flow-diagram"><code class="language-text">Account A / Region A ──┐
+Account B / Region B ──┼── Config Aggregator
+Account C / Region C ──┘         ↓
+                        Central Security Account</code></pre>
+<p>Aggregator chỉ tổng hợp thông tin, không tự bật Config tại Account nguồn hoặc tự sửa tài nguyên.</p>
+<p>Config cũng có thể lưu Configuration History vào S3 để phân tích bằng Athena.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS X-Ray &amp; Amazon Managed Grafana">
+<summary><span class="t-title">AWS X-Ray &amp; Amazon Managed Grafana</span></summary>
+<div class="body">
+<h3>AWS X-Ray</h3>
+<p>Dịch vụ Distributed Tracing, giúp theo dõi đường đi của Request qua nhiều Microservice để tìm nguyên nhân gây lỗi hoặc Bottleneck.</p>
+<div class="flow"><div class="node">Request</div>
+<div class="arrow">↓</div>
+<div class="node">API Gateway (20ms)</div>
+<div class="arrow">↓</div>
+<div class="node">Lambda (50ms)</div>
+<div class="arrow">↓</div>
+<div class="node">Database (2.000ms) ← Bottleneck</div></div>
+<p>X-Ray sử dụng Trace, Segment và Subsegment để mô tả quá trình xử lý Request, đồng thời xây dựng Service Map.</p>
+<h3>[Maintenance Mode] AWS X-Ray SDK &amp; Daemon</h3>
+<p>Từ 25/02/2026, X-Ray SDK và Daemon chuyển sang Maintenance Mode, chỉ nhận bản cập nhật bảo mật.</p>
+<p>AWS khuyến nghị chuyển sang OpenTelemetry hoặc AWS Distro for OpenTelemetry (ADOT). Bản thân dịch vụ X-Ray vẫn được hỗ trợ. </p>
+<p>AWS X-Ray+1</p>
+<h3>Amazon Managed Grafana</h3>
+<p>Managed Visualization Service giúp tạo Dashboard tập trung từ nhiều nguồn Monitoring mà không cần tự vận hành Grafana Server.</p>
+<pre class="flow-diagram"><code class="language-text">CloudWatch ──┐
+Prometheus ──┼── Managed Grafana → Dashboard
+X-Ray ───────┤
+OpenSearch ─┘</code></pre>
+<p>Hỗ trợ đăng nhập thông qua IAM Identity Center và các cơ chế xác thực phù hợp.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-awsmonitoringauditcloudw" class="exam-tips"><h3 id="exam-tips-awsmonitoringauditcloudw">Tóm tắt &amp; So sánh</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Câu hỏi cần trả lời</th></tr></thead><tbody><tr><td>CloudWatch</td><td>Hệ thống đang hoạt động thế nào?</td></tr>
+<tr><td>CloudTrail</td><td>Ai đã thực hiện hành động gì?</td></tr>
+<tr><td>AWS Config</td><td>Tài nguyên được cấu hình thế nào? Có tuân thủ không?</td></tr>
+<tr><td>EventBridge</td><td>Khi Event xảy ra, cần kích hoạt dịch vụ nào?</td></tr>
+<tr><td>X-Ray</td><td>Request bị chậm hoặc lỗi ở bước nào?</td></tr>
+<tr><td>Managed Grafana</td><td>Làm sao hiển thị Monitoring từ nhiều nguồn?</td></tr></tbody></table></div>
+<h3>Ví dụ kết hợp</h3>
+<p>Giả sử một nhân viên mở SSH port 22 ra toàn Internet:</p>
+<pre class="flow-diagram"><code class="language-text">CloudTrail  → Xác định ai đã sửa Security Group
+Config      → Phát hiện cấu hình NON_COMPLIANT
+EventBridge → Định tuyến Event vi phạm
+SNS         → Gửi cảnh báo cho Security Team
+SSM         → Tự động sửa Security Group
+CloudWatch  → Theo dõi Metrics và Logs của hệ thống</code></pre>
+<pre class="flow-diagram"><code class="language-text">Ba thành phần Observability
+Metrics → Hệ thống hoạt động ra sao?
+Logs    → Chuyện gì đã xảy ra?
+Traces  → Request đã đi qua những đâu?</code></pre>
+</div></aside>

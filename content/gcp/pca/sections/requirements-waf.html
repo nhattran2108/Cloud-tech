@@ -1,0 +1,102 @@
+<details class="topic" data-track="Phân tích yêu cầu nghiệp vụ &amp; kỹ thuật">
+<summary><span class="t-title">Phân tích yêu cầu nghiệp vụ &amp; kỹ thuật</span></summary>
+<div class="body">
+<h3>Cách đọc một đề bài kiến trúc</h3>
+<p>Đề PCA thường mô tả công ty, môi trường hiện tại, mục tiêu nghiệp vụ, rồi hỏi "giải pháp nào <em>tốt nhất</em>". Đáp án đúng là đáp án thỏa <strong>tất cả</strong> ràng buộc được nêu với chi phí vận hành thấp nhất, không phải đáp án mạnh nhất về kỹ thuật.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại yêu cầu</th><th scope="col">Ví dụ trong đề</th><th scope="col">Ảnh hưởng đến thiết kế</th></tr></thead><tbody><tr><td>Functional</td><td>"Khách hàng tìm sản phẩm bằng ngôn ngữ tự nhiên", "nhận dữ liệu từ nhà bảo hiểm mới"</td><td>Chọn dịch vụ/tính năng (Agent Search, Pub/Sub, API).</td></tr>
+<tr><td>Non-functional: availability</td><td>"tối thiểu 99,9%", "không downtime khi bảo trì"</td><td>Multi-zone/multi-region, managed service có SLA tương ứng.</td></tr>
+<tr><td>Non-functional: latency/scale</td><td>"giảm độ trễ cho mọi khách hàng", "tăng trưởng theo cấp số nhân"</td><td>Global LB + Cloud CDN, autoscaling, database scale ngang (Spanner, Bigtable).</td></tr>
+<tr><td>Security/compliance</td><td>"dữ liệu sức khỏe", "tuân thủ quy định EU"</td><td>Data residency, CMEK, VPC Service Controls, Assured Workloads, audit log.</td></tr>
+<tr><td>Operational</td><td>"giảm chi phí quản trị hạ tầng", "team ít người"</td><td>Ưu tiên managed/serverless (Cloud Run, GKE Autopilot, Cloud SQL) thay vì tự vận hành.</td></tr>
+<tr><td>Cost</td><td>"tối ưu chi phí lưu trữ media", "giảm chi phí data center"</td><td>Storage class + lifecycle/Autoclass, Spot VM, CUD, scale to zero.</td></tr></tbody></table></div>
+<h3>Đo lường thành công: KPI và ROI</h3>
+<ul><li><strong>KPI kỹ thuật</strong>: SLO (availability, p95/p99 latency), deployment frequency, lead time for changes, change failure rate, MTTR (bốn chỉ số DORA).</li>
+<li><strong>KPI nghiệp vụ</strong>: tỷ lệ chuyển đổi, thời gian onboard đối tác mới, chi phí/giao dịch, CSAT, số cuộc gọi call center giảm được.</li>
+<li><strong>ROI</strong> = (lợi ích − chi phí) / chi phí. Lợi ích gồm cả chi phí tránh được (không gia hạn colocation, không mua phần cứng mới) và giá trị tốc độ ra thị trường. TCO phải tính chi phí migration, đào tạo, chạy song song.</li>
+<li>Đặt KPI <em>trước</em> khi thiết kế để có tiêu chí chọn giữa các phương án; gắn KPI với dashboard Cloud Monitoring/Looker để theo dõi sau go-live.</li></ul>
+<h3>Workload disposition: build, buy, modify, deprecate</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Khi nào</th><th scope="col">Ví dụ Google Cloud</th></tr></thead><tbody><tr><td>Buy (SaaS/managed)</td><td>Chức năng không tạo khác biệt cạnh tranh</td><td>Gemini Enterprise cho trợ lý nội bộ, Gemini Enterprise for CX cho contact center, Looker cho BI.</td></tr>
+<tr><td>Build</td><td>Lõi khác biệt, cần kiểm soát hoàn toàn</td><td>Agent tùy biến bằng ADK trên Agent Runtime, microservice trên GKE/Cloud Run.</td></tr>
+<tr><td>Modify</td><td>Hệ thống còn giá trị nhưng cần hiện đại hóa</td><td>Container hóa, tách database, bọc API bằng Apigee.</td></tr>
+<tr><td>Deprecate/retain</td><td>Sắp thay thế hoặc chưa đáng đầu tư</td><td>Giữ on-prem + kết nối hybrid (đề EHR: integration với nhà bảo hiểm "chưa có kế hoạch di chuyển").</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Google Cloud Well-Architected Framework">
+<summary><span class="t-title">Google Cloud Well-Architected Framework</span></summary>
+<div class="body">
+<p>Exam guide coi WAF là "key requirement": các pillar xuất hiện ngầm trong hầu hết câu hỏi. Sáu pillar:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Pillar</th><th scope="col">Ý chính</th><th scope="col">Dịch vụ/biện pháp tiêu biểu</th></tr></thead><tbody><tr><td>Operational excellence</td><td>Vận hành có thể quan sát, tự động hóa, cải tiến liên tục, quản lý sự cố và thay đổi</td><td>Cloud Monitoring/Logging, IaC (Terraform), CI/CD, SLO, postmortem</td></tr>
+<tr><td>Security, privacy &amp; compliance</td><td>Secure by design, zero trust, least privilege, bảo vệ dữ liệu và AI, tuân thủ</td><td>IAM, org policy, VPC SC, Cloud KMS, SCC, Model Armor</td></tr>
+<tr><td>Reliability</td><td>Định nghĩa mục tiêu bằng SLO, loại bỏ single point of failure, thiết kế cho suy giảm có kiểm soát, kiểm thử phục hồi</td><td>Regional MIG, multi-region, health check, Backup and DR</td></tr>
+<tr><td>Cost optimization</td><td>Gắn chi phí với giá trị nghiệp vụ, nhìn thấy chi phí, tối ưu liên tục</td><td>Label, billing export, budget, CUD, Spot, Recommender</td></tr>
+<tr><td>Performance optimization</td><td>Lập kế hoạch tài nguyên, tận dụng elasticity, thiết kế modular, đo và tinh chỉnh</td><td>Autoscaling, Cloud CDN, Memorystore, chọn machine family</td></tr>
+<tr><td>Sustainability</td><td>Giảm năng lượng/carbon cho cùng một kết quả</td><td>Chọn region carbon thấp, tận dụng tài nguyên, tắt môi trường không dùng</td></tr></tbody></table></div>
+<p>Ngoài pillar, WAF có các <strong>perspective</strong> theo ngữ cảnh (ví dụ AI/ML) áp nguyên tắc của các pillar vào loại workload cụ thể.</p>
+<h3>Trade-off thường gặp</h3>
+<ul><li><strong>Availability vs chi phí</strong>: multi-region active-active đắt gấp nhiều lần regional; chỉ chọn khi đề yêu cầu chịu được mất region.</li>
+<li><strong>Consistency vs latency</strong>: Spanner multi-region cho strong consistency toàn cầu nhưng ghi có độ trễ commit cao hơn regional.</li>
+<li><strong>Kiểm soát vs vận hành</strong>: GKE Standard/Compute Engine linh hoạt nhưng tốn công; Cloud Run/Autopilot ít việc vận hành nhưng ít tùy biến.</li>
+<li><strong>Tốc độ migration vs tối ưu</strong>: rehost nhanh, ít rủi ro; refactor tối ưu dài hạn nhưng tốn thời gian.</li>
+<li><strong>Bảo mật vs tiện dụng</strong>: VPC SC và org policy chặt có thể làm hỏng workflow hợp lệ; dùng dry-run trước khi enforce.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Mẫu tích hợp &amp; thiết kế ứng dụng">
+<summary><span class="t-title">Mẫu tích hợp &amp; thiết kế ứng dụng</span></summary>
+<div class="body">
+<h3>Chọn kiểu tích hợp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Mẫu</th><th scope="col">Dịch vụ</th></tr></thead><tbody><tr><td>Đối tác gọi API đồng bộ, cần key, quota, analytics, onboarding nhanh</td><td>API façade</td><td>Apigee (hoặc API Gateway cho backend serverless đơn giản)</td></tr>
+<tr><td>Tách producer/consumer, chịu tải đột biến, fan-out</td><td>Asynchronous messaging</td><td>Pub/Sub (push/pull, dead-letter topic, ordering key)</td></tr>
+<tr><td>Phản ứng với sự kiện của dịch vụ Google Cloud (file mới trong bucket, audit log)</td><td>Event-driven</td><td>Eventarc → Cloud Run / Cloud Run functions</td></tr>
+<tr><td>Điều phối nhiều bước có retry, chờ, gọi API</td><td>Orchestration</td><td>Workflows (nhẹ), Cloud Composer (Airflow, pipeline dữ liệu phức tạp)</td></tr>
+<tr><td>Đối tác cũ gửi file qua SFTP/batch</td><td>File-based</td><td>Cloud Storage làm landing zone + trigger xử lý; giữ SFTP qua VM/đối tác nếu bắt buộc</td></tr>
+<tr><td>Đồng bộ thay đổi database sang hệ khác</td><td>Change data capture</td><td>Datastream → BigQuery/Cloud Storage</td></tr></tbody></table></div>
+<h3>Nguyên tắc thiết kế ứng dụng cloud-first</h3>
+<ul><li><strong>Stateless</strong> ở tầng compute; trạng thái đưa vào database/cache managed → scale ngang và tự phục hồi.</li>
+<li><strong>Loose coupling</strong> bằng queue/event; retry với exponential backoff, idempotency.</li>
+<li><strong>Microservice</strong> chỉ khi tổ chức đủ trưởng thành; nhiều đề chấp nhận modular monolith trên Cloud Run.</li>
+<li>Thiết kế cho <strong>observability</strong> ngay từ đầu: structured logging, trace propagation (OpenTelemetry), metric nghiệp vụ.</li>
+<li><strong>Envisioning future improvements</strong>: chọn dịch vụ managed để tự động hưởng cải tiến (model Gemini mới, machine series mới), tránh khóa vào thiết kế không mở rộng được.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Đối tác ──HTTPS──→ Apigee (auth, quota, transform) ──→ Cloud Run (API)
+                                                     └─ publish ─→ Pub/Sub ─→ Dataflow ─→ BigQuery
+Bucket landing (file SFTP cũ) ──Eventarc──→ Cloud Run job (validate) ──→ Pub/Sub</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Business continuity, observability &amp; Gemini Cloud Assist trong thiết kế">
+<summary><span class="t-title">Business continuity, observability &amp; Gemini Cloud Assist trong thiết kế</span></summary>
+<div class="body">
+<h3>Business continuity plan (BCP) ở mức kiến trúc</h3>
+<ul><li>BCP bao trùm DR: con người, quy trình, liên lạc, nhà cung cấp; DR là phần khôi phục IT.</li>
+<li>Bắt đầu bằng <strong>business impact analysis</strong>: xếp hạng ứng dụng theo tầm quan trọng → gán RTO/RPO → chọn mẫu DR (xem nhóm HA &amp; DR).</li>
+<li>Diễn tập định kỳ; runbook tự động; xác định ai quyết định failover.</li></ul>
+<h3>Observability là yêu cầu thiết kế</h3>
+<ul><li>Tập trung log/metric của nhiều project bằng metrics scope và aggregated log sink; alert có định tuyến đến on-call thay vì email (đề EHR, Altostrat đều nêu alert qua email bị bỏ qua).</li>
+<li>Dùng Managed Service for Prometheus nếu team đã quen Prometheus (giữ PromQL, bỏ việc vận hành storage).</li></ul>
+<h3>Gemini Cloud Assist</h3>
+<p>Trợ lý AI cho vòng đời ứng dụng trên Google Cloud (một số tính năng đang ở Preview):</p>
+<ul><li><strong>Design</strong>: mô tả bằng ngôn ngữ tự nhiên để phác thảo kiến trúc trong <strong>Application Design Center</strong>; sinh lệnh gcloud, manifest Kubernetes, Terraform; gợi ý IAM role.</li>
+<li><strong>Troubleshoot</strong>: <em>investigations</em> phân tích log/lỗi để tìm nguyên nhân gốc qua nhiều tầng; điều tra alert chủ động.</li>
+<li><strong>Optimize</strong>: hỏi đáp chi phí, FinOps hub, phát hiện bất thường chi phí, Flow Analyzer cho mạng, Storage Insights.</li>
+<li>Một số tính năng nâng cao (investigations, Application Design Center) yêu cầu license Gemini Code Assist Enterprise. Kết quả AI cần được con người kiểm chứng trước khi áp dụng.</li></ul>
+<p><strong>So với AWS</strong>: tương tự Amazon Q Developer trong console và Well-Architected Tool; WAF của Google có pillar sustainability như AWS.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>"Giảm chi phí quản trị hạ tầng", team nhỏ, ứng dụng web container stateless</td><td>Cloud Run (hoặc GKE Autopilot nếu cần API Kubernetes)</td><td>Không quản lý node, scale to zero. Bẫy: GKE Standard hoặc VM tự quản vì "linh hoạt hơn".</td></tr>
+<tr><td>Cần chứng minh giá trị dự án với ban giám đốc trước khi mở rộng</td><td>Định nghĩa KPI/ROI đo được, chạy pilot với một workload có giá trị cao</td><td>PCA chấm cả kỹ năng nghiệp vụ. Bẫy: migrate toàn bộ ngay để "tối đa lợi ích".</td></tr>
+<tr><td>Hệ thống integration cũ sẽ bị thay trong vài năm, chưa có kế hoạch nâng cấp</td><td>Giữ on-prem, kết nối bằng Interconnect/VPN</td><td>Không đầu tư vào thứ sắp bỏ. Bẫy: refactor hoặc rehost ngay.</td></tr>
+<tr><td>Đối tác mới cần onboard nhanh qua API, có quota và analytics</td><td>Apigee làm API façade</td><td>Quản lý vòng đời API, developer portal, analytics. Bẫy: mở Cloud Run trực tiếp ra Internet cho đối tác.</td></tr>
+<tr><td>Producer tạo sự kiện đột biến, consumer xử lý chậm, không được mất message</td><td>Pub/Sub với subscription + dead-letter topic</td><td>Tách tải, retry, at-least-once. Bẫy: gọi HTTP đồng bộ giữa hai service.</td></tr>
+<tr><td>Kiến trúc sư muốn phác thảo kiến trúc và sinh Terraform nhanh bằng ngôn ngữ tự nhiên</td><td>Gemini Cloud Assist với Application Design Center</td><td>Đúng phạm vi exam guide (1.2, 5.1). Bẫy: Gemini Enterprise app (trợ lý cho nhân viên, không phải công cụ thiết kế hạ tầng).</td></tr>
+<tr><td>Hai phương án đáp ứng như nhau; một dùng managed service, một tự vận hành trên VM</td><td>Managed service</td><td>WAF ưu tiên giảm toil. Bẫy: chọn phương án tự quản vì rẻ hơn về giá niêm yết nhưng đắt hơn về TCO.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-requirements-waf" class="exam-tips"><h3 id="exam-tips-requirements-waf">Tóm tắt</h3><div class="body">
+<ul><li>Đọc đề theo nhóm: functional, availability, latency/scale, security/compliance, vận hành, chi phí; đáp án đúng thỏa mọi ràng buộc với ít vận hành nhất.</li>
+<li>WAF có 6 pillar: operational excellence, security/privacy/compliance, reliability, cost, performance, sustainability.</li>
+<li>Build/buy/modify/deprecate: mua cái không khác biệt, build cái lõi, giữ nguyên cái sắp bỏ.</li>
+<li>Tích hợp: Apigee (API đối tác), Pub/Sub (async), Eventarc (sự kiện dịch vụ), Workflows/Composer (điều phối), Datastream (CDC).</li>
+<li>KPI/ROI đặt trước khi thiết kế; DORA metrics cho delivery, SLO cho vận hành.</li>
+<li>Gemini Cloud Assist: design (Application Design Center), investigations, tối ưu chi phí.</li></ul>
+</div></aside>

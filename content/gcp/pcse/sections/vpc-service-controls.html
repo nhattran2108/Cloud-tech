@@ -1,0 +1,121 @@
+<details class="topic" data-track="VPC Service Controls bảo vệ gì">
+<summary><span class="t-title">VPC Service Controls bảo vệ gì</span></summary>
+<div class="body">
+<h3>Ý tưởng</h3>
+<p>VPC Service Controls (VPC SC) dựng <strong>service perimeter</strong> quanh các project và dịch vụ Google được quản lý (Cloud Storage, BigQuery, Cloud KMS, Agent Platform...). Request API đi vào hay ra khỏi perimeter bị chặn trừ khi được cho phép rõ ràng — dù người gọi có IAM hợp lệ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rủi ro</th><th scope="col">IAM một mình</th><th scope="col">Thêm VPC SC</th></tr></thead><tbody>
+<tr><td>Credential (OAuth token, SA key) bị đánh cắp và dùng từ mạng ngoài</td><td>Vẫn truy cập được</td><td>Bị chặn vì request đến từ ngoài perimeter/không đạt access level</td></tr>
+<tr><td>Insider copy dữ liệu sang bucket/project cá nhân (<code>gcloud storage cp</code>)</td><td>Được nếu có quyền ở cả hai nơi</td><td>Bị chặn vì đích nằm ngoài perimeter</td></tr>
+<tr><td>IAM cấu hình sai làm bucket public</td><td>Lộ dữ liệu</td><td>Truy cập từ internet ngoài perimeter vẫn bị từ chối</td></tr></tbody></table></div>
+<h3>Giới hạn cần nhớ</h3>
+<ul><li>Bổ sung cho IAM, không thay thế: VPC SC theo ngữ cảnh/perimeter, IAM theo identity — dùng cả hai (defense in depth).</li>
+<li>Tập trung vào <strong>dữ liệu</strong>, không bảo vệ đầy đủ thao tác metadata → vẫn cần IAM cho metadata.</li>
+<li>Không chặn API bên thứ ba/internet → dùng Cloud NGFW, Secure Web Proxy cho egress ra internet.</li>
+<li>Chỉ dịch vụ có trong danh sách hỗ trợ mới được bảo vệ; dịch vụ không hỗ trợ không nên bật trong perimeter (đặt ở project ngoài).</li>
+<li>Một project chỉ thuộc <strong>một</strong> regular perimeter.</li></ul>
+<p>So với AWS: gần với data perimeter dựng bằng VPC endpoint policy + SCP/RCP với aws:SourceVpce, aws:PrincipalOrgID, aws:ResourceOrgID — nhưng VPC SC là một dịch vụ riêng, cấu hình tập trung.</p>
+</div>
+</details>
+<details class="topic" data-track="Cấu hình perimeter, access level, ingress và egress rule">
+<summary><span class="t-title">Cấu hình perimeter, access level, ingress và egress rule</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Access policy</td><td>Container trong Access Context Manager (cấp organization; scoped policy cho folder/project để ủy quyền)</td></tr>
+<tr><td>Resources</td><td>Project (và VPC network) nằm trong perimeter</td></tr>
+<tr><td>Restricted services</td><td>Dịch vụ được bảo vệ (ví dụ <code>storage.googleapis.com</code>, <code>bigquery.googleapis.com</code>)</td></tr>
+<tr><td>VPC accessible services</td><td>Dịch vụ mà mạng bên trong perimeter được gọi tới (ví dụ chỉ <code>RESTRICTED-SERVICES</code>)</td></tr>
+<tr><td>Access level</td><td>Cho request từ internet vào perimeter dựa trên IP, thiết bị, vùng địa lý</td></tr>
+<tr><td>Ingress rule</td><td>Cho client ngoài perimeter (identity + nguồn) truy cập resource/method trong perimeter</td></tr>
+<tr><td>Egress rule</td><td>Cho identity trong perimeter truy cập resource ngoài perimeter</td></tr>
+<tr><td>Perimeter bridge</td><td>Cho các project thuộc hai perimeter giao tiếp hai chiều — Google khuyến nghị dùng ingress/egress rule thay vì bridge vì chi tiết hơn</td></tr>
+<tr><td>Dry-run mode</td><td>Ghi log vi phạm mà không chặn</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud access-context-manager perimeters create prod_data \
+  --policy=POLICY_ID --title="Prod data" \
+  --resources=projects/111111111111,projects/222222222222 \
+  --restricted-services=storage.googleapis.com,bigquery.googleapis.com,cloudkms.googleapis.com \
+  --vpc-allowed-services=RESTRICTED-SERVICES --enable-vpc-accessible-services \
+  --access-levels=accessPolicies/POLICY_ID/accessLevels/corp_network</code></pre>
+<h3>Ingress rule: pipeline CI/CD ngoài perimeter được ghi vào bucket</h3>
+<pre><code class="language-yaml"># ingress.yaml
+- ingressFrom:
+    identities:
+      - serviceAccount:deployer@cicd-proj.iam.gserviceaccount.com
+    sources:
+      - resource: projects/333333333333   # project CI/CD (hoặc accessLevel: ...)
+  ingressTo:
+    operations:
+      - serviceName: storage.googleapis.com
+        methodSelectors:
+          - method: google.storage.objects.create
+    resources:
+      - projects/111111111111</code></pre>
+<h3>Egress rule: job trong perimeter đọc dataset ở project đối tác</h3>
+<pre><code class="language-yaml"># egress.yaml
+- egressFrom:
+    identities:
+      - serviceAccount:etl@prod-data.iam.gserviceaccount.com
+  egressTo:
+    operations:
+      - serviceName: bigquery.googleapis.com
+        methodSelectors:
+          - method: "*"
+    resources:
+      - projects/444444444444</code></pre>
+<pre><code class="language-bash">gcloud access-context-manager perimeters update prod_data --policy=POLICY_ID \
+  --set-ingress-policies=ingress.yaml --set-egress-policies=egress.yaml</code></pre>
+<ul><li>Ingress/egress rule kết hợp <strong>identity</strong> (user, SA, group, hoặc ANY_IDENTITY) + <strong>nguồn</strong> (access level, project, VPC network) + <strong>dịch vụ/method</strong> + <strong>resource đích</strong> → hẹp hơn nhiều so với bridge.</li>
+<li>Log sink có đích nằm trong perimeter khác: ingress rule phải cho writer identity của sink.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Triển khai, dry run và xử lý sự cố">
+<summary><span class="t-title">Triển khai, dry run và xử lý sự cố</span></summary>
+<div class="body">
+<h3>Quy trình triển khai an toàn</h3>
+<div class="flow"><div class="node">1. Kiểm kê dữ liệu nhạy cảm, project, luồng truy cập (ai gọi API nào từ đâu)</div>
+<div class="arrow">↓</div>
+<div class="node">2. Tạo perimeter ở <strong>dry-run</strong>; xem audit log vi phạm (Policy Denied, có <code>vpcServiceControlsUniqueId</code>)</div>
+<div class="arrow">↓</div>
+<div class="node">3. Bổ sung access level, ingress/egress rule cho luồng hợp lệ; lặp lại tới khi hết vi phạm ngoài ý muốn</div>
+<div class="arrow">↓</div>
+<div class="node">4. Enforce (<code>perimeters dry-run enforce</code>); giữ dry-run cho thay đổi tiếp theo</div></div>
+<pre><code class="language-bash">gcloud access-context-manager perimeters dry-run create prod_data --policy=POLICY_ID \
+  --perimeter-title="Prod data" --perimeter-type=regular \
+  --perimeter-resources=projects/111111111111 \
+  --perimeter-restricted-services=storage.googleapis.com,bigquery.googleapis.com
+gcloud access-context-manager perimeters dry-run enforce prod_data --policy=POLICY_ID</code></pre>
+<h3>Kết hợp mạng</h3>
+<ul><li>VM trong VPC thuộc perimeter gọi API qua <code>restricted.googleapis.com</code> hoặc PSC endpoint bundle <code>vpc-sc</code>; VPC accessible services giới hạn dịch vụ gọi được từ mạng đó.</li>
+<li>On-prem: Private Google Access for on-premises hosts qua restricted VIP + VPC network của kết nối hybrid nằm trong perimeter.</li>
+<li>Từ internet: chỉ qua access level (IP công ty, thiết bị) hoặc ingress rule.</li></ul>
+<h3>Xử lý sự cố thường gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân/giải pháp</th></tr></thead><tbody>
+<tr><td>Lỗi "Request is prohibited by organization's policy" kèm unique ID</td><td>Tra unique ID trong audit log/troubleshooter để biết ingress hay egress bị chặn, dịch vụ, identity</td></tr>
+<tr><td>Console của dev ở nhà không xem được bucket</td><td>Cần access level (IP/thiết bị) hoặc ingress rule cho identity</td></tr>
+<tr><td>Dataflow/BigQuery job đọc dữ liệu public dataset bị chặn</td><td>Egress rule tới project chứa dataset</td></tr>
+<tr><td>Log sink ghi sang project logging ở perimeter khác thất bại</td><td>Ingress rule cho writer identity của sink</td></tr>
+<tr><td>Hai perimeter cần chia sẻ một dataset</td><td>Ingress/egress rule (ưu tiên) hoặc perimeter bridge</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Ngăn dữ liệu BigQuery bị copy sang project ngoài tổ chức dù người dùng có quyền</td><td>VPC Service Controls perimeter quanh project dữ liệu</td><td>IAM không ngăn người có quyền ở cả hai nơi; firewall không áp dụng cho Google API.</td></tr>
+<tr><td>Token SA bị lộ; muốn token đó vô dụng ngoài mạng công ty</td><td>VPC SC + access level theo IP/thiết bị</td><td>Xoay key là cần nhưng không ngăn token còn hạn bị dùng.</td></tr>
+<tr><td>Áp perimeter cho hệ thống đang chạy mà không gây gián đoạn</td><td>Dry-run mode, phân tích log vi phạm, rồi enforce</td><td>Enforce ngay sẽ chặn luồng hợp lệ chưa biết.</td></tr>
+<tr><td>Pipeline CI/CD ở project ngoài cần deploy vào project trong perimeter</td><td>Ingress rule cho SA của pipeline, chỉ method/dịch vụ cần</td><td>Bridge hoặc đưa project CI/CD vào perimeter là quá rộng.</td></tr>
+<tr><td>Job trong perimeter cần đọc dữ liệu từ project đối tác ngoài perimeter</td><td>Egress rule cho identity của job tới project đối tác</td><td>Gỡ dịch vụ khỏi restricted services làm mất bảo vệ.</td></tr>
+<tr><td>VM trong perimeter chỉ được gọi API hỗ trợ VPC SC</td><td>restricted.googleapis.com (hoặc PSC vpc-sc) + VPC accessible services</td><td>private.googleapis.com cho phép cả API không hỗ trợ.</td></tr>
+<tr><td>Muốn đặt một project vào hai regular perimeter</td><td>Không được — dùng ingress/egress rule hoặc bridge</td><td>Một project chỉ thuộc một regular perimeter.</td></tr>
+<tr><td>Muốn chặn VM tải dữ liệu lên trang web bên ngoài</td><td>Cloud NGFW/Secure Web Proxy cho egress internet</td><td>VPC SC chỉ bảo vệ Google API, không chặn internet.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-service-controls" class="exam-tips"><h3 id="exam-tips-vpc-service-controls">Tóm tắt</h3><div class="body">
+<ul><li>VPC SC = perimeter ngữ cảnh quanh dịch vụ Google; chống exfiltration và credential bị đánh cắp; bổ sung, không thay IAM.</li>
+<li>Thành phần: resources, restricted services, VPC accessible services, access level, ingress/egress rule, bridge, dry run.</li>
+<li>Ingress/egress = identity + nguồn + dịch vụ/method + resource; ưu tiên hơn bridge.</li>
+<li>Một project một regular perimeter; dịch vụ không hỗ trợ để ngoài.</li>
+<li>Mạng: restricted VIP 199.36.153.4/30 hoặc PSC vpc-sc; on-prem qua PGA on-prem.</li>
+<li>Triển khai: dry run → đọc log Policy Denied (unique ID) → thêm rule → enforce.</li></ul>
+</div></aside>

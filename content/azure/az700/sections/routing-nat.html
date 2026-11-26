@@ -1,0 +1,142 @@
+<details class="topic">
+<summary><span class="t-title">System route, UDR &amp; cách Azure chọn route</span></summary>
+<div class="body">
+<h3>System routes mặc định của mỗi subnet</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Prefix</th><th scope="col">Next hop</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Address space của VNet</td><td>Virtual network</td><td>Mọi subnet thông nhau mặc định (không cần route giữa subnet).</td></tr>
+<tr><td>0.0.0.0/0</td><td>Internet</td><td>Trừ khi bị ghi đè bởi UDR/BGP; private subnet vẫn có route nhưng không có default outbound IP.</td></tr>
+<tr><td>10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10</td><td>None (drop)</td><td>Chỉ khi dải không thuộc address space VNet.</td></tr>
+<tr><td>Prefix VNet peer</td><td>VNet peering</td><td>Thêm khi tạo peering.</td></tr>
+<tr><td>Prefix on-prem học qua BGP / LNG</td><td>Virtual network gateway</td><td>Thêm khi có VPN/ER gateway (hoặc Route Server).</td></tr>
+<tr><td>Prefix public của dịch vụ</td><td>VirtualNetworkServiceEndpoint</td><td>Khi bật service endpoint trên subnet.</td></tr>
+</tbody></table></div>
+<h3>User-defined route (UDR)</h3>
+<ul>
+<li>Next hop type: <strong>Virtual appliance</strong> (IP private của NVA/Firewall/internal LB frontend), <strong>Virtual network gateway</strong>, <strong>Virtual network</strong>, <strong>Internet</strong>, <strong>None</strong> (drop).</li>
+<li>Destination có thể là CIDR hoặc <strong>service tag</strong> (ví dụ <code>AzureMonitor</code>, <code>Storage.EastUS</code>).</li>
+<li>Route table cùng region và subscription với VNet; gắn được nhiều subnet, mỗi subnet tối đa <strong>một</strong> route table.</li>
+<li><strong>Propagate gateway routes</strong> = No: subnet không nhận route BGP từ gateway (dùng khi bắt buộc mọi traffic qua firewall). Không tắt trên GatewaySubnet.</li>
+</ul>
+<h3>Thứ tự chọn route</h3>
+<div class="flow"><div class="node">1. Longest prefix match (prefix dài nhất thắng)</div><div class="arrow">↓ nếu bằng nhau</div><div class="node">2. User-defined route</div><div class="arrow">↓</div><div class="node">3. BGP route (VPN / ExpressRoute / Route Server)</div><div class="arrow">↓</div><div class="node">4. System route</div></div>
+<pre><code class="language-bash">az network route-table create -g rg-net -n rt-spoke --disable-bgp-route-propagation true
+az network route-table route create -g rg-net --route-table-name rt-spoke \
+  -n default-to-fw --address-prefix 0.0.0.0/0 \
+  --next-hop-type VirtualAppliance --next-hop-ip-address 10.0.1.4
+az network vnet subnet update -g rg-app --vnet-name vnet-spoke1 -n snet-app \
+  --route-table rt-spoke
+az network nic update -g rg-net -n nva1-nic --ip-forwarding true   # NVA tự dựng</code></pre>
+<p><strong>So với AWS:</strong> route table gắn subnet giống AWS, nhưng Azure có route ngầm giữa subnet và không có "main route table"; "Virtual appliance" ~ route tới ENI/GWLB endpoint.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Forced tunneling &amp; chẩn đoán sự cố định tuyến</span></summary>
+<div class="body">
+<h3>Forced tunneling</h3>
+<p>Ép traffic Internet từ Azure về on-prem (hoặc NVA) để kiểm soát/kiểm tra tập trung.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Cấu hình</th></tr></thead><tbody>
+<tr><td>VPN có BGP</td><td>On-prem quảng bá 0.0.0.0/0 qua BGP → gateway lan xuống subnet.</td></tr>
+<tr><td>VPN không BGP (static)</td><td>Đặt <strong>default site</strong> trên VPN gateway (route-based) + UDR 0.0.0.0/0 next hop Virtual network gateway.</td></tr>
+<tr><td>ExpressRoute</td><td>Quảng bá default route qua BGP private peering (không cấu hình default site).</td></tr>
+<tr><td>Qua Azure Firewall ra on-prem</td><td>Firewall cần <strong>management NIC</strong> (AzureFirewallManagementSubnet) để giữ kênh quản lý ra Internet; UDR/BGP 0.0.0.0/0 cho AzureFirewallSubnet.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Lưu ý: một số dịch vụ cần đi Internet trực tiếp (ví dụ kích hoạt Windows KMS, management endpoint) – thêm UDR cụ thể với next hop Internet hoặc service tag.</li>
+<li>Không đặt UDR 0.0.0.0/0 trên GatewaySubnet; Application Gateway v2 subnet chỉ hỗ trợ một số kịch bản UDR.</li>
+</ul>
+<h3>Quy trình chẩn đoán</h3>
+<ol>
+<li><strong>Effective routes</strong> trên NIC: xem route nào đang thắng, nguồn (Default/User/VirtualNetworkGateway), trạng thái Active/Invalid.</li>
+<li><strong>Next hop</strong> (Network Watcher): từ VM tới IP đích → next hop type + route table ID.</li>
+<li><strong>Connection troubleshoot</strong> / Connection monitor: kiểm tra end-to-end, phát hiện NSG/route.</li>
+<li>Gateway: xem route học được (<code>az network vnet-gateway list-learned-routes</code>) và quảng bá (<code>list-advertised-routes</code>).</li>
+<li>Kiểm tra định tuyến bất đối xứng (asymmetric) khi có firewall stateful: hai chiều phải qua cùng một firewall.</li>
+</ol>
+<pre><code class="language-bash">az network nic show-effective-route-table -g rg-app -n vm1-nic -o table
+az network watcher show-next-hop -g rg-app --vm vm1 \
+  --source-ip 10.1.1.4 --dest-ip 172.16.5.10
+az network vnet-gateway list-learned-routes -g rg-net -n vpngw-hub -o table</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure Route Server</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">             BGP (ASN 65515, 2 IP peer)
+SD-WAN NVA ◀──────────────▶ Route Server (RouteServerSubnet /26) ◀──▶ VPN / ER gateway (branch-to-branch)
+  quảng bá 172.16.0.0/12                │ lập trình route vào SDN
+                                        ▼
+                       VM ở hub + spoke (peer, use remote gateway) nhận route next hop = IP NVA
+   Route Server KHÔNG nằm trên data path – traffic đi thẳng VM → NVA</code></pre>
+<ul>
+<li>Dịch vụ BGP managed để NVA trao đổi route động với VNet, bỏ việc cập nhật UDR thủ công. ASN của Route Server cố định <strong>65515</strong>; NVA dùng ASN khác (không dùng ASN dành riêng của Azure).</li>
+<li>Yêu cầu subnet <code>RouteServerSubnet</code> /26 trở lên, Standard public IP (cho quản lý). NVA phải peer BGP với <strong>cả hai</strong> IP của Route Server.</li>
+<li>Giới hạn chính: 16 BGP peer; mỗi peer quảng bá tối đa 4.000 route (vượt → session bị ngắt).</li>
+<li><strong>Branch-to-branch</strong>: bật để trao đổi route giữa NVA và VPN/ExpressRoute gateway (ví dụ SD-WAN ↔ ExpressRoute). Tổng route quảng bá tới ER không vượt giới hạn quảng bá của ER (1.000).</li>
+<li><strong>Routing preference</strong> khi cùng prefix học từ nhiều nguồn: ExpressRoute (mặc định), VPN, hoặc AS path.</li>
+<li>HA NVA: nhiều NVA quảng bá cùng prefix → ECMP; dùng AS-path prepend để active/passive.</li>
+</ul>
+<pre><code class="language-bash">az network routeserver create -g rg-net -n rs-hub \
+  --hosted-subnet routeserver-subnet-id --public-ip-address pip-rs
+az network routeserver peering create -g rg-net --routeserver rs-hub \
+  -n nva-sdwan --peer-ip 10.0.5.4 --peer-asn 65010
+az network routeserver update -g rg-net -n rs-hub --allow-b2b-traffic true</code></pre>
+<p><strong>So với AWS/GCP:</strong> gần với GCP Cloud Router + NCC Router appliance; AWS dùng Transit Gateway Connect (GRE+BGP) hoặc VPC Route Server.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">NAT Gateway &amp; outbound connectivity</span></summary>
+<div class="body">
+<h3>Default outbound access đang bị loại bỏ</h3>
+<ul>
+<li>VM không có phương thức outbound tường minh nhận IP outbound mặc định do Microsoft sở hữu, có thể đổi bất kỳ lúc nào, không hỗ trợ ICMP/fragment.</li>
+<li>Với API phát hành sau <strong>31/3/2026</strong>, subnet trong VNet <strong>mới</strong> mặc định là <strong>private subnet</strong> (<code>defaultOutboundAccess = false</code>); portal đã mặc định như vậy. VNet hiện có không bị thay đổi.</li>
+<li>VM trong private subnet cần outbound tường minh (Windows Update/activation cũng cần). Đổi subnet private ↔ non-private phải stop/deallocate VM để có hiệu lực.</li>
+<li>Trong private subnet, UDR có next hop <code>Internet</code> (ví dụ bypass firewall cho service tag) sẽ không chạy nếu không có outbound tường minh.</li>
+</ul>
+<h3>Thứ tự ưu tiên outbound</h3>
+<div class="flow flow-h"><div class="node">UDR → NVA / gateway</div><div class="arrow">→</div><div class="node">NAT Gateway</div><div class="arrow">→</div><div class="node">Public IP trên NIC</div><div class="arrow">→</div><div class="node">LB outbound rule</div><div class="arrow">→</div><div class="node">Default outbound</div></div>
+<h3>NAT Gateway</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Standard</th><th scope="col">StandardV2</th></tr></thead><tbody>
+<tr><td>Zone</td><td>Zonal (một zone) hoặc No zone</td><td>Zone-redundant</td></tr>
+<tr><td>Throughput</td><td>Tới 50 Gbps</td><td>Tới 100 Gbps</td></tr>
+<tr><td>Public IP</td><td>Tới 16 IPv4 (Standard IP/prefix)</td><td>16 IPv4 + 16 IPv6 (chỉ StandardV2 IP/prefix)</td></tr>
+<tr><td>Khác</td><td>—</td><td>IPv6, NAT64, flow logs; không nâng cấp tại chỗ từ Standard</td></tr>
+</tbody></table></div>
+<ul>
+<li>Gắn ở mức <strong>subnet</strong>; nhiều subnet cùng VNet dùng chung một NAT gateway; một subnet chỉ một NAT gateway; không span nhiều VNet (hub-spoke: đặt ở subnet firewall hub).</li>
+<li>Chỉ outbound: không nhận kết nối inbound chưa yêu cầu. SNAT port cấp động → ít nguy cơ cạn port hơn LB outbound rule.</li>
+<li>Không dùng được ở GatewaySubnet, subnet SQL MI, và subnet có tài nguyên Basic (LB/IP).</li>
+<li>TCP idle timeout mặc định 4 phút, tăng tới 120 phút; UDP cố định 4 phút.</li>
+<li>Kết hợp Azure Firewall: gắn NAT gateway vào AzureFirewallSubnet để có nhiều SNAT port và IP egress cố định.</li>
+</ul>
+<pre><code class="language-bash">az network nat gateway create -g rg-net -n natgw-app \
+  --public-ip-prefixes pipp-egress --idle-timeout 10 --zone 1
+az network vnet subnet update -g rg-app --vnet-name vnet-spoke1 -n snet-app \
+  --nat-gateway natgw-app --default-outbound false</code></pre>
+<p><strong>So với AWS:</strong> NAT Gateway Azure không cần route table (tự thay default route Internet của subnet) – khác AWS phải thêm route 0.0.0.0/0 → nat-xxx và đặt NAT ở public subnet.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>UDR 10.1.0.0/16 → firewall và BGP 10.1.1.0/24 → gateway; đích 10.1.1.5</td><td>Đi theo BGP 10.1.1.0/24 (longest prefix)</td><td>UDR chỉ thắng khi cùng độ dài prefix.</td></tr>
+<tr><td>Spoke phải luôn qua firewall, không được nhận route on-prem trực tiếp từ gateway</td><td>Route table với Propagate gateway routes = No + 0.0.0.0/0 → firewall</td><td>Chỉ thêm UDR 0.0.0.0/0 không chặn route on-prem cụ thể hơn từ BGP.</td></tr>
+<tr><td>NVA SD-WAN cần quảng bá route on-prem động vào VNet</td><td>Azure Route Server, NVA peer BGP với cả 2 IP</td><td>UDR tĩnh phải cập nhật tay; Route Server không chuyển traffic.</td></tr>
+<tr><td>VM trong VNet mới tạo năm 2026 không ra được Internet, không public IP</td><td>Thêm NAT Gateway (private subnet mặc định)</td><td>Không phải lỗi NSG; default outbound không còn mặc định cho VNet mới.</td></tr>
+<tr><td>Lỗi SNAT port exhaustion khi dùng LB outbound rule</td><td>NAT Gateway (thêm IP/prefix)</td><td>Tăng VM không giải quyết; NAT Gateway cấp port động.</td></tr>
+<tr><td>VM vẫn đi Internet trực tiếp dù đã gắn NAT Gateway; subnet có UDR 0.0.0.0/0 → NVA</td><td>Đúng thiết kế: UDR tới NVA ưu tiên hơn NAT Gateway</td><td>NAT Gateway chỉ dùng khi traffic đi theo route Internet.</td></tr>
+<tr><td>Forced tunneling qua VPN static (không BGP)</td><td>Cấu hình default site trên gateway</td><td>Policy-based VPN không hỗ trợ; ExpressRoute dùng BGP default route.</td></tr>
+<tr><td>VM không tới được đích, cần biết route nào đang áp dụng</td><td>Effective routes / Next hop</td><td>IP flow verify chỉ kiểm tra NSG, không kiểm tra route.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-routing-nat" class="exam-tips"><h3 id="exam-tips-routing-nat">Tóm tắt</h3><div class="body">
+<ul>
+<li>Chọn route: longest prefix → UDR → BGP → system. Mỗi subnet một route table.</li>
+<li>Next hop: VirtualAppliance, VirtualNetworkGateway, VnetLocal, Internet, None; NVA cần IP forwarding.</li>
+<li>Forced tunneling: BGP default route (VPN/ER) hoặc default site (VPN static); Firewall cần management NIC.</li>
+<li>Route Server: ASN 65515, /26, 16 peer, 4.000 route/peer, không ở data path, branch-to-branch.</li>
+<li>NAT Gateway: subnet-level, outbound only, 16 IP, ưu tiên hơn public IP/LB; VNet mới (API sau 31/3/2026) mặc định private subnet.</li>
+</ul>
+</div></aside>

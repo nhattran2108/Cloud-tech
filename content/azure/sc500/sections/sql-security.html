@@ -1,0 +1,115 @@
+<details class="topic" data-track="Xác thực và network cho Azure SQL">
+<summary><span class="t-title">Xác thực và network cho Azure SQL</span></summary>
+<div class="body">
+<h3>Microsoft Entra authentication</h3>
+<ul><li>Đặt <strong>Microsoft Entra admin</strong> cho logical server/Managed Instance (user hoặc group).</li>
+<li><strong>Microsoft Entra-only authentication</strong>: tắt SQL authentication; có thể ép bằng Azure Policy.</li>
+<li>Tạo user trong database: <code>CREATE USER [app-orders] FROM EXTERNAL PROVIDER;</code> rồi gán role (db_datareader…).</li>
+<li>App dùng managed identity lấy token cho <code>https://database.windows.net/</code>.</li></ul>
+<pre><code class="language-bash">az sql server ad-admin create -g rg-data -s sql-orders --display-name sql-admins --object-id &lt;group-object-id&gt;
+az sql server ad-only-auth enable -g rg-data -n sql-orders</code></pre>
+<pre><code class="language-sql">CREATE USER [id-orders] FROM EXTERNAL PROVIDER;
+ALTER ROLE db_datareader ADD MEMBER [id-orders];</code></pre>
+<h3>Network (Azure SQL Database)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Server-level IP firewall</td><td>Áp cho mọi database; lưu ở master</td></tr>
+<tr><td>Database-level IP firewall</td><td>Tạo bằng T-SQL (<code>sp_set_database_firewall_rule</code>), đi theo database khi failover/geo-replication</td></tr>
+<tr><td>"Allow Azure services and resources to access this server"</td><td>Mở cho mọi IP Azure (kể cả tenant khác) — nên tắt</td></tr>
+<tr><td>VNet rule (service endpoint <code>Microsoft.Sql</code>)</td><td>Cho subnet cụ thể</td></tr>
+<tr><td>Private endpoint + Deny public network access</td><td>Khuyến nghị; DNS <code>privatelink.database.windows.net</code></td></tr>
+<tr><td>Minimum TLS version, outbound networking restrictions</td><td>TLS 1.2; giới hạn FQDN outbound</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Azure SQL Managed Instance">
+<summary><span class="t-title">Azure SQL Managed Instance</span></summary>
+<div class="body">
+<ul><li>Triển khai trong <strong>subnet dành riêng</strong> (delegated cho <code>Microsoft.Sql/managedInstances</code>), có NSG và route table do service-aided subnet configuration quản lý một phần các rule bắt buộc.</li>
+<li>Endpoint VNet-local (mặc định) port 1433; <strong>public endpoint</strong> tùy chọn port <strong>3342</strong>, cần mở NSG inbound 3342 từ nguồn cụ thể.</li>
+<li>Connection type: Proxy (qua gateway) hoặc <strong>Redirect</strong> (kết nối trực tiếp node, cần mở port 11000–11999 trong VNet) — Redirect cho hiệu năng tốt hơn.</li>
+<li>Private endpoint cho MI cũng được hỗ trợ (truy cập từ VNet khác không cần peering toàn mạng).</li>
+<li>Hỗ trợ Windows Authentication cho Entra principal (Kerberos) với workload legacy.</li></ul>
+<div class="flow"><div class="node">App trong VNet spoke</div><div class="arrow">↓ peering / private endpoint</div><div class="node">Subnet MI (NSG: cho 1433 từ subnet app; 11000–11999 nếu Redirect)</div><div class="arrow">↓</div><div class="node">Public endpoint 3342 tắt trừ khi cần</div></div>
+</div>
+</details>
+<details class="topic" data-track="TDE, Always Encrypted và dynamic data masking">
+<summary><span class="t-title">TDE, Always Encrypted và dynamic data masking</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Bảo vệ</th><th scope="col">Ai thấy plaintext</th></tr></thead><tbody>
+<tr><td>Transparent Data Encryption (TDE)</td><td>Data at rest (file, log, backup); bật mặc định cho database mới</td><td>Mọi user có quyền query (mã hóa trong suốt)</td></tr>
+<tr><td>Always Encrypted (deterministic/randomized; secure enclaves)</td><td>Cột nhạy cảm ở client-side; dữ liệu mã hóa cả in use đối với DBA/cloud operator</td><td>Chỉ client có quyền truy cập column master key</td></tr>
+<tr><td>Dynamic data masking (DDM)</td><td>Che dữ liệu khi trả về cho user không có quyền UNMASK</td><td>User có UNMASK; dữ liệu lưu không mã hóa</td></tr>
+<tr><td>TLS</td><td>In transit</td><td>—</td></tr></tbody></table></div>
+<h3>TDE với customer-managed key (TDE protector)</h3>
+<ul><li>Key RSA/RSA-HSM trong Key Vault/Managed HSM; vault phải có <strong>soft delete + purge protection</strong>.</li>
+<li>Server/MI identity cần quyền get, wrapKey, unwrapKey (role Key Vault Crypto Service Encryption User).</li>
+<li>Mất quyền truy cập key → database chuyển trạng thái không truy cập được sau thời gian ngắn; khôi phục quyền để online lại.</li>
+<li>Có thể đặt CMK ở mức database (database-level CMK) cho multitenant SaaS.</li></ul>
+<h3>Always Encrypted</h3>
+<ul><li>Column master key (lưu Key Vault, cert store) bảo vệ column encryption key (lưu metadata DB).</li>
+<li><strong>Deterministic</strong>: cho phép so sánh bằng (=, join, group by) nhưng lộ mẫu; <strong>randomized</strong>: an toàn hơn, không query được trừ khi dùng secure enclave.</li>
+<li>Khi nào dùng: DBA/nhà cung cấp không được thấy dữ liệu (số thẻ, CCCD), yêu cầu tách người sở hữu dữ liệu và người quản trị.</li></ul>
+<h3>DDM</h3>
+<pre><code class="language-sql">ALTER TABLE dbo.Customers ALTER COLUMN Email
+  ADD MASKED WITH (FUNCTION = 'email()');
+ALTER TABLE dbo.Customers ALTER COLUMN Phone
+  ADD MASKED WITH (FUNCTION = 'partial(0,"XXX-XXX-",4)');
+GRANT UNMASK ON dbo.Customers(Email) TO SupportLead;</code></pre>
+<p>Hàm: <code>default()</code>, <code>email()</code>, <code>random()</code>, <code>partial()</code>, <code>datetime()</code>. DDM không phải cơ chế mã hóa — user có quyền query ad hoc có thể suy luận dữ liệu.</p>
+</div>
+</details>
+<details class="topic" data-track="Auditing cho SQL Database và Managed Instance">
+<summary><span class="t-title">Auditing cho SQL Database và Managed Instance</span></summary>
+<div class="body">
+<ul><li>Đích: <strong>Storage account</strong> (lưu lâu, giá rẻ), <strong>Log Analytics</strong> (query KQL, Sentinel), <strong>Event Hubs</strong> (SIEM bên ngoài).</li>
+<li><strong>Server-level auditing</strong> áp cho mọi database (kể cả tạo sau) — khuyến nghị; database-level chỉ thêm khi cần đích/action group khác (cả hai sẽ cùng chạy).</li>
+<li>Mặc định action groups: BATCH_COMPLETED_GROUP, SUCCESSFUL/FAILED_DATABASE_AUTHENTICATION_GROUP.</li>
+<li>Audit hoạt động của Microsoft support (Microsoft Support Operations auditing).</li>
+<li>SQL MI: dùng SQL Server audit (<code>CREATE SERVER AUDIT ... TO URL</code>) hoặc diagnostic settings tới Log Analytics/Event Hubs.</li>
+<li>Storage đích sau firewall: dùng managed identity của server + trusted services.</li>
+<li>Ledger (tamper-evidence) bổ sung cho auditing khi cần chứng minh dữ liệu không bị sửa.</li></ul>
+<pre><code class="language-bash">az sql server audit-policy update -g rg-data -n sql-orders --state Enabled \
+  --lat-target-state Enabled --lat-workspace-id &lt;log-analytics-resource-id&gt;</code></pre>
+<pre><code class="language-text">// KQL: đăng nhập thất bại vào SQL
+AzureDiagnostics
+| where Category == "SQLSecurityAuditEvents" and action_name_s == "DATABASE AUTHENTICATION FAILED"
+| summarize count() by client_ip_s, server_principal_name_s, bin(TimeGenerated, 1h)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Defender for Databases">
+<summary><span class="t-title">Defender for Databases</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Plan trong Defender for Databases</th><th scope="col">Bảo vệ</th></tr></thead><tbody>
+<tr><td>Defender for Azure SQL Databases</td><td>Azure SQL Database, SQL MI, Synapse dedicated SQL pool</td></tr>
+<tr><td>Defender for SQL Servers on machines</td><td>SQL Server trên Azure VM, Arc-enabled server (on-prem, AWS, GCP)</td></tr>
+<tr><td>Defender for open-source relational databases</td><td>Azure Database for PostgreSQL/MySQL flexible server (và RDS qua connector AWS)</td></tr>
+<tr><td>Defender for Azure Cosmos DB</td><td>Cosmos DB for NoSQL</td></tr></tbody></table></div>
+<ul><li><strong>Vulnerability assessment</strong> (express configuration không cần storage account): baseline, findings như quyền quá rộng, firewall rộng, TDE tắt.</li>
+<li><strong>Advanced threat protection</strong>: SQL injection, potential SQL injection, đăng nhập từ vị trí/IP bất thường, brute force, ứng dụng lạ có thể gây hại.</li>
+<li>Bật ở subscription (khuyến nghị) hoặc từng server; alert vào Defender for Cloud và Defender XDR.</li></ul>
+<pre><code class="language-bash">az security pricing create -n SqlServers --tier Standard
+az security pricing create -n SqlServerVirtualMachines --tier Standard
+az security pricing create -n OpenSourceRelationalDatabases --tier Standard
+az security pricing create -n CosmosDbs --tier Standard</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>DBA không được đọc số thẻ tín dụng, ứng dụng vẫn phải truy vấn theo số thẻ</td><td>Always Encrypted deterministic (hoặc secure enclave)</td><td>TDE trong suốt với DBA; DDM DBA có thể UNMASK.</td></tr>
+<tr><td>Nhân viên hỗ trợ chỉ thấy 4 số cuối điện thoại</td><td>Dynamic data masking partial()</td><td>Always Encrypted chặn hoàn toàn, không hiển thị một phần.</td></tr>
+<tr><td>Kiểm soát vòng đời key mã hóa at rest và có thể thu hồi</td><td>TDE với customer-managed key trong Key Vault (purge protection)</td><td>TDE service-managed không cho khách thu hồi key.</td></tr>
+<tr><td>Cấm SQL login, chỉ cho danh tính Entra</td><td>Bật Microsoft Entra-only authentication (+ Azure Policy)</td><td>Chỉ đặt Entra admin vẫn cho phép SQL auth.</td></tr>
+<tr><td>Firewall rule phải đi theo database khi geo-failover</td><td>Database-level IP firewall rule</td><td>Server-level rule không replicate sang server secondary.</td></tr>
+<tr><td>Audit mọi database hiện tại và tương lai, phân tích bằng Sentinel</td><td>Server-level auditing tới Log Analytics workspace của Sentinel</td><td>Database-level phải cấu hình từng DB.</td></tr>
+<tr><td>Phát hiện SQL injection trên SQL Server chạy ở AWS EC2</td><td>Arc onboard + Defender for SQL Servers on machines</td><td>Defender for Azure SQL Databases chỉ cho PaaS.</td></tr>
+<tr><td>Client ngoài Azure kết nối SQL MI qua Internet tạm thời</td><td>Bật public endpoint (port 3342) + NSG chỉ cho IP nguồn</td><td>Mở 1433 public không phải cách MI hoạt động.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Entra admin + Entra-only auth; user FROM EXTERNAL PROVIDER; managed identity cho app.</li>
+<li>Firewall server vs database level; tắt "Allow Azure services"; private endpoint + deny public.</li>
+<li>SQL MI: subnet riêng + NSG; public endpoint 3342; Redirect cần 11000–11999.</li>
+<li>TDE (at rest, CMK cần purge protection) vs Always Encrypted (chống DBA) vs DDM (che hiển thị).</li>
+<li>Auditing tới Storage/Log Analytics/Event Hubs; server-level khuyến nghị.</li>
+<li>Defender for Databases: SQL PaaS, SQL on machines, OSS relational, Cosmos DB; VA + threat protection.</li></ul></aside>

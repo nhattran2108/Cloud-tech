@@ -1,0 +1,466 @@
+<details class="topic" data-track="Amazon Athena">
+<summary><span class="t-title">Amazon Athena</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Athena là dịch vụ Serverless SQL Query, cho phép truy vấn trực tiếp dữ liệu trong S3 mà không cần tạo Database hoặc quản lý Server.</p>
+<div class="flow"><div class="node">S3 (Dữ liệu)</div>
+<div class="arrow">↓</div>
+<div class="node">Athena (SQL Query) ← Glue Data Catalog (Metadata)</div>
+<div class="arrow">↓</div>
+<div class="node">QuickSight / Application</div></div>
+<p>Athena hỗ trợ CSV, JSON, Parquet, ORC và Avro. Không cần import dữ liệu vào Athena trước khi truy vấn.</p>
+<h3>Tối ưu hiệu năng &amp; chi phí</h3>
+<p>Athena chủ yếu tính phí theo lượng dữ liệu được quét, mức giá tham khảo khoảng $5/TB scanned, tùy Region và hình thức sử dụng.</p>
+<ul><li>Parquet / ORC: Lưu dữ liệu theo cột, chỉ đọc những cột cần thiết.</li>
+<li>Compression: Nén dữ liệu bằng Gzip, Snappy hoặc Zstandard để giảm dung lượng cần quét.</li>
+<li>Partition: Chia dữ liệu theo các thuộc tính như năm, tháng, ngày.</li>
+<li>File Size: Tránh quá nhiều file nhỏ; ưu tiên gộp thành các file có kích thước hợp lý.</li></ul>
+<p>Ví dụ về Partition:</p>
+<pre class="flow-diagram"><code class="language-text">S3 Bucket
+├── year=2024/
+├── year=2025/
+└── year=2026/</code></pre>
+<pre><code class="language-text">SELECT *
+FROM orders
+WHERE year = &#39;2026&#39;;</code></pre>
+<p>Athena chỉ cần quét Partition năm 2026 nếu bảng được cấu hình Partition phù hợp. Giá trị Partition có thể lấy từ S3 Path, không nhất thiết nằm trong File.</p>
+<h3>Glue Data Catalog</h3>
+<p>Lưu Metadata mô tả tên bảng, cột, kiểu dữ liệu, Partition và vị trí dữ liệu.</p>
+<pre class="flow-diagram"><code class="language-text">S3                → Lưu dữ liệu thật
+Glue Data Catalog → Lưu metadata
+Athena            → Thực thi SQL</code></pre>
+<h3>Athena Federated Query</h3>
+<p>Cho phép truy vấn dữ liệu từ các nguồn bên ngoài S3 thông qua Data Source Connector.</p>
+<pre class="flow-diagram"><code class="language-text">Athena → Data Source Connector
+          ├── RDS / Aurora
+          ├── DynamoDB
+          ├── DocumentDB
+          └── External Database</code></pre>
+<p>Nhiều Connector sử dụng Lambda để kết nối với nguồn dữ liệu.</p>
+<p>Dùng khi: Phân tích CloudTrail Logs, VPC Flow Logs, ALB Logs, Data Lake hoặc truy vấn Ad-hoc trên nhiều nguồn dữ liệu.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Redshift">
+<summary><span class="t-title">Amazon Redshift</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Redshift là Data Warehouse sử dụng SQL để phân tích lượng lớn dữ liệu, thực hiện JOIN, Aggregate và tạo báo cáo BI.</p>
+<div class="flow"><div class="node">RDS / DynamoDB / S3</div>
+<div class="arrow">↓ ETL / ELT</div>
+<div class="node">Amazon Redshift</div>
+<div class="arrow">↓ SQL Analytics</div>
+<div class="node">QuickSight / Tableau</div></div>
+<p>Redshift được tối ưu cho OLAP, không phải Database xử lý giao dịch hằng ngày (OLTP).</p>
+<pre class="flow-diagram"><code class="language-text">Kiến trúc &amp; hiệu năng
+Client → SQL Query
+             ↓
+         Leader Node
+         ├── Compute Node 1
+         ├── Compute Node 2
+         └── Compute Node 3
+             ↓
+         Query Result</code></pre>
+<p>Trong Provisioned Cluster nhiều Node, Leader Node lập Query Plan và điều phối; Compute Nodes xử lý dữ liệu song song.</p>
+<p>Các cơ chế tối ưu chính:</p>
+<p>Columnar Storage: Lưu dữ liệu theo cột thay vì theo hàng, giảm lượng dữ liệu cần đọc.</p>
+<p>MPP (Massively Parallel Processing): Chia Query thành nhiều phần để xử lý song song.</p>
+<p>Sort Key: Sắp xếp dữ liệu theo cột thường dùng để Filter, giúp bỏ qua các Data Block không liên quan.</p>
+<p>Distribution: Quy định cách phân bố dữ liệu giữa các Compute Node, giúp cân bằng tải và giảm Data Transfer khi JOIN.</p>
+<pre class="flow-diagram"><code class="language-text">Sort Key     → Dữ liệu được sắp xếp thế nào?
+Distribution → Dữ liệu được phân bố ở đâu?</code></pre>
+<h3>Provisioned vs Serverless</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Provisioned</th><th scope="col">Serverless</th></tr></thead><tbody><tr><td>Compute</td><td>Chọn loại và số lượng Node</td><td>AWS tự điều chỉnh Capacity theo RPU</td></tr>
+<tr><td>Quản lý</td><td>Quản lý Cluster</td><td>Không quản lý từng Node</td></tr>
+<tr><td>Phù hợp</td><td>Workload ổn định</td><td>Workload biến động hoặc chạy định kỳ</td></tr></tbody></table></div>
+<p>RPU (Redshift Processing Unit): Đơn vị đo Compute Capacity của Redshift Serverless.</p>
+<h3>Redshift Concurrency Scaling</h3>
+<p>Tự động bổ sung Compute Capacity để phục vụ nhiều Query đồng thời khi tải tăng.</p>
+<div class="flow"><div class="node">Nhiều Query đồng thời</div>
+<div class="arrow">↓</div>
+<div class="node">Concurrency Scaling</div>
+<div class="arrow">↓</div>
+<div class="node">Compute Capacity bổ sung</div></div>
+<p>Concurrency Scaling trên Provisioned Cluster không hỗ trợ Query sử dụng Temporary Table và một số thao tác DDL. Không nên nhầm với việc tăng Capacity cho mọi loại Workload. </p>
+<p>Amazon Redshift</p>
+<h3>Redshift Spectrum</h3>
+<p>Cho phép Redshift truy vấn trực tiếp dữ liệu trong S3 mà không cần nạp toàn bộ dữ liệu vào Warehouse trước.</p>
+<pre class="flow-diagram"><code class="language-text">Redshift SQL Query
+├── Internal Redshift Tables
+└── External S3 Tables (Spectrum)</code></pre>
+<p>Có thể JOIN dữ liệu nội bộ Redshift với dữ liệu trên S3.</p>
+<h3>Backup &amp; High Availability</h3>
+<p>Automated Snapshot: Tự động Backup theo chính sách Retention.</p>
+<p>Manual Snapshot: Backup thủ công, giữ đến khi hết Retention được cấu hình hoặc bị xóa.</p>
+<p>Cross-Region Snapshot: Sao chép Snapshot sang Region khác để phục vụ Disaster Recovery.</p>
+<p>Multi-AZ: Tăng High Availability trong cùng Region đối với cấu hình được hỗ trợ.</p>
+<div class="flow"><div class="node">Redshift Region A → Snapshot → Copy sang Region B</div>
+<div class="arrow">↓</div>
+<div class="node">Restore Cluster mới</div></div>
+<h3>Athena vs Redshift vs RDS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>Athena</td><td>SQL Ad-hoc trực tiếp trên Data Lake.</td></tr>
+<tr><td>Redshift</td><td>OLAP, Data Warehouse, JOIN và Aggregate lớn.</td></tr>
+<tr><td>RDS / Aurora</td><td>OLTP, xử lý giao dịch của ứng dụng.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Amazon OpenSearch Service">
+<summary><span class="t-title">Amazon OpenSearch Service</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon OpenSearch Service là Managed Search &amp; Analytics Service, sử dụng Search Index để tìm kiếm nhanh theo nội dung hoặc nhiều trường dữ liệu.</p>
+<p>Phù hợp Full-text Search, Autocomplete, Product Search, Log Analytics và Vector Search.</p>
+<pre class="flow-diagram"><code class="language-text">Cách hoạt động
+Application → DynamoDB (Dữ liệu gốc)
+                   ↓
+                 Streams
+                   ↓
+                 Lambda
+                   ↓
+             OpenSearch Index
+                   ↓
+            Search / Filter / Rank</code></pre>
+<p>DynamoDB lưu dữ liệu chính; OpenSearch lưu dữ liệu được lập chỉ mục để tìm kiếm nhanh.</p>
+<p>Ví dụ:</p>
+<pre class="flow-diagram"><code class="language-text">ProductId = 123           → DynamoDB
+Search &quot;wireless headset&quot; → OpenSearch</code></pre>
+<p>Dữ liệu trong OpenSearch có thể cập nhật chậm hơn Database nguồn do cơ chế đồng bộ và Index Refresh. Không nên sử dụng OpenSearch làm Source of Truth cho Payment hoặc Financial Transaction.</p>
+<h3>Log Analytics</h3>
+<div class="flow"><div class="node">CloudWatch Logs</div>
+<div class="arrow">↓ Subscription Filter</div>
+<div class="node">Lambda / Data Firehose</div>
+<div class="arrow">↓</div>
+<div class="node">OpenSearch</div>
+<div class="arrow">↓</div>
+<div class="node">OpenSearch Dashboards</div></div>
+<p>Lambda phù hợp khi cần Custom Transformation; Firehose phù hợp Managed Delivery với ít công vận hành.</p>
+<h3>Deployment &amp; Security</h3>
+<p>Provisioned: Người dùng chọn Instance Type, Storage và Cluster Capacity.</p>
+<p>Serverless: AWS quản lý Scaling, sử dụng OCU (OpenSearch Compute Unit).</p>
+<p>OpenSearch hỗ trợ IAM, VPC, TLS, KMS và các cơ chế kiểm soát quyền truy cập chi tiết tùy deployment. Cognito có thể được sử dụng để đăng nhập OpenSearch Dashboards trên Domain được hỗ trợ.</p>
+<p>Dùng khi: Tìm kiếm sản phẩm, phân tích Logs, điều tra lỗi hoặc xây dựng Search Engine.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon EMR">
+<summary><span class="t-title">Amazon EMR</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon EMR (Elastic MapReduce) là dịch vụ xử lý Big Data phân tán, hỗ trợ các Framework như Apache Spark, Hadoop, HBase, Flink và Presto.</p>
+<div class="flow"><div class="node">S3 / HDFS</div>
+<div class="arrow">↓</div>
+<div class="node">EMR (Spark / Hadoop)</div>
+<div class="arrow">↓ Distributed Processing</div>
+<div class="node">S3 / Data Store</div></div>
+<p>Phù hợp xử lý Dataset lớn, Batch Processing, ETL và Machine Learning Preprocessing.</p>
+<h3>EMR Cluster Architecture</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Node</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Primary Node</td><td>Điều phối Cluster, quản lý và phân chia công việc.</td></tr>
+<tr><td>Core Node</td><td>Xử lý Task và lưu dữ liệu HDFS.</td></tr>
+<tr><td>Task Node</td><td>Chỉ xử lý Task, không lưu dữ liệu HDFS.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Primary Node
+    ├── Core Nodes (Compute + HDFS)
+    └── Task Nodes (Compute)</code></pre>
+<p>Spot Instances đặc biệt phù hợp với Task Nodes vì không lưu dữ liệu HDFS. Primary và Core Nodes thường ưu tiên On-Demand để tăng tính ổn định.</p>
+<h3>Instance Groups vs Instance Fleets</h3>
+<ul><li>Instance Groups: Mỗi nhóm sử dụng một Instance Type xác định.</li>
+<li>Instance Fleets: Cho phép kết hợp nhiều Instance Type, On-Demand và Spot, tăng khả năng tìm được Capacity phù hợp.</li></ul>
+<p>EMR Managed Scaling: Tự động tăng/giảm Core và Task Nodes theo nhu cầu xử lý.</p>
+<h3>Các cách triển khai EMR</h3>
+<p>Long-running Cluster: Cluster chạy liên tục, phù hợp Interactive Workload, Notebook hoặc HBase.</p>
+<p>Transient Cluster: Tạo Cluster khi cần xử lý, lưu kết quả vào S3 rồi Terminate để tiết kiệm chi phí.</p>
+<div class="flow flow-h"><span class="node">Create Cluster</span>
+<span class="arrow">→</span>
+<span class="node">Run Spark Job</span>
+<span class="arrow">→</span>
+<span class="node">Save to S3</span>
+<span class="arrow">→</span>
+<span class="node">Terminate</span></div>
+<p>EMR Serverless: Chạy Spark/Hive Job mà không cần quản lý Cluster hoặc EC2 Nodes.</p>
+<h3>Apache Spark &amp; Data Catalog</h3>
+<p>Apache Spark là Engine xử lý dữ liệu phân tán. Spark Catalog quản lý Metadata của bảng và có thể tích hợp với AWS Glue Data Catalog.</p>
+<p>Phân biệt: EMR chạy các Framework Big Data; Glue tập trung vào ETL; Athena tập trung truy vấn SQL.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon QuickSight">
+<summary><span class="t-title">[Đổi tên] Amazon QuickSight → AWS Quick Sight</span></summary>
+<div class="body">
+<p>Amazon QuickSight phát triển thành Amazon Quick Suite từ 09/10/2025. Đến 09/11/2026, Amazon Quick được đổi tên thành AWS Quick, trong đó tính năng BI mang tên AWS Quick Sight.</p>
+<p>Các chức năng Dashboard, Visualization và SPICE vẫn được hỗ trợ. Đây là thay đổi tên thương hiệu, không phải ngừng dịch vụ. </p>
+<h3>Tổng quan</h3>
+<p>QuickSight là dịch vụ Serverless Business Intelligence (BI), giúp trực quan hóa dữ liệu thông qua biểu đồ, báo cáo và Interactive Dashboard.</p>
+<div class="flow"><div class="node">Athena / Redshift / RDS / S3</div>
+<div class="arrow">↓</div>
+<div class="node">QuickSight</div>
+<div class="arrow">↓</div>
+<div class="node">Charts / Dashboard</div></div>
+<p>QuickSight không phải Database, Data Warehouse hoặc ETL Engine.</p>
+<h3>Direct Query vs SPICE</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Direct Query</th><th scope="col">SPICE</th></tr></thead><tbody><tr><td>Cách hoạt động</td><td>Truy vấn trực tiếp Data Source</td><td>Import dữ liệu vào In-memory Engine</td></tr>
+<tr><td>Độ mới dữ liệu</td><td>Thường mới hơn</td><td>Phụ thuộc lần Refresh</td></tr>
+<tr><td>Hiệu năng</td><td>Phụ thuộc Data Source</td><td>Truy vấn nhanh, giảm tải nguồn</td></tr></tbody></table></div>
+<p>SPICE (Super-fast, Parallel, In-memory Calculation Engine): Engine xử lý dữ liệu trong bộ nhớ của QuickSight.</p>
+<div class="flow flow-h"><span class="node">Direct Query: Dashboard</span>
+<span class="arrow">→</span>
+<span class="node">Data Source</span></div>
+<div class="flow flow-h"><span class="node">SPICE: Data Source</span>
+<span class="arrow">→</span>
+<span class="node">Import</span>
+<span class="arrow">→</span>
+<span class="node">SPICE</span>
+<span class="arrow">→</span>
+<span class="node">Dashboard</span></div>
+<h3>Analysis vs Dashboard</h3>
+<p>Analysis: Nơi Analyst tạo và chỉnh sửa biểu đồ, Filter và bố cục báo cáo.</p>
+<p>Dashboard: Báo cáo được Publish từ Analysis để chia sẻ cho người xem hoặc Embed vào ứng dụng.</p>
+<div class="flow flow-h"><span class="node">Data Source</span>
+<span class="arrow">→</span>
+<span class="node">Dataset</span>
+<span class="arrow">→</span>
+<span class="node">Analysis</span>
+<span class="arrow">→</span>
+<span class="node">Publish Dashboard</span></div>
+<h3>Security</h3>
+<p>Row-Level Security (RLS): Giới hạn hàng dữ liệu được xem.</p>
+<pre class="flow-diagram"><code class="language-text">Vietnam Team   → Chỉ xem Row: Region = Vietnam
+Singapore Team → Chỉ xem Row: Region = Singapore</code></pre>
+<p>Column-Level Security (CLS): Giới hạn cột dữ liệu được xem, ví dụ chỉ HR được xem cột Salary.</p>
+<p>Quyền đọc Data Source và quyền xem Dashboard là hai lớp riêng biệt. QuickSight User/Group cũng khác IAM User/Group.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Glue &amp; Lake Formation">
+<summary><span class="t-title">AWS Glue &amp; Lake Formation</span></summary>
+<div class="body">
+<h3>AWS Glue</h3>
+<p>AWS Glue là dịch vụ Serverless Data Integration &amp; ETL, giúp khám phá, làm sạch và biến đổi dữ liệu trước khi phân tích.</p>
+<p>ETL gồm ba bước: Extract (lấy dữ liệu), Transform (biến đổi) và Load (ghi vào đích).</p>
+<div class="flow"><div class="node">Raw CSV / JSON trên S3</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Glue ETL</div>
+<div class="arrow">↓ Clean + Convert + Partition</div>
+<div class="node">Parquet trên S3</div>
+<div class="arrow">↓</div>
+<div class="node">Athena / Redshift / QuickSight</div></div>
+<h3>Các thành phần Glue</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Glue Crawler</td><td>Khám phá Schema, Data Type và Partition.</td></tr>
+<tr><td>Glue Data Catalog</td><td>Lưu Metadata của dữ liệu.</td></tr>
+<tr><td>Glue Job</td><td>Đọc, biến đổi và ghi dữ liệu đến Destination.</td></tr>
+<tr><td>Job Bookmark</td><td>Ghi nhớ tiến độ xử lý dữ liệu.</td></tr>
+<tr><td>Glue Studio</td><td>Giao diện tạo và quản lý ETL Job.</td></tr>
+<tr><td>Glue DataBrew</td><td>Làm sạch dữ liệu bằng giao diện Low-code/No-code.</td></tr></tbody></table></div>
+<p>Crawler không trực tiếp biến đổi dữ liệu; Data Catalog không lưu dữ liệu gốc.</p>
+<pre class="flow-diagram"><code class="language-text">S3 Raw Data
+├── Crawler → Data Catalog (Metadata)
+└── Glue Job → Transform → Processed Data</code></pre>
+<h3>Glue Job Bookmark</h3>
+<p>Ghi nhớ dữ liệu đã xử lý để tránh đọc lại dữ liệu cũ trong những lần chạy tiếp theo.</p>
+<div class="flow flow-h"><span class="node">Run 1: File A, B</span>
+<span class="arrow">→</span>
+<span class="node">Process</span></div>
+<pre class="flow-diagram"><code class="language-text">Run 2: File A, B, C
+       → Bookmark → Chỉ xử lý File C</code></pre>
+<p>Bookmark không đảm bảo Exactly-once Processing cho toàn bộ Pipeline.</p>
+<h3>Glue Streaming ETL</h3>
+<p>Ngoài Batch ETL, Glue hỗ trợ xử lý Streaming Data bằng Apache Spark Structured Streaming.</p>
+<div class="flow flow-h"><span class="node">Kinesis / MSK</span>
+<span class="arrow">→</span>
+<span class="node">Glue Streaming ETL</span>
+<span class="arrow">→</span>
+<span class="node">S3 / Analytics</span></div>
+<p>Glue hỗ trợ Scheduler, Trigger, Connector và Security Configuration để cấu hình mã hóa bằng KMS cho các thành phần được hỗ trợ. Không cần tự quản lý ETL Server.</p>
+<h3>[Không nhận khách hàng mới] AWS Glue for Ray</h3>
+<p>AWS Glue for Ray không tiếp nhận khách hàng mới từ 30/04/2026. Điều này không ảnh hưởng đến Glue Spark ETL thông thường. </p>
+<p>AWS</p>
+<h3>AWS Lake Formation</h3>
+<p>Lake Formation giúp xây dựng và quản lý quyền truy cập Data Lake tập trung. Dữ liệu thường vẫn nằm trong S3; Lake Formation không phải Storage Service mới.</p>
+<div class="flow"><div class="node">S3 Data Lake + Glue Data Catalog</div>
+<div class="arrow">↓</div>
+<div class="node">Lake Formation Permissions</div>
+<div class="arrow">↓</div>
+<div class="node">Athena / Redshift / EMR</div>
+<div class="arrow">↓</div>
+<div class="node">User</div></div>
+<p>Fine-grained Access Control: Có thể kiểm soát quyền ở cấp Database, Table, Column, Row và Cell đối với các tích hợp được hỗ trợ.</p>
+<p>Ví dụ: HR được xem cột Salary, nhưng Analyst chỉ được xem Name và Department.</p>
+<p>Lake Formation không thay thế hoàn toàn IAM, S3 Bucket Policy hoặc KMS. Các quyền liên quan vẫn phải được cấu hình phù hợp.</p>
+<p>Phân biệt:</p>
+<pre class="flow-diagram"><code class="language-text">S3                → Lưu dữ liệu
+Glue Crawler      → Khám phá cấu trúc
+Glue Data Catalog → Lưu metadata
+Glue Job          → Biến đổi dữ liệu
+Lake Formation    → Quản lý quyền truy cập
+Athena            → Truy vấn dữ liệu</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Streaming platforms: Amazon MSK &amp; Managed Service for Apache Flink">
+<summary><span class="t-title">Streaming platforms: Amazon MSK &amp; Managed Service for Apache Flink</span></summary>
+<div class="body">
+<h3>Amazon MSK</h3>
+<p>Amazon MSK (Managed Streaming for Apache Kafka) là dịch vụ Managed Kafka, giúp thu thập, lưu trữ và truyền Streaming Event mà không cần tự vận hành Kafka Broker.</p>
+<pre class="flow-diagram"><code class="language-text">Producer → MSK (Kafka Topic)
+            ├── Fraud Consumer
+            ├── Analytics Consumer
+            └── Notification Consumer</code></pre>
+<h3>Kafka Architecture</h3>
+<p>Producer: Gửi Event vào Topic.</p>
+<p>Topic: Luồng dữ liệu logic, ví dụ orders, payments.</p>
+<p>Partition: Chia Topic thành nhiều phần để tăng Throughput và xử lý song song.</p>
+<p>Broker: Server lưu trữ và phục vụ Kafka Record.</p>
+<p>Consumer Group: Nhóm Consumer chia nhau đọc các Partition.</p>
+<pre class="flow-diagram"><code class="language-text">Topic: orders
+├── Partition 0 → Consumer A
+├── Partition 1 → Consumer B
+└── Partition 2 → Consumer C</code></pre>
+<p>Kafka giữ Record theo Retention Policy, cho phép nhiều Consumer Group đọc độc lập và Replay dữ liệu.</p>
+<p>Ordering được đảm bảo trong từng Partition, không phải toàn bộ Topic.</p>
+<h3>MSK Provisioned vs Serverless</h3>
+<ul><li>Provisioned: Chủ động cấu hình Broker Capacity và Storage.</li>
+<li>Serverless: AWS tự động cấp phát và điều chỉnh Capacity, giảm công Capacity Planning.</li></ul>
+<p>MSK quản lý hạ tầng Kafka, còn Business Logic của Producer và Consumer vẫn do ứng dụng thực hiện.</p>
+<h3>Amazon Managed Service for Apache Flink</h3>
+<p>Dịch vụ Managed Stream Processing, giúp xử lý dữ liệu theo thời gian thực từ Kinesis Data Streams hoặc MSK.</p>
+<pre class="flow-diagram"><code class="language-text">Kinesis / MSK
+       ↓
+Apache Flink
+       ├── Filter
+       ├── Transform
+       ├── Aggregate
+       ├── Join
+       └── Time Window
+       ↓
+Analytics / S3 / Alert</code></pre>
+<p>Stateful Processing: Flink ghi nhớ trạng thái giữa các Event.</p>
+<p>Ví dụ: Tính tổng số tiền giao dịch của mỗi User trong 5 phút để phát hiện gian lận.</p>
+<p>Checkpoint: Lưu trạng thái và tiến độ xử lý để tiếp tục sau khi gặp sự cố.</p>
+<div class="flow"><div class="node">Processing → Checkpoint</div>
+<div class="arrow">↓ Failure</div>
+<div class="node">Restore State</div>
+<div class="arrow">↓</div>
+<div class="node">Continue Processing</div></div>
+<p>Flink hỗ trợ Parallel Processing và Auto Scaling. Khả năng Exactly-once còn phụ thuộc vào Source, Sink và cấu hình Pipeline.</p>
+<h3>Kinesis vs MSK vs Flink</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Kinesis Data Streams</td><td>AWS-native Streaming, sử dụng Shard.</td></tr>
+<tr><td>Amazon MSK</td><td>Apache Kafka Streaming, sử dụng Topic và Partition.</td></tr>
+<tr><td>Apache Flink</td><td>Xử lý Streaming Data theo thời gian thực.</td></tr>
+<tr><td>Data Firehose</td><td>Chuyển Streaming Data đến Storage/Analytics Destination.</td></tr></tbody></table></div>
+<h3>[Ngừng hỗ trợ] Amazon Kinesis Data Analytics for SQL Applications</h3>
+<p>AWS đã ngừng hỗ trợ từ 27/01/2026. Dịch vụ thay thế là Amazon Managed Service for Apache Flink, hỗ trợ cả xử lý Stream bằng SQL. </p>
+<p>Amazon Web Services</p>
+<p>Kinesis Data Analytics for Apache Flink là tên cũ của Managed Service for Apache Flink, không phải dịch vụ bị ngừng hỗ trợ ở trên.</p>
+</div>
+</details>
+<details class="topic" data-track="Serverless big-data ingestion pipeline">
+<summary><span class="t-title">Serverless big-data ingestion pipeline</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Kiến trúc Serverless Big Data Pipeline giúp thu thập, xử lý, lưu trữ và phân tích lượng lớn dữ liệu mà không cần tự quản lý Ingestion Cluster.</p>
+<div class="flow"><div class="node">IoT Devices / Applications</div>
+<div class="arrow">↓</div>
+<div class="node">AWS IoT Core (nếu là IoT)</div>
+<div class="arrow">↓</div>
+<div class="node">Kinesis Data Streams</div>
+<div class="arrow">↓</div>
+<div class="node">Amazon Data Firehose</div>
+<div class="arrow">↓ Lambda Transform (Optional)</div>
+<div class="node">S3 Data Lake</div>
+<div class="arrow">↓ Glue ETL / Data Catalog</div>
+<div class="node">Athena / Redshift</div>
+<div class="arrow">↓</div>
+<div class="node">QuickSight Dashboard</div></div>
+<h3>Vai trò từng dịch vụ</h3>
+<p>IoT Core: Tiếp nhận dữ liệu từ thiết bị IoT.</p>
+<p>Kinesis Data Streams: Thu thập Streaming Event và cho phép Consumer xử lý độc lập.</p>
+<p>Data Firehose: Buffer, Transform và Delivery dữ liệu đến Destination.</p>
+<p>S3: Lưu Raw Data và Processed Data lâu dài.</p>
+<p>Glue: Làm sạch, chuyển đổi định dạng và quản lý Metadata.</p>
+<p>Athena / Redshift: Truy vấn và phân tích dữ liệu.</p>
+<p>QuickSight: Tạo biểu đồ và Dashboard.</p>
+<h3>S3 Event + SQS + Lambda</h3>
+<p>Khi có File mới trong S3, có thể kích hoạt Lambda để xử lý hoặc chạy Athena Query.</p>
+<div class="flow"><div class="node">S3 ObjectCreated</div>
+<div class="arrow">↓</div>
+<div class="node">SQS Queue</div>
+<div class="arrow">↓</div>
+<div class="node">Lambda</div>
+<div class="arrow">↓ StartQueryExecution</div>
+<div class="node">Athena</div>
+<div class="arrow">↓</div>
+<div class="node">Query Result → S3 Reporting Bucket</div></div>
+<p>SQS giúp Buffer, Retry và tách biệt S3 Event khỏi Lambda, tránh quá tải khi số lượng File tăng đột biến.</p>
+<p>Consumer cần Idempotency vì Event hoặc Message có thể được xử lý nhiều lần.</p>
+<h3>Real-time vs Near Real-time</h3>
+<p>Real-time:</p>
+<div class="flow flow-h"><span class="node">Kinesis / MSK</span>
+<span class="arrow">→</span>
+<span class="node">Flink</span>
+<span class="arrow">→</span>
+<span class="node">Analytics / Alert</span></div>
+<p>Near Real-time:</p>
+<div class="flow flow-h"><span class="node">Kinesis</span>
+<span class="arrow">→</span>
+<span class="node">Firehose</span>
+<span class="arrow">→</span>
+<span class="node">Buffer</span>
+<span class="arrow">→</span>
+<span class="node">S3</span>
+<span class="arrow">→</span>
+<span class="node">Athena</span></div>
+<p>Firehose thường gom dữ liệu trước khi Delivery, vì vậy toàn bộ Pipeline không đảm bảo Real-time.</p>
+<p>Nếu cần Dashboard thông thường, sử dụng Athena + QuickSight. Nếu cần JOIN, Aggregate lớn và truy vấn thường xuyên, cân nhắc Redshift + QuickSight.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Data Pipeline, Amazon MWAA &amp; AWS Data Exchange">
+<summary><span class="t-title">AWS Data Pipeline, Amazon MWAA &amp; AWS Data Exchange</span></summary>
+<div class="body">
+<h3>[Không nhận khách hàng mới] AWS Data Pipeline</h3>
+<p>AWS Data Pipeline không tiếp nhận khách hàng mới từ 25/07/2024. Khách hàng hiện hữu vẫn có thể sử dụng.</p>
+<p>AWS khuyến nghị chuyển sang AWS Glue, AWS Step Functions hoặc Amazon MWAA tùy Workload. </p>
+<p>AWS Big Data Blog</p>
+<p>Data Pipeline là dịch vụ tự động hóa việc di chuyển và biến đổi dữ liệu giữa các hệ thống Storage theo lịch và Dependency.</p>
+<div class="flow flow-h"><span class="node">Data Source</span>
+<span class="arrow">→</span>
+<span class="node">Data Pipeline</span>
+<span class="arrow">→</span>
+<span class="node">Processing</span>
+<span class="arrow">→</span>
+<span class="node">Destination</span></div>
+<h3>Amazon MWAA</h3>
+<p>Amazon MWAA (Managed Workflows for Apache Airflow) là dịch vụ Managed Apache Airflow, giúp điều phối Data Workflow nhiều bước theo lịch và Dependency.</p>
+<p>Workflow được định nghĩa bằng Python dưới dạng DAG (Directed Acyclic Graph).</p>
+<div class="flow"><div class="node">MWAA / Airflow DAG</div>
+<div class="arrow">↓</div>
+<div class="node">Glue ETL đọc S3</div>
+<div class="arrow">↓</div>
+<div class="node">Load vào Redshift</div>
+<div class="arrow">↓</div>
+<div class="node">SNS Notification</div></div>
+<p>MWAA quản lý Scheduling, Dependency, Retry và theo dõi trạng thái Workflow.</p>
+<p>MWAA chủ yếu điều phối công việc; Glue, EMR và Redshift thực hiện các tác vụ xử lý dữ liệu.</p>
+<h3>AWS Data Exchange</h3>
+<p>AWS Data Exchange là Data Marketplace, cho phép tìm kiếm và đăng ký sử dụng Dataset từ nhà cung cấp bên thứ ba.</p>
+<div class="flow"><div class="node">Third-party Data Provider</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Data Exchange</div>
+<div class="arrow">↓ Subscribe</div>
+<div class="node">S3 / Redshift / Lake Formation / API</div>
+<div class="arrow">↓</div>
+<div class="node">Analytics</div></div>
+<p>Dùng khi: Doanh nghiệp cần dữ liệu tài chính, thời tiết, thị trường hoặc các Dataset bên ngoài để phân tích mà không cần tự xây dựng hệ thống thu thập.</p>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>AWS Glue</td><td>Cần ETL và Data Integration.</td></tr>
+<tr><td>Step Functions</td><td>Điều phối Workflow giữa nhiều AWS Service.</td></tr>
+<tr><td>Amazon MWAA</td><td>Điều phối Data Pipeline bằng Apache Airflow/Python.</td></tr>
+<tr><td>AWS Data Pipeline</td><td>Workflow dữ liệu cũ, không nhận khách hàng mới.</td></tr>
+<tr><td>AWS Data Exchange</td><td>Đăng ký sử dụng Dataset bên thứ ba.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-dataanalytics" class="exam-tips"><h3 id="exam-tips-dataanalytics">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>Athena</td><td>SQL trực tiếp trên S3, tính phí chủ yếu theo Data Scanned.</td></tr>
+<tr><td>Redshift</td><td>Data Warehouse, OLAP, JOIN và Aggregate lớn.</td></tr>
+<tr><td>OpenSearch</td><td>Full-text Search, Log Analytics, Search Index.</td></tr>
+<tr><td>EMR</td><td>Distributed Big Data Processing với Spark/Hadoop.</td></tr>
+<tr><td>AWS Quick Sight</td><td>BI, Visualization và Dashboard; tên cũ là QuickSight.</td></tr>
+<tr><td>Glue</td><td>ETL, Data Catalog, Crawler và Job Bookmark.</td></tr>
+<tr><td>Lake Formation</td><td>Quản lý quyền truy cập Data Lake.</td></tr>
+<tr><td>MSK</td><td>Managed Apache Kafka.</td></tr>
+<tr><td>Flink</td><td>Stateful Real-time Stream Processing.</td></tr>
+<tr><td>Data Firehose</td><td>Managed Streaming Delivery.</td></tr>
+<tr><td>MWAA</td><td>Managed Apache Airflow, điều phối Data Workflow.</td></tr>
+<tr><td>Data Exchange</td><td>Marketplace cung cấp Dataset bên thứ ba.</td></tr></tbody></table></div>
+</div></aside>

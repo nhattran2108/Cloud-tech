@@ -1,0 +1,122 @@
+<details class="topic">
+<summary><span class="t-title">VNet peering: regional, global, thuộc tính</span></summary>
+<div class="body">
+<ul>
+<li>Peering nối hai VNet qua backbone Microsoft, độ trễ thấp, không qua Internet, không cần gateway. <strong>Regional</strong> (cùng region) và <strong>global</strong> (khác region) – có phí dữ liệu cả chiều vào và ra.</li>
+<li>Được peer khác subscription, khác tenant Microsoft Entra (cần quyền Network Contributor ở cả hai phía).</li>
+<li><strong>Không transitive</strong>: A↔B và B↔C không cho A↔C. Giải pháp: full mesh, hub có NVA/Azure Firewall + UDR, Virtual WAN, hoặc AVNM connectivity config.</li>
+<li>Address space hai VNet không được trùng. Có thể resize address space của VNet đang peer rồi <strong>Sync</strong> peering.</li>
+<li>Peering phải tạo ở <strong>cả hai phía</strong>; trạng thái <code>Initiated</code> khi mới một phía, <code>Connected</code> khi đủ. Nếu một phía bị xóa, phía còn lại thành <code>Disconnected</code> → xóa và tạo lại.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thiết lập</th><th scope="col">Ý nghĩa</th><th scope="col">Đặt ở đâu</th></tr></thead><tbody>
+<tr><td>Allow access to remote VNet</td><td>Cho phép traffic giữa hai VNet (service tag VirtualNetwork bao gồm VNet peer)</td><td>Cả hai phía (mặc định bật)</td></tr>
+<tr><td>Allow forwarded traffic</td><td>Nhận traffic không xuất phát từ VNet peer (ví dụ do NVA ở hub forward)</td><td>Phía nhận traffic được forward (spoke và hub khi dùng NVA)</td></tr>
+<tr><td>Allow gateway transit</td><td>Cho VNet peer dùng VPN/ER gateway của mình</td><td>Hub (VNet có gateway)</td></tr>
+<tr><td>Use remote gateways</td><td>Dùng gateway của VNet peer; VNet này không được có gateway riêng</td><td>Spoke</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">az network vnet peering create -g rg-net -n hub-to-spoke1 \
+  --vnet-name vnet-hub --remote-vnet vnet-spoke1-id \
+  --allow-vnet-access --allow-forwarded-traffic --allow-gateway-transit
+az network vnet peering create -g rg-app -n spoke1-to-hub \
+  --vnet-name vnet-spoke1 --remote-vnet vnet-hub-id \
+  --allow-vnet-access --allow-forwarded-traffic --use-remote-gateways
+az network vnet peering sync -g rg-net --vnet-name vnet-hub -n hub-to-spoke1</code></pre>
+<p><strong>So với AWS/GCP:</strong> giống VPC peering (không transitive). Gateway transit gần giống chia sẻ VGW/Transit Gateway nhưng ở mức peering; GCP tương đương là export/import custom routes.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Hub-spoke, gateway transit &amp; service chaining</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">               On-prem ══ VPN/ER ══╗
+                                   ▼
+spoke1 ──peering(use remote gw)── HUB [GatewaySubnet | AzureFirewall 10.0.1.4 | Bastion | Resolver]
+spoke2 ──peering(use remote gw)──┘
+UDR trên subnet spoke: 0.0.0.0/0 và 10.2.0.0/16 → Virtual appliance 10.0.1.4   (spoke ↔ spoke qua firewall)
+UDR trên GatewaySubnet: 10.1.0.0/16, 10.2.0.0/16 → 10.0.1.4               (on-prem → spoke qua firewall)</code></pre>
+<h3>Gateway transit</h3>
+<ul>
+<li>Spoke dùng VPN/ExpressRoute gateway của hub: hub bật <em>Allow gateway transit</em>, spoke bật <em>Use remote gateways</em>. Route on-prem học qua BGP được đẩy xuống spoke; prefix spoke được quảng bá ra on-prem.</li>
+<li>Hoạt động với cả global peering (VPN và ExpressRoute gateway).</li>
+<li>Spoke không được có gateway riêng khi dùng remote gateway; một spoke chỉ dùng remote gateway của một hub.</li>
+</ul>
+<h3>Service chaining</h3>
+<ul>
+<li>Traffic spoke ↔ spoke hoặc spoke → Internet đi qua NVA/Azure Firewall ở hub bằng UDR next hop <code>VirtualAppliance</code> (IP private của firewall).</li>
+<li>Bật <em>Allow forwarded traffic</em> trên peering, bật IP forwarding trên NIC của NVA (Azure Firewall tự xử lý).</li>
+<li>Muốn inspect on-prem → spoke: UDR trên <strong>GatewaySubnet</strong> trỏ prefix spoke về firewall (không dùng 0.0.0.0/0 trên GatewaySubnet).</li>
+<li>Dịch vụ chia sẻ (DNS Resolver, Bastion, domain controller) đặt ở hub, spoke dùng qua peering.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure Virtual Network Manager (AVNM)</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Mô tả</th></tr></thead><tbody>
+<tr><td>Network manager &amp; scope</td><td>Tài nguyên quản lý, phạm vi là management group và/hoặc subscription; chọn tính năng (Connectivity, Security admin, Routing…).</td></tr>
+<tr><td>Network group</td><td>Tập VNet (hoặc subnet cho một số cấu hình). Thành viên <strong>static</strong> (chọn tay) hoặc <strong>dynamic</strong> qua Azure Policy (ví dụ tag <code>env=prod</code>).</td></tr>
+<tr><td>Connectivity configuration</td><td><strong>Hub-and-spoke</strong> (AVNM tự tạo peering hub ↔ spoke, tùy chọn gateway transit, tùy chọn <em>direct connectivity</em> giữa spoke trong group) hoặc <strong>Mesh</strong> (connected group – VNet nói chuyện trực tiếp, có thể <em>global mesh</em> khác region).</td></tr>
+<tr><td>Security admin configuration</td><td>Rule cấp tổ chức, đánh giá <strong>trước NSG</strong>: Allow, Deny, Always Allow.</td></tr>
+<tr><td>Routing configuration</td><td>Quản lý UDR tập trung cho network group (ví dụ đẩy 0.0.0.0/0 tới firewall).</td></tr>
+<tr><td>IPAM &amp; Virtual network verifier</td><td>Quản lý pool địa chỉ, tránh trùng; kiểm tra khả năng truy cập theo chính sách.</td></tr>
+<tr><td>Deployment</td><td>Cấu hình chỉ có hiệu lực sau khi <strong>deploy (commit)</strong> tới từng region đích.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Connected group (mesh) không dùng peering truyền thống – không hiện trong danh sách peering của VNet; vẫn không trùng address space.</li>
+<li>AVNM và Virtual WAN: có thể dùng AVNM network group để kết nối hàng loạt VNet vào virtual hub.</li>
+<li>Bẫy: tạo configuration xong nhưng VNet chưa thay đổi → quên <strong>deploy</strong> tới region.</li>
+</ul>
+<pre><code class="language-bash">az network manager create -g rg-avnm -n avnm-corp -l eastus \
+  --scope-accesses Connectivity SecurityAdmin \
+  --network-manager-scopes subscriptions="/subscriptions/&lt;sub&gt;"
+az network manager group create -g rg-avnm --network-manager-name avnm-corp -n ng-prod
+az network manager connect-config create -g rg-avnm --network-manager-name avnm-corp \
+  -n cc-hubspoke --connectivity-topology HubAndSpoke \
+  --hub resource-id=vnet-hub-id resource-type=Microsoft.Network/virtualNetworks \
+  --applies-to-groups network-group-id=ng-prod-id use-hub-gateway=true group-connectivity=None
+az network manager post-commit -g rg-avnm --network-manager-name avnm-corp \
+  --commit-type Connectivity --target-locations eastus \
+  --configuration-ids cc-hubspoke-id</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Chọn cách kết nối VNet-to-VNet</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương án</th><th scope="col">Ưu điểm</th><th scope="col">Hạn chế</th></tr></thead><tbody>
+<tr><td>VNet peering</td><td>Băng thông theo VM, độ trễ thấp nhất, rẻ</td><td>Không transitive, quản lý nhiều cặp khi mesh lớn</td></tr>
+<tr><td>AVNM (hub-spoke / mesh)</td><td>Tự động hóa peering, dynamic membership theo policy</td><td>Cần deploy; phụ thuộc thiết kế network group</td></tr>
+<tr><td>VNet-to-VNet VPN</td><td>Mã hóa IPsec, kết nối khác cloud/region bằng gateway</td><td>Băng thông giới hạn theo SKU gateway, độ trễ cao hơn, tốn phí gateway</td></tr>
+<tr><td>Virtual WAN Standard</td><td>Transit any-to-any giữa VNet, branch, ER, P2S; hub full mesh</td><td>Hub do Microsoft quản lý, chi phí hub</td></tr>
+<tr><td>Qua ExpressRoute circuit</td><td>—</td><td>Mặc định tắt, không khuyến nghị (đi vòng qua MSEE); dùng peering thay thế</td></tr>
+</tbody></table></div>
+<h3>Chẩn đoán peering</h3>
+<ul>
+<li>Kiểm tra trạng thái peering (<code>Connected</code>), address space đã sync, NSG có chặn không (service tag <code>VirtualNetwork</code>).</li>
+<li>Network Watcher: <em>Connection troubleshoot</em>, <em>Next hop</em>, <em>Effective routes</em> trên NIC để thấy route <code>VNetPeering</code>.</li>
+<li>Spoke không đến được on-prem: thiếu <em>Use remote gateways</em> / <em>Allow gateway transit</em>, hoặc on-prem chưa học prefix spoke.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Spoke1 và Spoke2 cùng peer với hub nhưng không thông nhau</td><td>Thêm peering trực tiếp hoặc NVA/Firewall ở hub + UDR + Allow forwarded traffic</td><td>Peering không transitive; bật gateway transit không giải quyết spoke-spoke.</td></tr>
+<tr><td>Spoke dùng VPN gateway ở hub để ra on-prem</td><td>Hub: Allow gateway transit; spoke: Use remote gateways</td><td>Tạo gateway ở spoke tốn phí và xung đột với use remote gateways.</td></tr>
+<tr><td>200 VNet có tag <code>env=prod</code> phải tự động nối vào hub khi tạo mới</td><td>AVNM network group dynamic (Azure Policy) + connectivity hub-and-spoke</td><td>Peering thủ công không tự động; Azure Policy đơn thuần không tạo peering.</td></tr>
+<tr><td>Đã tạo connectivity configuration AVNM nhưng không thấy peering</td><td>Deploy (commit) configuration tới region</td><td>Cấu hình chưa deploy không có hiệu lực.</td></tr>
+<tr><td>Peering hiển thị Disconnected sau khi phía bên kia bị xóa</td><td>Xóa peering còn lại và tạo lại cả hai phía</td><td>Không thể "reconnect" peering disconnected.</td></tr>
+<tr><td>Mở rộng address space VNet hub đang peer</td><td>Thêm prefix rồi Sync peering ở các VNet</td><td>Không cần xóa peering.</td></tr>
+<tr><td>Traffic on-prem → spoke phải qua Azure Firewall ở hub</td><td>UDR trên GatewaySubnet: prefix spoke → IP firewall</td><td>UDR 0.0.0.0/0 trên GatewaySubnet không được hỗ trợ; NSG không định tuyến.</td></tr>
+<tr><td>Kết nối VNet khác tenant</td><td>VNet peering cross-tenant (quyền ở cả hai tenant)</td><td>Không bắt buộc VPN.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-peering-avnm" class="exam-tips"><h3 id="exam-tips-peering-avnm">Tóm tắt</h3><div class="body">
+<ul>
+<li>Peering: không transitive, không trùng dải, tạo cả hai phía, global peering có phí cả hai chiều.</li>
+<li>Gateway transit: hub Allow gateway transit + spoke Use remote gateways.</li>
+<li>Service chaining: UDR next hop VirtualAppliance + Allow forwarded traffic + IP forwarding NVA.</li>
+<li>AVNM: network group (static/dynamic Policy), connectivity hub-spoke/mesh, security admin trước NSG, phải deploy.</li>
+<li>VNet-to-VNet qua ExpressRoute không khuyến nghị – dùng peering.</li>
+</ul>
+</div></aside>

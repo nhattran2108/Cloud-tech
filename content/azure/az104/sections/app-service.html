@@ -1,0 +1,162 @@
+<details class="topic" data-track="App Service plan và tier">
+<summary><span class="t-title">App Service plan và tier</span></summary>
+<div class="body">
+<p><strong>App Service plan</strong> = tập compute (region, OS, số instance, size) mà các app chạy trên đó <strong>dùng chung</strong>. Bạn trả tiền cho plan, không cho từng app. Mọi app trong plan cùng scale theo plan.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Compute</th><th scope="col">Scale out tối đa</th><th scope="col">Tính năng chính</th></tr></thead><tbody><tr><td>Free (F1), Shared (D1)</td><td>Hạ tầng dùng chung, quota CPU phút/ngày</td><td>—</td><td>Dev/test; Free không có custom domain; không SLA</td></tr>
+<tr><td><strong>Basic</strong> (B1–B3)</td><td>Dedicated</td><td>3 (thủ công)</td><td>Custom domain + TLS binding; backup/restore (chỉ production slot); <strong>không autoscale, không slot</strong></td></tr>
+<tr><td><strong>Standard</strong> (S1–S3)</td><td>Dedicated</td><td>10</td><td><strong>Autoscale</strong>, <strong>5 deployment slot</strong>, backup, VNet integration</td></tr>
+<tr><td><strong>Premium v3 / v4</strong> (P0v3, P1v3…; P*mv3 memory)</td><td>Dedicated, phần cứng mới hơn</td><td>30</td><td>20 slot, <strong>automatic scaling</strong> (theo HTTP, không cần rule), zone redundancy, hiệu năng cao</td></tr>
+<tr><td><strong>Isolated v2</strong> (I1v2–I6v2)</td><td>App Service Environment v3 trong VNet của bạn</td><td>100</td><td>Cô lập mạng hoàn toàn, quy mô lớn</td></tr></tbody></table></div>
+<ul><li>Plan Windows và Linux là riêng (chọn OS khi tạo plan). Plan và app phải cùng region và resource group (webspace) khi tạo; có thể chuyển app sang plan khác cùng webspace.</li>
+<li>Scale <strong>up</strong> (đổi tier/size) để có thêm tính năng hoặc CPU/RAM; scale <strong>out</strong> (thêm instance) để chịu tải.</li>
+<li>Downgrade cần tương thích: vd. app đang dùng 8 slot không xuống Standard (5 slot) được.</li></ul>
+<pre><code class="language-bash">az appservice plan create -g rg-web -n asp-web --sku P1V3 --is-linux --number-of-workers 2 --zone-redundant
+az appservice plan update -g rg-web -n asp-web --sku S1          # scale up/down
+az appservice plan update -g rg-web -n asp-web --number-of-workers 4   # scale out thủ công</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Scaling App Service">
+<summary><span class="t-title">Scaling App Service</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Tier</th><th scope="col">Hoạt động</th></tr></thead><tbody><tr><td>Manual</td><td>Basic trở lên</td><td>Đặt số instance cố định</td></tr>
+<tr><td><strong>Rules-based autoscale</strong> (Azure Monitor autoscale)</td><td>Standard trở lên</td><td>Rule theo metric (CpuPercentage, MemoryPercentage, HttpQueueLength, metric resource khác) hoặc lịch; min/max/default; cool down</td></tr>
+<tr><td><strong>Automatic scaling</strong></td><td>Premium v2/v3/v4</td><td>Platform tự scale theo HTTP traffic; đặt maximum burst, always ready instances, per-app max; không dùng chung với autoscale rule</td></tr></tbody></table></div>
+<ul><li>Autoscale rule áp lên <strong>plan</strong> (mọi app trong plan). App nặng cần scale riêng → plan riêng.</li>
+<li>Luôn có cặp rule scale-out và scale-in; scale-in thận trọng (ngưỡng thấp hơn) để tránh flapping.</li>
+<li><em>Per-app scaling</em> giới hạn số instance mỗi app dùng trong plan.</li>
+<li><strong>Always On</strong> (Basic+) giữ app không bị unload khi rảnh (cần cho WebJobs liên tục).</li>
+<li>Health check: loại instance không khỏe khỏi load balancer.</li></ul>
+<pre><code class="language-bash">az monitor autoscale create -g rg-web --resource asp-web --resource-type Microsoft.Web/serverfarms \
+  --name as-asp-web --min-count 2 --max-count 8 --count 2
+az monitor autoscale rule create -g rg-web --autoscale-name as-asp-web --condition "CpuPercentage &gt; 70 avg 10m" --scale out 2
+az monitor autoscale rule create -g rg-web --autoscale-name as-asp-web --condition "CpuPercentage &lt; 25 avg 15m" --scale in 1
+# Automatic scaling (Premium)
+az appservice plan update -g rg-web -n asp-web --elastic-scale true --max-elastic-worker-count 10</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tạo app, custom domain, certificate và TLS">
+<summary><span class="t-title">Tạo app, custom domain, certificate và TLS</span></summary>
+<div class="body">
+<h3>Tạo web app</h3>
+<pre><code class="language-bash">az webapp create -g rg-web -p asp-web -n app-contoso-web --runtime "NODE:20-lts"
+az webapp create -g rg-web -p asp-web -n app-contoso-api --container-image-name acrcontoso01.azurecr.io/web/api:1.0
+az webapp config appsettings set -g rg-web -n app-contoso-web --settings ENV=prod API_URL=https://api.contoso.com
+az webapp deploy -g rg-web -n app-contoso-web --src-path ./app.zip --type zip
+az webapp identity assign -g rg-web -n app-contoso-web</code></pre>
+<p>Tên app tạo hostname mặc định <code>&lt;app&gt;.azurewebsites.net</code> (app mới có thể nhận hostname dạng <code>&lt;app&gt;-&lt;hash&gt;.&lt;region&gt;.azurewebsites.net</code> khi bật unique default hostname).</p>
+<h3>Map custom domain</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại domain</th><th scope="col">Bản ghi DNS</th><th scope="col">Xác minh</th></tr></thead><tbody><tr><td>Subdomain (<code>www.contoso.com</code>)</td><td><strong>CNAME</strong> <code>www</code> → <code>app-contoso-web.azurewebsites.net</code></td><td>TXT <code>asuid.www</code> = Custom Domain Verification ID</td></tr>
+<tr><td>Apex/root (<code>contoso.com</code>)</td><td><strong>A</strong> <code>@</code> → inbound IP của app (hoặc alias record nếu dùng Azure DNS)</td><td>TXT <code>asuid</code> = Custom Domain Verification ID</td></tr>
+<tr><td>Wildcard (<code>*.contoso.com</code>)</td><td>CNAME <code>*</code></td><td>TXT <code>asuid</code></td></tr></tbody></table></div>
+<ul><li>Free tier không hỗ trợ custom domain; TLS binding cho custom domain cần <strong>Basic</strong> trở lên.</li>
+<li>Bản ghi TXT asuid giúp xác minh quyền sở hữu, cũng cho phép thêm domain trước khi chuyển DNS (migration không downtime).</li></ul>
+<pre><code class="language-bash">az webapp show -g rg-web -n app-contoso-web --query customDomainVerificationId -o tsv
+az webapp config hostname add -g rg-web --webapp-name app-contoso-web --hostname www.contoso.com</code></pre>
+<h3>Certificate</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td><strong>App Service managed certificate</strong></td><td>Miễn phí, tự gia hạn; Basic trở lên; <strong>không wildcard</strong>, không export, cần app truy cập được công khai</td></tr>
+<tr><td>App Service Certificate</td><td>Mua qua Azure (Standard hoặc wildcard), lưu trong Key Vault, export được</td></tr>
+<tr><td>Import từ Key Vault</td><td>Cert của CA bất kỳ; app dùng identity/Key Vault access để đọc; tự đồng bộ khi cert mới</td></tr>
+<tr><td>Upload PFX</td><td>Có private key, password; tự gia hạn thủ công</td></tr></tbody></table></div>
+<ul><li>Binding: <strong>SNI SSL</strong> (phổ biến, nhiều cert trên một IP) hoặc <strong>IP-based SSL</strong> (cần IP riêng, Standard+).</li>
+<li>Thiết lập TLS: <strong>HTTPS Only</strong> (redirect HTTP → HTTPS), <strong>Minimum TLS version</strong> (mặc định 1.2; hỗ trợ 1.3), minimum inbound TLS cipher suite, <strong>client certificate</strong> (mutual TLS: Ignore/Optional/Required).</li></ul>
+<pre><code class="language-bash">az webapp config ssl create -g rg-web -n app-contoso-web --hostname www.contoso.com     # managed cert
+az webapp config ssl bind -g rg-web -n app-contoso-web --certificate-thumbprint &lt;thumb&gt; --ssl-type SNI
+az webapp config ssl import -g rg-web -n app-contoso-web --key-vault kv-contoso --key-vault-certificate-name cert-contoso
+az webapp update -g rg-web -n app-contoso-web --https-only true
+az webapp config set -g rg-web -n app-contoso-web --min-tls-version 1.2</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Backup App Service">
+<summary><span class="t-title">Backup App Service</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Đặc điểm</th><th scope="col">Automatic backup</th><th scope="col">Custom backup</th></tr></thead><tbody><tr><td>Tier</td><td>Basic, Standard, Premium, Isolated</td><td>Basic, Standard, Premium, Isolated</td></tr>
+<tr><td>Cấu hình</td><td>Không cần, tự bật</td><td>Cần storage account + container (SAS-based)</td></tr>
+<tr><td>Tần suất</td><td>Mỗi giờ, không chỉnh</td><td>Theo lịch (tối thiểu mỗi 2 giờ, tối đa 12 bản/ngày) hoặc on-demand</td></tr>
+<tr><td>Retention</td><td>30 ngày, không chỉnh</td><td>0–30 ngày hoặc vô hạn</td></tr>
+<tr><td>Kích thước</td><td>30 GB</td><td>10 GB (gồm tới 4 GB database liên kết)</td></tr>
+<tr><td>Download</td><td>Không</td><td>Có (blob ZIP + XML)</td></tr>
+<tr><td>Partial backup (<code>_backup.filter</code>)</td><td>Không</td><td>Có</td></tr>
+<tr><td>Backup qua VNet (storage có firewall)</td><td>Không</td><td>Có (app VNet-integrated hoặc ASE v3)</td></tr></tbody></table></div>
+<ul><li>Basic chỉ backup/restore được <strong>production slot</strong>.</li>
+<li>Restore: ghi đè app hiện tại, sang app mới hoặc slot; restore làm dừng app/slot đích — nên restore vào slot rồi swap.</li>
+<li>Không được khôi phục: custom domain, TLS, managed identity, network features (private endpoint, VNet integration), scale settings, slot... (chỉ nội dung + một phần config).</li>
+<li>Linked database trong custom backup: Microsoft đang loại bỏ dần (ngừng hoàn toàn từ 31/03/2028) — dùng backup native của database.</li>
+<li>Automatic backup lưu cùng datacenter — không dùng làm DR plan duy nhất.</li></ul>
+<pre><code class="language-bash">az webapp config backup create -g rg-web --webapp-name app-contoso-web \
+  --container-url "https://stbackup01.blob.core.windows.net/webbackups?&lt;SAS&gt;" --backup-name manual-2026-11-24
+az webapp config backup update -g rg-web --webapp-name app-contoso-web \
+  --container-url "&lt;container-sas-url&gt;" --frequency 1d --retain-one true --retention 30
+az webapp config snapshot list -g rg-web -n app-contoso-web          # automatic backups
+az webapp config snapshot restore -g rg-web -n app-contoso-web --time &lt;timestamp&gt;</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Networking cho App Service">
+<summary><span class="t-title">Networking cho App Service</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Hướng</th><th scope="col">Tính năng</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Inbound</td><td><strong>Access restrictions</strong> (allow/deny theo IP, service tag, subnet có service endpoint <code>Microsoft.Web</code>, header như X-Azure-FDID); riêng cho site chính và SCM</td><td>Chỉ cho Front Door/App Gateway hoặc IP công ty</td></tr>
+<tr><td>Inbound</td><td><strong>Private endpoint</strong></td><td>App chỉ truy cập bằng IP private từ VNet/on-prem; tắt public access</td></tr>
+<tr><td>Outbound</td><td><strong>VNet integration</strong> (regional)</td><td>App gọi tài nguyên trong VNet (VM, DB private endpoint), on-prem qua VPN/ER; subnet riêng <strong>delegate cho Microsoft.Web/serverFarms</strong>, tối thiểu /28 (khuyến nghị lớn hơn để scale)</td></tr>
+<tr><td>Outbound</td><td>NAT gateway trên subnet integration</td><td>IP outbound cố định</td></tr>
+<tr><td>Outbound</td><td>Hybrid Connections</td><td>Truy cập endpoint TCP cụ thể on-prem qua relay</td></tr>
+<tr><td>Cả hai</td><td>App Service Environment v3 (Isolated v2)</td><td>Cô lập hoàn toàn, app nằm trong VNet</td></tr></tbody></table></div>
+<ul><li>VNet integration chỉ cho <strong>outbound</strong> — không làm app nhận traffic private (cần private endpoint).</li>
+<li>Route all (<code>vnetRouteAllEnabled</code>) đưa mọi traffic outbound qua VNet để áp NSG/UDR/firewall.</li>
+<li>Một plan dùng một subnet integration cho mọi app trong plan.</li></ul>
+<pre><code class="language-bash">az webapp vnet-integration add -g rg-web -n app-contoso-web --vnet vnet-hub --subnet snet-appsvc
+az webapp config access-restriction add -g rg-web -n app-contoso-web --rule-name allow-corp \
+  --action Allow --ip-address 203.0.113.0/24 --priority 100
+az webapp config access-restriction add -g rg-web -n app-contoso-web --rule-name allow-afd \
+  --action Allow --service-tag AzureFrontDoor.Backend --priority 110 --http-header x-azure-fdid=&lt;front-door-id&gt;
+az network private-endpoint create -g rg-web -n pe-app --vnet-name vnet-hub --subnet snet-pe \
+  --private-connection-resource-id $(az webapp show -g rg-web -n app-contoso-web --query id -o tsv) \
+  --group-id sites --connection-name pe-app-conn</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Deployment slot">
+<summary><span class="t-title">Deployment slot</span></summary>
+<div class="body">
+<ul><li>Slot = app live riêng (hostname <code>&lt;app&gt;-&lt;slot&gt;.azurewebsites.net</code>) chạy trên <strong>cùng plan</strong>. Cần <strong>Standard</strong> (5 slot), Premium/Isolated (20 slot). Không tốn phí thêm.</li>
+<li><strong>Swap</strong>: slot nguồn được áp setting của đích, khởi động, warm-up, rồi đổi routing → không downtime; rollback bằng swap lại.</li>
+<li><strong>Swap with preview</strong> (multi-phase): dừng sau bước áp setting để kiểm tra, rồi Complete hoặc Cancel.</li>
+<li><strong>Auto swap</strong>: deploy vào slot → tự swap vào production (không hỗ trợ Linux/Web App for Containers).</li>
+<li><strong>Traffic routing %</strong>: chuyển một phần traffic production sang slot (testing in production); cookie <code>x-ms-routing-name</code>.</li>
+<li>Warm-up: <code>applicationInitialization</code>, <code>WEBSITE_SWAP_WARMUP_PING_PATH</code>.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đi theo nội dung khi swap</th><th scope="col">Ở lại slot (slot-specific)</th></tr></thead><tbody><tr><td>Framework version, 32/64-bit, WebSockets</td><td>Custom domain, nonpublic certificate và TLS binding</td></tr>
+<tr><td>App settings, connection strings (trừ khi đánh dấu <strong>Deployment slot setting</strong>)</td><td>Publishing endpoint, scale settings</td></tr>
+<tr><td>Handler mappings, public certificate, WebJobs content</td><td>WebJobs scheduler, IP restrictions, Always On, CORS, diagnostic log settings</td></tr>
+<tr><td>Hybrid connections, service endpoints, path mappings</td><td>Managed identity, VNet integration, protocol settings (HTTPS Only, TLS version)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az webapp deployment slot create -g rg-web -n app-contoso-web --slot staging --configuration-source app-contoso-web
+az webapp config appsettings set -g rg-web -n app-contoso-web --slot staging --slot-settings DB_CONN=staging-db
+az webapp deployment slot swap -g rg-web -n app-contoso-web --slot staging --target-slot production
+az webapp deployment slot swap -g rg-web -n app-contoso-web --slot staging --action preview   # rồi --action swap / reset
+az webapp traffic-routing set -g rg-web -n app-contoso-web --distribution staging=10
+az webapp deployment slot auto-swap -g rg-web -n app-contoso-web --slot staging</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>App Service</td><td>Elastic Beanstalk / App Runner</td><td>App Engine / Cloud Run</td></tr>
+<tr><td>Deployment slot + swap</td><td>Beanstalk swap environment URL</td><td>App Engine version + traffic split</td></tr>
+<tr><td>VNet integration</td><td>VPC connector (App Runner)</td><td>Serverless VPC Access / Direct VPC egress</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Cần autoscale và staging slot với chi phí thấp nhất</td><td>Standard (S1)</td><td>Basic không có autoscale/slot; Premium đắt hơn</td></tr>
+<tr><td>Cần 10 deployment slot</td><td>Premium v3 (20 slot)</td><td>Standard chỉ 5</td></tr>
+<tr><td>Map <code>www.contoso.com</code></td><td>CNAME www → app.azurewebsites.net + TXT asuid.www</td><td>A record cho subdomain không cần; thiếu TXT xác minh lỗi</td></tr>
+<tr><td>Cert miễn phí tự gia hạn cho <code>www.contoso.com</code></td><td>App Service managed certificate (Basic+)</td><td>Managed cert không hỗ trợ wildcard; Free tier không có TLS binding</td></tr>
+<tr><td>Cần cert wildcard <code>*.contoso.com</code></td><td>App Service Certificate wildcard hoặc import cert từ Key Vault</td><td>Managed certificate không wildcard</td></tr>
+<tr><td>Connection string của staging không được theo sang production khi swap</td><td>Đánh dấu Deployment slot setting</td><td>Mặc định app settings đi theo khi swap</td></tr>
+<tr><td>Web app phải truy cập SQL qua private endpoint trong VNet</td><td>VNet integration (outbound) + DNS private zone</td><td>Private endpoint cho app chỉ phục vụ inbound</td></tr>
+<tr><td>Chỉ cho phép truy cập app từ Front Door</td><td>Access restriction service tag AzureFrontDoor.Backend + header X-Azure-FDID</td><td>Chỉ service tag vẫn cho Front Door của người khác</td></tr>
+<tr><td>Cần bản backup tải về được, bỏ qua thư mục log, lưu vào storage account có firewall</td><td>Custom backup + <code>_backup.filter</code> + backup qua VNet integration</td><td>Automatic backup không download, không partial, không qua VNet</td></tr>
+<tr><td>Restore backup mà không gián đoạn production</td><td>Restore vào slot rồi swap</td><td>Restore đè production làm dừng app</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-app-service" class="exam-tips"><h3 id="exam-tips-app-service">Tóm tắt</h3><div class="body">
+<ul><li>Plan quyết định tier/instance cho mọi app trong plan: Free/Shared → Basic (3, không autoscale/slot) → Standard (10, autoscale, 5 slot) → Premium (30, 20 slot, automatic scaling) → Isolated v2 (ASE).</li>
+<li>Custom domain: CNAME/A + TXT asuid; TLS binding Basic+; managed certificate miễn phí, không wildcard.</li>
+<li>HTTPS Only, minimum TLS 1.2, client certificate cho mTLS.</li>
+<li>Backup: automatic (hourly, 30 ngày) và custom (storage account, 10 GB, partial, qua VNet).</li>
+<li>Networking: access restrictions/private endpoint (inbound), VNet integration với subnet delegate (outbound).</li>
+<li>Slot: swap, swap with preview, auto swap, traffic %; slot setting để giữ config lại slot.</li></ul>
+</div></aside>

@@ -1,0 +1,119 @@
+<details class="topic" data-track="AWS Config cho compliance liên tục">
+<summary><span class="t-title">AWS Config cho compliance liên tục</span></summary>
+<div class="body">
+<h3>Config rules</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại rule</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td>Managed rule</td><td>AWS viết sẵn: restricted-ssh, s3-bucket-ssl-requests-only, encrypted-volumes, iam-root-access-key-check, cloudtrail-enabled, access-keys-rotated, ec2-imdsv2-check...</td></tr>
+<tr><td>Custom Lambda rule</td><td>Logic tùy biến, có thể gọi API khác</td></tr>
+<tr><td>Custom Guard rule</td><td>Viết bằng CloudFormation Guard DSL, không cần Lambda</td></tr>
+<tr><td>Trigger</td><td>Configuration change (khi tài nguyên đổi) hoặc periodic (1, 3, 6, 12, 24 giờ)</td></tr>
+<tr><td>Evaluation mode</td><td>Detective (tài nguyên đã tồn tại) và proactive (đánh giá cấu hình trước khi tạo, dùng với Hooks/IaC) cho rule hỗ trợ</td></tr></tbody></table></div>
+<p>Config rule cần configuration recorder ghi resource type liên quan (section logging). Organization Config rules triển khai từ management hoặc delegated admin account.</p>
+<h3>Remediation</h3>
+<div class="flow"><div class="node">Rule đánh giá NON_COMPLIANT</div>
+<div class="arrow">↓</div>
+<div class="node">Remediation action = SSM Automation document (AWS-DisableIncomingSSHOnPort22, AWS-EnableS3BucketEncryption, custom)</div>
+<div class="arrow">↓ thủ công hoặc tự động (retry, automation assume role)</div>
+<div class="node">Tài nguyên được sửa → rule đánh giá lại COMPLIANT</div></div>
+<ul><li>Automation assume role cần quyền thực hiện thay đổi và trust ssm.amazonaws.com.</li>
+<li>Thông báo: EventBridge event "Config Rules Compliance Change" → SNS / User Notifications / ticket.</li>
+<li>Auto-remediation có thể xung đột với IaC (drift); chuẩn nhất là sửa template và dùng preventive/proactive control.</li></ul>
+<h3>Conformance packs</h3>
+<ul><li>Gói rule + remediation trong một template YAML, triển khai như một đơn vị cho account hoặc toàn org (organization conformance pack).</li>
+<li>Sample template: Operational Best Practices cho CIS, NIST 800-53, PCI DSS, HIPAA, ... (mapping kỹ thuật, không phải chứng nhận tuân thủ).</li>
+<li>Compliance score theo conformance pack để theo dõi xu hướng.</li>
+<li>Tổng hợp kết quả qua aggregator ở Security Tooling/Audit account.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Security Hub CSPM standards và controls">
+<summary><span class="t-title">Security Hub CSPM standards và controls</span></summary>
+<div class="body">
+<h3>Standards</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Standard</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>AWS Foundational Security Best Practices (FSBP)</td><td>Do AWS xây dựng, bao phủ rộng nhất; điểm khởi đầu khuyến nghị</td></tr>
+<tr><td>CIS AWS Foundations Benchmark</td><td>Nhiều phiên bản; một số control yêu cầu bật ở mọi Region</td></tr>
+<tr><td>PCI DSS</td><td>Hỗ trợ đánh giá kỹ thuật; không thay thế QSA</td></tr>
+<tr><td>NIST SP 800-53 Rev. 5</td><td>Khung kiểm soát liên bang Mỹ</td></tr>
+<tr><td>AWS Resource Tagging Standard</td><td>Kiểm tra tài nguyên có tag bắt buộc</td></tr></tbody></table></div>
+<ul><li>Consolidated control findings: một finding cho mỗi control dù control thuộc nhiều standard.</li>
+<li>Central configuration: configuration policy theo OU (bật/tắt standard, control, tham số control tùy biến).</li>
+<li>Security score theo standard; disable control không áp dụng (ví dụ control cho dịch vụ không dùng) để giảm nhiễu, ghi lý do.</li>
+<li>Control findings dựa trên Config service-linked rules → cần AWS Config recorder.</li></ul>
+<h3>Config vs Security Hub CSPM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody>
+<tr><td>Rule tùy biến theo chuẩn nội bộ, remediation gắn trực tiếp</td><td>Config rule / conformance pack</td></tr>
+<tr><td>Bộ control chuẩn ngành có sẵn, điểm số, tổng hợp finding từ nhiều dịch vụ</td><td>Security Hub CSPM</td></tr>
+<tr><td>Ưu tiên rủi ro kết hợp lỗ hổng + cấu hình + exposure</td><td>Security Hub (section threat-detection)</td></tr>
+<tr><td>Bằng chứng cho kiểm toán viên</td><td>Audit Manager (tài khoản hiện hữu) / Config conformance pack + Artifact</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Bằng chứng kiểm toán: Audit Manager, Artifact, CloudTrail">
+<summary><span class="t-title">Bằng chứng kiểm toán: Audit Manager, Artifact, CloudTrail</span></summary>
+<div class="body">
+<h3>AWS Audit Manager</h3>
+<p><strong>[Không nhận khách hàng mới từ 30/04/2026]</strong> Khách hàng hiện có vẫn tạo assessment, xem evidence, xuất report; AWS hướng sang AWS Config cho quản lý compliance. Exam guide SCS-C03 vẫn nêu tên dịch vụ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Framework</td><td>Tập control theo chuẩn (SOC 2, PCI DSS, HIPAA, GDPR, CIS, NIST...) hoặc tự định nghĩa</td></tr>
+<tr><td>Assessment</td><td>Áp framework cho phạm vi account/dịch vụ, thu evidence liên tục</td></tr>
+<tr><td>Nguồn evidence tự động</td><td>AWS Config (kết quả rule), Security Hub CSPM (control check), CloudTrail (hoạt động người dùng), API call (configuration snapshot)</td></tr>
+<tr><td>Evidence thủ công</td><td>Upload tài liệu, quy trình, ảnh chụp</td></tr>
+<tr><td>Delegation</td><td>Giao control set cho chủ sở hữu kiểm tra</td></tr>
+<tr><td>Assessment report</td><td>Xuất bộ evidence đã chọn vào S3 (có thể mã hóa KMS) cho kiểm toán viên</td></tr></tbody></table></div>
+<p>Audit Manager thu thập và tổ chức bằng chứng; không tự đánh giá đạt/không đạt chứng nhận.</p>
+<h3>AWS Artifact</h3>
+<ul><li><strong>Reports</strong>: tải báo cáo tuân thủ của AWS (SOC 1/2/3, PCI DSS AOC, chứng chỉ ISO...) — chứng minh phần trách nhiệm của AWS trong shared responsibility model; cũng có báo cáo của ISV bên thứ ba.</li>
+<li><strong>Agreements</strong>: chấp nhận thỏa thuận như BAA (HIPAA) cho một account hoặc toàn org (management account chấp nhận organization agreement).</li>
+<li>Quyền truy cập Artifact kiểm soát bằng IAM; có thể nhận thông báo khi có báo cáo mới.</li></ul>
+<h3>Bằng chứng kỹ thuật bổ sung</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi của kiểm toán viên</th><th scope="col">Bằng chứng</th></tr></thead><tbody>
+<tr><td>Ai đã thay đổi cấu hình X?</td><td>CloudTrail (integrity validation) + Config timeline</td></tr>
+<tr><td>Cấu hình có tuân thủ suốt kỳ kiểm toán?</td><td>Config compliance history, conformance pack score</td></tr>
+<tr><td>Dữ liệu có mã hóa? Key có xoay?</td><td>Config rule, KMS rotation status, Security Hub CSPM control</td></tr>
+<tr><td>Log được lưu đủ thời hạn, không bị sửa?</td><td>S3 Object Lock, lifecycle, CloudTrail digest</td></tr>
+<tr><td>Backup tuân thủ chính sách?</td><td>AWS Backup Audit Manager report</td></tr>
+<tr><td>Hạ tầng AWS (vật lý) đạt chuẩn?</td><td>AWS Artifact reports</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Đánh giá kiến trúc và shared responsibility">
+<summary><span class="t-title">Đánh giá kiến trúc và shared responsibility</span></summary>
+<div class="body">
+<h3>AWS Well-Architected Tool</h3>
+<ul><li>Review workload theo các pillar, trong đó Security pillar gồm các nhóm: security foundations, identity and access management, detection, infrastructure protection, data protection, incident response, application security.</li>
+<li>Nguyên tắc thiết kế bảo mật: nền tảng identity mạnh, truy vết được, bảo mật mọi lớp, tự động hóa best practice, bảo vệ dữ liệu in transit và at rest, giữ con người xa dữ liệu, chuẩn bị cho sự cố.</li>
+<li>Lens: AWS lens chuyên ngành (Serverless, SaaS, Financial Services...) và custom lens theo chuẩn nội bộ.</li>
+<li>Milestone ghi lại trạng thái theo thời gian; improvement plan liệt kê rủi ro cao/trung bình; chia sẻ workload review cho account khác; tích hợp Trusted Advisor.</li></ul>
+<h3>AWS Trusted Advisor</h3>
+<ul><li>Security checks: SG mở không giới hạn, S3 bucket permissions, MFA cho root, access key bị lộ, snapshot EBS/RDS public, IAM password policy...</li>
+<li>Toàn bộ checks cần Business/Enterprise Support; organizational view tổng hợp cho cả org.</li></ul>
+<h3>AWS User Notifications</h3>
+<p>Cấu hình tập trung thông báo cho sự kiện AWS (dựa trên EventBridge) qua nhiều Region/account, gửi tới email, ứng dụng chat, AWS Console Mobile Application — thay cho việc tự dựng nhiều SNS topic.</p>
+<h3>Shared responsibility model</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại dịch vụ</th><th scope="col">AWS chịu</th><th scope="col">Khách hàng chịu</th></tr></thead><tbody>
+<tr><td>IaaS (EC2)</td><td>Hạ tầng vật lý, hypervisor, mạng toàn cầu</td><td>OS, patch, SG, ứng dụng, dữ liệu, IAM, mã hóa</td></tr>
+<tr><td>Container/managed (RDS, EKS control plane)</td><td>Thêm: OS/engine patch của dịch vụ, control plane</td><td>Cấu hình truy cập, mã hóa, tham số, dữ liệu, node (với EKS managed node group vẫn cần cập nhật AMI)</td></tr>
+<tr><td>Abstract (S3, DynamoDB, Lambda)</td><td>Hầu hết vận hành nền tảng</td><td>Policy truy cập, phân loại và mã hóa dữ liệu, code (Lambda)</td></tr></tbody></table></div>
+<p>Data residency: Control Tower Region deny / SCP aws:RequestedRegion, tránh multi-Region key và replication ra ngoài vùng cho phép.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Tự động phát hiện và đóng SSH mở 0.0.0.0/0 trên mọi account</td><td>Organization Config rule restricted-ssh + auto-remediation SSM Automation</td><td>GuardDuty không đánh giá cấu hình SG.</td></tr>
+<tr><td>Triển khai bộ rule PCI cùng remediation cho toàn org như một đơn vị</td><td>Organization conformance pack (mẫu Operational Best Practices for PCI DSS)</td><td>Tạo từng rule riêng lẻ khó quản lý version.</td></tr>
+<tr><td>Kiểm toán viên cần báo cáo SOC 2 của AWS</td><td>AWS Artifact Reports</td><td>Audit Manager thu bằng chứng của bạn, không phải báo cáo của AWS.</td></tr>
+<tr><td>Cần ký BAA cho mọi account trong org để xử lý PHI</td><td>AWS Artifact organization agreement từ management account</td><td>Không cần ký từng account.</td></tr>
+<tr><td>Thu evidence liên tục ánh xạ theo control SOC 2, giao cho control owner (khách hàng đang dùng dịch vụ)</td><td>Audit Manager assessment với framework SOC 2</td><td>Lưu ý: không nhận khách hàng mới từ 30/04/2026 — tài khoản mới dùng Config conformance pack.</td></tr>
+<tr><td>Điểm tuân thủ CIS cho toàn org, ít công cấu hình</td><td>Security Hub CSPM central configuration bật CIS standard</td><td>Phải bật AWS Config; CIS yêu cầu mọi Region.</td></tr>
+<tr><td>Control Security Hub CSPM không áp dụng (dịch vụ không dùng) làm giảm điểm</td><td>Disable control kèm lý do (qua central configuration)</td><td>Suppress finding thủ công không bền.</td></tr>
+<tr><td>Review kiến trúc định kỳ theo best practice bảo mật, theo dõi rủi ro qua các mốc</td><td>Well-Architected Tool (Security pillar, milestones, custom lens)</td><td>Trusted Advisor chỉ check kỹ thuật cụ thể.</td></tr>
+<tr><td>Ngăn tạo tài nguyên ngoài Region được phép theo luật dữ liệu</td><td>Control Tower Region deny control / SCP aws:RequestedRegion</td><td>Config rule chỉ phát hiện sau.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compliance" class="exam-tips"><h3 id="exam-tips-compliance">Tóm tắt</h3><div class="body">
+<ul><li>Config rules (managed, Lambda, Guard; change/periodic; detective/proactive) + remediation SSM Automation; conformance pack cho bộ rule theo chuẩn.</li>
+<li>Security Hub CSPM: FSBP, CIS, PCI DSS, NIST, Tagging; consolidated control findings; central configuration; cần Config.</li>
+<li>Audit Manager thu evidence (không nhận khách mới từ 30/04/2026); Artifact cho báo cáo/thỏa thuận của AWS (BAA cấp org).</li>
+<li>Well-Architected Tool (Security pillar, lens, milestone), Trusted Advisor security checks, User Notifications.</li>
+<li>Shared responsibility thay đổi theo loại dịch vụ; data residency bằng Region deny.</li></ul>
+</div></aside>

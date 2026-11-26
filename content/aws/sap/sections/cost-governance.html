@@ -1,0 +1,124 @@
+<details class="topic" data-track="Consolidated billing &amp; chia sẻ discount">
+<summary><span class="t-title">Consolidated billing &amp; chia sẻ discount</span></summary>
+<div class="body">
+<h3>Consolidated billing hoạt động thế nào</h3>
+<ul><li>Management account là payer: một hóa đơn cho toàn Organization, nhưng chi phí vẫn hiển thị theo từng linked account.</li>
+<li>Usage được gộp để tính <strong>volume tier</strong> (ví dụ bậc giá S3, data transfer), nên tổng chi phí thường thấp hơn khi tách hóa đơn.</li>
+<li>Reserved Instances, Savings Plans và credit mặc định được chia sẻ cho các account đã bật sharing.</li></ul>
+<h3>Thứ tự áp discount RI/Savings Plans</h3>
+<div class="flow"><div class="node">Áp trước cho account sở hữu commitment</div>
+<div class="arrow">↓ phần còn dư</div>
+<div class="node">Theo preference: toàn tổ chức, hoặc trong nhóm (group sharing)</div>
+<div class="arrow">↓</div>
+<div class="node">Account đã tắt sharing không nhận và không cho</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ sharing</th><th scope="col">Hành vi</th><th scope="col">Khi dùng</th></tr></thead><tbody><tr><td>Organization-wide</td><td>Phần dư chia cho mọi account bật sharing</td><td>Tối đa hóa mức sử dụng commitment cho cả công ty.</td></tr>
+<tr><td>Prioritized group sharing</td><td>Ưu tiên trong nhóm (định nghĩa bằng Cost Category), còn dư mới ra tổ chức</td><td>Business unit tự mua commitment nhưng không muốn lãng phí.</td></tr>
+<tr><td>Restricted group sharing</td><td>Chỉ chia trong nhóm</td><td>Các công ty con hạch toán độc lập.</td></tr>
+<tr><td>Tắt sharing ở account</td><td>Account chỉ dùng commitment của chính nó</td><td>Account của khách hàng/đơn vị cần tách bạch chi phí.</td></tr></tbody></table></div>
+<p>Preference thay đổi trong tháng được áp lại cho cả tháng; hóa đơn cuối dùng preference tại thời điểm chốt tháng.</p>
+<h3>AWS Billing Conductor</h3>
+<p>Tạo hóa đơn <strong>pro forma</strong> theo billing group với pricing rule tùy chỉnh (markup, discount, phân bổ commitment). Phục vụ showback/chargeback cho đơn vị nội bộ hoặc reseller muốn xuất giá riêng cho khách hàng mà không thay đổi hóa đơn thật từ AWS.</p>
+<h3>Thông số và chế độ cần biết</h3>
+<ul><li>Chỉ management account (và delegated admin của một số tính năng billing) mới kích hoạt cost allocation tag, cấu hình sharing preference.</li>
+<li>Account rời Organization phải có phương thức thanh toán riêng; commitment thuộc account nào ở lại với account đó.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Chiến lược tagging &amp; phân bổ chi phí">
+<summary><span class="t-title">Chiến lược tagging &amp; phân bổ chi phí</span></summary>
+<div class="body">
+<h3>Ba lớp phân bổ chi phí</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Cơ chế</th><th scope="col">Độ tin cậy</th></tr></thead><tbody><tr><td>Account</td><td>Mỗi workload/team một account; chi phí theo linked account</td><td>Cao nhất, không phụ thuộc tag; cách đơn giản nhất để chargeback.</td></tr>
+<tr><td>Cost Category</td><td>Rule gom account, tag, service, charge type thành nhóm nghiệp vụ; split charge phân bổ chi phí dùng chung theo tỷ lệ</td><td>Cao, áp cả cho chi phí không gắn tag được.</td></tr>
+<tr><td>Cost allocation tag</td><td>User-defined tag được kích hoạt ở management account; AWS-generated tag (ví dụ <code>aws:createdBy</code>)</td><td>Phụ thuộc kỷ luật gắn tag; chi phí không tag được thì không phân bổ.</td></tr></tbody></table></div>
+<h3>Vòng đời tag: định nghĩa → bắt buộc → phát hiện → phân bổ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Bước</th><th scope="col">Công cụ</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Chuẩn hóa key/value</td><td>Tag policy (Organizations)</td><td>Quy định key, chữ hoa/thường, giá trị hợp lệ; enforce được trên một số resource type.</td></tr>
+<tr><td>Bắt buộc gắn tag khi tạo</td><td>SCP Deny với <code>aws:RequestTag/CostCenter</code> = Null, CloudFormation Hooks/Guard</td><td>Chặn ngay tại API create; chú ý service không hỗ trợ tag-on-create.</td></tr>
+<tr><td>Phát hiện thiếu tag</td><td>AWS Config rule <code>required-tags</code>, Resource Groups Tag Editor</td><td>Detective; có thể remediation bằng SSM Automation.</td></tr>
+<tr><td>Kích hoạt cho billing</td><td>Cost allocation tags (management account)</td><td>Có thể yêu cầu backfill tối đa 12 tháng trước, với điều kiện resource đã mang tag trong giai đoạn đó.</td></tr>
+<tr><td>Phân bổ chi phí dùng chung</td><td>Cost Categories split charge; split cost allocation data cho ECS/EKS</td><td>Chia chi phí cluster dùng chung theo CPU/memory thực dùng của task/pod.</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "RequireCostCenterOnEC2",
+    "Effect": "Deny",
+    "Action": ["ec2:RunInstances", "ec2:CreateVolume"],
+    "Resource": ["arn:aws:ec2:*:*:instance/*", "arn:aws:ec2:*:*:volume/*"],
+    "Condition": { "Null": { "aws:RequestTag/CostCenter": "true" } }
+  }]
+}</code></pre>
+<h3>Showback vs chargeback</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Ý nghĩa</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Showback</td><td>Báo cáo chi phí cho team để nâng nhận thức, không trừ ngân sách</td><td>Cost Explorer theo tag/Cost Category, dashboard trên dữ liệu export</td></tr>
+<tr><td>Chargeback</td><td>Hạch toán chi phí vào ngân sách đơn vị</td><td>Account-per-team + Cost Categories + Billing Conductor (nếu cần giá nội bộ)</td></tr></tbody></table></div>
+<h3>Phân bổ chi phí GenAI theo token</h3>
+<ul><li>Nhiều team dùng chung account Bedrock: <strong>application inference profile</strong> cho mỗi team/ứng dụng, gắn tag và kích hoạt làm cost allocation tag → Cost Explorer, CUR.</li>
+<li>Theo người dùng/team không sửa code: IAM principal attribution (principal tag, session tag từ IdP) vào CUR 2.0.</li>
+<li>Chi tiết theo từng request/tính năng: request metadata + số token trong model invocation log (không vào CUR; tự nhân đơn giá hoặc đối chiếu CUR).</li>
+<li>Theo dõi token gần real-time bằng metric CloudWatch của Bedrock; Budgets và Cost Anomaly Detection bắt vòng lặp agent tiêu tốn bất thường.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Công cụ giám sát chi phí &amp; cảnh báo">
+<summary><span class="t-title">Công cụ giám sát chi phí &amp; cảnh báo</span></summary>
+<div class="body">
+<h3>Chọn công cụ theo câu hỏi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Công cụ</th><th scope="col">Điểm cần nhớ</th></tr></thead><tbody><tr><td>Chi phí theo service/account/tag, xu hướng, dự báo</td><td>AWS Cost Explorer</td><td>Mặc định 12 tháng lịch sử, có thể bật lưu 38 tháng; có RI/SP utilization &amp; coverage, gợi ý mua commitment, rightsizing EC2.</td></tr>
+<tr><td>Phân tích chi tiết từng dòng, từng resource, theo giờ</td><td>AWS Data Exports (CUR 2.0, FOCUS) → S3 → Athena/QuickSight</td><td>Mức chi tiết cao nhất; nền tảng cho dashboard FinOps tùy chỉnh.</td></tr>
+<tr><td>Cảnh báo khi vượt/sắp vượt ngưỡng</td><td>AWS Budgets</td><td>Budget theo cost, usage, RI/SP utilization hoặc coverage; cảnh báo theo actual hoặc forecasted; lọc theo account/tag/Cost Category.</td></tr>
+<tr><td>Tự động hành động khi vượt ngân sách</td><td>Budgets actions</td><td>Áp IAM policy hoặc SCP hạn chế, hoặc dừng EC2/RDS cụ thể; có thể yêu cầu phê duyệt.</td></tr>
+<tr><td>Chi phí tăng bất thường không biết trước ngưỡng</td><td>AWS Cost Anomaly Detection</td><td>Monitor theo service, account, Cost Category, tag; ML phát hiện, gửi SNS/email; nêu nguyên nhân gốc.</td></tr>
+<tr><td>Gợi ý tiết kiệm tập trung toàn tổ chức</td><td>Cost Optimization Hub</td><td>Gom khuyến nghị (rightsizing, idle, Graviton, commitment) từ Compute Optimizer và các nguồn khác, ước tính tiết kiệm có trừ trùng lặp.</td></tr>
+<tr><td>Kiểm tra best practice chi phí/bảo mật/quota</td><td>AWS Trusted Advisor</td><td>Đầy đủ check cần gói Support cao hơn Basic/Developer; có organizational view.</td></tr>
+<tr><td>Ước tính chi phí kiến trúc mới, mô phỏng thay đổi commitment</td><td>AWS Pricing Calculator</td><td>Có bản trong console để tạo workload estimate và bill scenario dựa trên usage thực.</td></tr>
+<tr><td>Cảnh báo tổng hóa đơn đơn giản</td><td>CloudWatch billing alarm (<code>EstimatedCharges</code>, us-east-1)</td><td>Cần bật billing alerts; Budgets linh hoạt hơn.</td></tr></tbody></table></div>
+<h3>Kiến trúc báo cáo FinOps tập trung</h3>
+<pre class="flow-diagram"><code class="language-text">Management account
+ └── Data Exports (CUR 2.0, Parquet, hourly, resource IDs)
+       → S3 bucket (account FinOps)
+         → Glue Data Catalog → Athena
+           → QuickSight dashboard (theo Cost Category / tag / account)
+ └── Cost Anomaly Detection → SNS → chat / email của owner
+ └── Budgets theo account/team (tạo tự động khi vending account)</code></pre>
+<p>Dữ liệu billing chỉ có ở management account (hoặc account được cấp billing view); export sang account FinOps để team phân tích không cần quyền vào management account.</p>
+</div>
+</details>
+<details class="topic" data-track="Mô hình quản trị chi phí &amp; kiểm soát usage">
+<summary><span class="t-title">Mô hình quản trị chi phí &amp; kiểm soát usage</span></summary>
+<div class="body">
+<h3>Kiểm soát phòng ngừa</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểm soát</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>SCP</td><td>Chặn instance type đắt (<code>ec2:InstanceType</code>), chặn Region không dùng, chặn mua RI/SP ngoài team FinOps (<code>ec2:PurchaseReservedInstancesOffering</code>, <code>savingsplans:*</code>).</td></tr>
+<tr><td>Service Catalog</td><td>Chỉ cho self-service sản phẩm đã định cỡ và gắn tag sẵn.</td></tr>
+<tr><td>Service Quotas</td><td>Giữ quota thấp ở sandbox để giới hạn rủi ro chi phí.</td></tr>
+<tr><td>Sandbox OU</td><td>Budget nhỏ + Budgets action áp SCP deny khi vượt; dọn dẹp định kỳ.</td></tr>
+<tr><td>Commitment tập trung</td><td>FinOps mua Savings Plans ở account trung tâm, chia sẻ toàn tổ chức để tăng utilization.</td></tr></tbody></table></div>
+<h3>Mô hình FinOps</h3>
+<ul><li><strong>Inform</strong>: visibility theo account/tag/Cost Category, showback.</li>
+<li><strong>Optimize</strong>: rightsizing, commitment, storage tiering (xem nhóm Tối ưu chi phí).</li>
+<li><strong>Operate</strong>: budget, anomaly alert, review định kỳ, KPI như chi phí trên mỗi giao dịch (unit cost).</li></ul>
+<h3>Chi phí dùng chung</h3>
+<p>Chi phí của Network account (TGW, NAT, DX), Security Tooling, Shared Services không gắn được cho một team. Dùng Cost Categories split charge để phân bổ theo tỷ lệ cố định, theo chi phí tương đối, hoặc chia đều; chi phí support và chi phí commitment chưa dùng cũng nên có rule phân bổ rõ ràng.</p>
+<h3>Ước tính TCO và chi phí kiến trúc</h3>
+<p>Với dự án mới hoặc migration, kết hợp Pricing Calculator cho kiến trúc đích và công cụ đánh giá migration (xem nhóm Chiến lược 7R &amp; công cụ di chuyển) để lập business case; đưa chi phí data transfer và support vào ước tính.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Hai công ty con chung Organization, mỗi bên mua Savings Plans và không muốn bên kia hưởng</td><td>Restricted group sharing theo Cost Category (hoặc tắt sharing ở account liên quan)</td><td>Giữ discount trong nhóm. Bẫy: tách hai Organization làm mất volume tier.</td></tr>
+<tr><td>Cần xuất hóa đơn nội bộ có markup cho từng khách hàng thuê lại</td><td>AWS Billing Conductor (billing group + pricing rule)</td><td>Tạo pro forma riêng. Bẫy: Cost Explorer chỉ hiển thị chi phí thực.</td></tr>
+<tr><td>Phân bổ chi phí EKS cluster dùng chung cho 10 team theo mức dùng thực</td><td>Split cost allocation data cho EKS + Cost Categories</td><td>Phân bổ theo resource request/usage của pod. Bẫy: chỉ tag EC2 node, không phản ánh team.</td></tr>
+<tr><td>Resource tạo ra phải có tag CostCenter, không có thì từ chối</td><td>SCP Deny khi <code>aws:RequestTag/CostCenter</code> Null (kèm tag policy chuẩn hóa giá trị)</td><td>Chặn phòng ngừa. Bẫy: Config rule chỉ phát hiện sau khi tạo.</td></tr>
+<tr><td>Tag mới kích hoạt nhưng cần báo cáo chi phí các tháng trước</td><td>Yêu cầu backfill cost allocation tag (tối đa 12 tháng)</td><td>Chỉ có tác dụng nếu resource đã mang tag lúc đó. Bẫy: nghĩ tag chỉ có hiệu lực từ ngày kích hoạt.</td></tr>
+<tr><td>Phát hiện chi phí tăng đột biến do lỗi cấu hình, không biết ngưỡng trước</td><td>Cost Anomaly Detection</td><td>ML theo pattern lịch sử. Bẫy: Budgets cần ngưỡng cố định.</td></tr>
+<tr><td>Sandbox vượt 500 USD thì tự chặn tạo resource mới</td><td>AWS Budgets action áp SCP deny cho account</td><td>Tự động, không cần code. Bẫy: CloudWatch billing alarm chỉ cảnh báo, không hành động.</td></tr>
+<tr><td>Phân tích chi phí theo resource ID theo giờ, kết hợp dữ liệu nội bộ</td><td>Data Exports (CUR 2.0) → S3 → Athena/QuickSight</td><td>Độ chi tiết cao nhất. Bẫy: Cost Explorer không đủ chi tiết và khó join dữ liệu khác.</td></tr>
+<tr><td>Theo dõi tỷ lệ sử dụng Savings Plans, cảnh báo khi dưới 90%</td><td>Budgets loại Savings Plans utilization</td><td>Budget hỗ trợ utilization/coverage. Bẫy: Cost Anomaly Detection không đo utilization.</td></tr>
+<tr><td>Ba team dùng chung một account Bedrock, Finance cần chargeback chi phí token theo team</td><td>Application inference profile cho mỗi team + cost allocation tag (hoặc IAM principal attribution với session tag)</td><td>Dữ liệu vào Cost Explorer/CUR. Bẫy: request metadata chỉ nằm trong invocation log, không thành cost allocation tag.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cost-governance" class="exam-tips"><h3 id="exam-tips-cost-governance">Tóm tắt</h3><div class="body">
+<ul><li>Consolidated billing: một payer, gộp volume tier, chia sẻ RI/SP/credit; group sharing (prioritized/restricted) theo Cost Category.</li>
+<li>Phân bổ chi phí: account-per-team đáng tin nhất, Cost Categories cho rule nghiệp vụ và split charge, cost allocation tag kích hoạt ở management account (backfill tối đa 12 tháng).</li>
+<li>Bắt buộc tag: tag policy (chuẩn hóa) + SCP <code>aws:RequestTag</code> (chặn) + Config <code>required-tags</code> (phát hiện).</li>
+<li>Visibility: Cost Explorer (trend), Data Exports CUR 2.0/FOCUS + Athena (chi tiết), Cost Optimization Hub (khuyến nghị).</li>
+<li>Cảnh báo: Budgets (ngưỡng, actions), Cost Anomaly Detection (bất thường). Billing Conductor cho pro forma/chargeback.</li>
+<li>GenAI chargeback: application inference profile + tag, IAM principal attribution (CUR 2.0); request metadata chỉ trong invocation log.</li></ul>
+</div></aside>

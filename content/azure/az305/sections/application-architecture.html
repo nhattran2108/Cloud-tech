@@ -1,0 +1,111 @@
+<details class="topic" data-track="Messaging: Service Bus, Storage Queues">
+<summary><span class="t-title">Messaging: Service Bus, Storage Queues</span></summary>
+<div class="body">
+<p>Phân biệt <strong>message</strong> (bên gửi kỳ vọng bên nhận xử lý lệnh/dữ liệu có giá trị nghiệp vụ) với <strong>event</strong> (thông báo điều gì đã xảy ra, bên phát không quan tâm ai xử lý).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Azure Service Bus</th><th scope="col">Azure Queue Storage</th></tr></thead><tbody><tr><td>Mô hình</td><td>Queue + topic/subscription (pub/sub, filter)</td><td>Queue đơn giản</td></tr>
+<tr><td>Thứ tự</td><td>FIFO qua <strong>sessions</strong></td><td>Không đảm bảo</td></tr>
+<tr><td>Phát hiện trùng</td><td>Duplicate detection</td><td>Không</td></tr>
+<tr><td>Giao dịch</td><td>Transactions, dead-letter queue, scheduled message, defer, lock (peek-lock)</td><td>Visibility timeout, không DLQ tích hợp</td></tr>
+<tr><td>Kích thước message</td><td>Standard 256 KB; Premium đến 100 MB</td><td>64 KB</td></tr>
+<tr><td>Dung lượng queue</td><td>Theo tier (GB)</td><td>Đến dung lượng storage account (rất lớn)</td></tr>
+<tr><td>Giao thức</td><td>AMQP 1.0, JMS 2.0 (Premium)</td><td>HTTP/REST</td></tr>
+<tr><td>Mạng/HA</td><td>Premium: private endpoint, zone redundancy, geo-replication/geo-DR, tài nguyên riêng</td><td>Theo storage account (ZRS/GZRS, private endpoint)</td></tr>
+<tr><td>Chọn khi</td><td>Enterprise messaging, order processing, tách hệ thống cần đảm bảo cao, migrate từ MSMQ/IBM MQ/ActiveMQ (JMS)</td><td>Backlog lớn, đơn giản, chi phí thấp, log tiến trình queue</td></tr></tbody></table></div>
+<ul><li>Tier Service Bus: Basic (chỉ queue), Standard (topic, shared), Premium (dedicated messaging unit, hiệu năng ổn định, VNet).</li>
+<li>Mẫu: <strong>queue-based load leveling</strong>, competing consumers, publish-subscribe, claim-check (payload lớn để ở blob, message chỉ chứa tham chiếu), saga/compensating transaction.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Event-driven: Event Grid &amp; Event Hubs">
+<summary><span class="t-title">Event-driven: Event Grid &amp; Event Hubs</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Azure Event Grid</td><td>Event routing rời rạc (discrete), push</td><td>System topic (sự kiện từ dịch vụ Azure: blob created, resource changed, Key Vault...), custom topic, filter, retry + dead-letter; namespace hỗ trợ MQTT broker và pull delivery; CloudEvents</td><td>Phản ứng sự kiện trạng thái: "file mới tải lên → xử lý", serverless automation</td></tr>
+<tr><td>Azure Event Hubs</td><td>Event streaming (dòng event liên tục)</td><td>Partition, consumer group, retention, replay, Capture, Kafka endpoint; tier Basic/Standard/Premium/Dedicated</td><td>Telemetry, clickstream, log pipeline hàng triệu event/giây, cần đọc lại</td></tr>
+<tr><td>Azure Service Bus</td><td>Message nghiệp vụ</td><td>Như phần trên</td><td>Lệnh/đơn hàng cần đảm bảo xử lý</td></tr>
+<tr><td>Azure IoT Hub</td><td>Ingest thiết bị</td><td>Quản lý thiết bị, giao tiếp 2 chiều</td><td>IoT</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Blob uploaded ─(Event Grid system topic)─→ Function: tạo thumbnail
+Order API ─→ Service Bus topic "orders" ─┬─ subscription "billing"  (filter: all)
+                                         └─ subscription "shipping" (filter: Country='VN')
+App/IoT telemetry ─→ Event Hubs (32 partition) ─┬─ consumer group "analytics" → Stream Analytics
+                                                 └─ Capture → ADLS</code></pre>
+<p><strong>So với AWS/GCP</strong>: Service Bus ≈ SQS + SNS (hoặc Amazon MQ) ≈ Pub/Sub; Event Grid ≈ EventBridge ≈ Eventarc; Event Hubs ≈ Kinesis Data Streams/MSK ≈ Pub/Sub/Managed Kafka.</p>
+</div>
+</details>
+<details class="topic" data-track="API integration: Azure API Management">
+<summary><span class="t-title">API integration: Azure API Management</span></summary>
+<div class="body">
+<ul><li>Thành phần: <strong>API gateway</strong> (proxy, policy), management plane, <strong>developer portal</strong>. Có thể có <strong>self-hosted gateway</strong> (container on-prem/multicloud) và workspace cho team.</li>
+<li>Policy: xác thực (validate-jwt với Entra ID, subscription key, client certificate), rate limit/quota, cache response, transform (XML↔JSON), rewrite URL, mock, retry, gọi backend qua managed identity. Có policy cho AI gateway (token limit, semantic cache, load balancing backend Azure OpenAI/Foundry).</li>
+<li>Products, subscription, versions/revisions để quản lý vòng đời API.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Đặc điểm chính</th></tr></thead><tbody><tr><td>Consumption</td><td>Serverless, trả theo call, scale tự động; tính năng hạn chế</td></tr>
+<tr><td>Developer</td><td>Dev/test, không SLA</td></tr>
+<tr><td>Basic / Standard</td><td>Production nhỏ/vừa (classic)</td></tr>
+<tr><td>Basic v2 / Standard v2 / Premium v2</td><td>Thế hệ mới, triển khai nhanh; Standard v2 có VNet integration (outbound tới backend private); Premium v2 cho VNet injection và quy mô lớn</td></tr>
+<tr><td>Premium (classic)</td><td><strong>Multi-region</strong> gateway, availability zones, VNet injection (internal/external mode), self-hosted gateway, SLA cao nhất</td></tr></tbody></table></div>
+<p>Mẫu thường gặp: Front Door (WAF) → Application Gateway (WAF, internal) → APIM internal mode trong VNet → backend AKS/App Service private. Hoặc APIM Premium multi-region phía sau Front Door/Traffic Manager.</p>
+</div>
+</details>
+<details class="topic" data-track="Caching &amp; configuration management">
+<summary><span class="t-title">Caching &amp; configuration management</span></summary>
+<div class="body">
+<h3>Caching</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Dịch vụ</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Edge/CDN</td><td>Azure Front Door (Standard/Premium) caching</td><td>Static content, media, giảm độ trễ toàn cầu</td></tr>
+<tr><td>API response</td><td>APIM cache policy (built-in hoặc external Redis)</td><td>Response GET ít thay đổi</td></tr>
+<tr><td>Application/data cache</td><td><strong>Azure Managed Redis</strong></td><td>Cache-aside trước DB, session state, leaderboard, pub/sub, rate limiting, vector search (module)</td></tr>
+<tr><td>Database</td><td>Read replica, in-memory (SQL BC In-Memory OLTP)</td><td>Giảm tải đọc</td></tr></tbody></table></div>
+<ul><li><strong>Azure Managed Redis</strong> (dựa trên Redis Enterprise): tier Memory Optimized, Balanced, Compute Optimized, Flash Optimized; zone redundant mặc định, active geo-replication, Entra ID auth, clustered mặc định.</li>
+<li>Azure Cache for Redis đang retire: Enterprise/Enterprise Flash retire 31/03/2027; Basic/Standard/Premium retire 30/09/2028. Thiết kế mới chọn Azure Managed Redis.</li>
+<li>Mẫu cache-aside: đọc cache → miss thì đọc DB rồi ghi cache với TTL; invalidate khi ghi.</li></ul>
+<h3>Application configuration</h3>
+<ul><li><strong>Azure App Configuration</strong>: lưu tập trung key-value cấu hình theo label (môi trường), <strong>feature flags</strong> (bật dần, targeting, A/B), snapshot, Key Vault references (secret vẫn ở Key Vault), dynamic refresh không cần redeploy, geo-replication.</li>
+<li><strong>Key Vault</strong>: chỉ cho secret, key, certificate.</li>
+<li>App Service app settings/Key Vault references cho cấu hình đơn giản một app.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Automated deployment">
+<summary><span class="t-title">Automated deployment</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Vai trò</th></tr></thead><tbody><tr><td>Bicep / ARM template</td><td>IaC native, declarative, idempotent; what-if; modules qua registry; Azure Verified Modules</td></tr>
+<tr><td>Terraform (AzureRM/AzAPI)</td><td>IaC đa cloud, state file (lưu ở Storage có lock)</td></tr>
+<tr><td>Deployment stacks</td><td>Quản lý nhóm tài nguyên như một đơn vị, deny settings, dọn tài nguyên không còn quản lý</td></tr>
+<tr><td>Template specs</td><td>Lưu và chia sẻ template có version trong Azure, RBAC</td></tr>
+<tr><td>GitHub Actions / Azure Pipelines</td><td>CI/CD; xác thực bằng workload identity federation; environment + approval gate</td></tr>
+<tr><td>Azure Deployment Environments</td><td>Developer tự tạo môi trường từ template được platform team phê duyệt</td></tr>
+<tr><td>App Service deployment slots</td><td>Blue-green/swap không downtime, warm-up, rollback</td></tr>
+<tr><td>Container Apps revisions, AKS (GitOps với Flux)</td><td>Canary/traffic splitting, deploy khai báo</td></tr></tbody></table></div>
+<pre><code class="language-text">// Bicep: App Service plan zone-redundant + web app dùng managed identity
+param location string = resourceGroup().location
+resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
+  name: 'asp-shop-prod'
+  location: location
+  sku: { name: 'P1v3', capacity: 3 }
+  properties: { zoneRedundant: true }
+}
+resource app 'Microsoft.Web/sites@2023-12-01' = {
+  name: 'app-shop-prod'
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: { serverFarmId: plan.id, httpsOnly: true }
+}</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Đơn hàng phải xử lý đúng thứ tự theo khách hàng, không trùng, có dead-letter</td><td>Service Bus queue với sessions + duplicate detection</td><td>Storage Queue không FIFO/không phát hiện trùng; Event Grid không phải message queue.</td></tr>
+<tr><td>Một đơn hàng gửi tới nhiều hệ thống (billing, shipping) với filter khác nhau</td><td>Service Bus topic + subscription có filter</td><td>Queue chỉ một consumer logic; Event Hubs không có filter theo thuộc tính.</td></tr>
+<tr><td>Khi blob mới được tải lên, kích hoạt xử lý serverless gần tức thời</td><td>Event Grid (blob storage system topic) → Function</td><td>Polling blob chậm, tốn chi phí; Event Hubs cho stream liên tục.</td></tr>
+<tr><td>Thu 2 triệu event/giây clickstream, nhiều team đọc độc lập, đọc lại 7 ngày</td><td>Event Hubs (Premium/Dedicated) với consumer group</td><td>Service Bus không đạt throughput; Event Grid không replay.</td></tr>
+<tr><td>Message 50 MB giữa hai hệ thống, đảm bảo giao nhận</td><td>Service Bus Premium (đến 100 MB) hoặc claim-check với blob</td><td>Standard giới hạn 256 KB; Storage Queue 64 KB.</td></tr>
+<tr><td>Expose API nội bộ cho đối tác: xác thực, rate limit, developer portal, multi-region, VNet</td><td>API Management Premium (multi-region, VNet)</td><td>Consumption không có VNet injection/multi-region; App Gateway không có developer portal/quota.</td></tr>
+<tr><td>Giảm độ trễ đọc catalog từ Azure SQL, session state dùng chung cho web farm</td><td>Azure Managed Redis (cache-aside)</td><td>Azure Cache for Redis đang retire; Front Door chỉ cache HTTP ở edge.</td></tr>
+<tr><td>Bật tính năng mới cho 10% người dùng, đổi cấu hình không redeploy</td><td>App Configuration feature flags + dynamic refresh</td><td>Key Vault không dành cho feature flag; app settings đổi gây restart.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-application-architecture" class="exam-tips"><h3 id="exam-tips-application-architecture">Tóm tắt</h3><div class="body">
+<ul><li>Service Bus: FIFO (sessions), duplicate detection, DLQ, topic/filter, JMS; Premium cho VNet và message lớn. Storage Queue: đơn giản, rẻ, backlog lớn.</li>
+<li>Event Grid: event rời rạc (push, system topic); Event Hubs: streaming, partition, replay, Capture, Kafka.</li>
+<li>APIM: gateway + policy + developer portal; Premium cho multi-region/VNet injection/zone; v2 tiers triển khai nhanh.</li>
+<li>Cache: Azure Managed Redis (Azure Cache for Redis retire 2027/2028); Front Door cho edge.</li>
+<li>App Configuration (feature flags, label, Key Vault reference) + Key Vault (secret).</li>
+<li>Deploy: Bicep/Terraform, deployment stacks, GitHub Actions/Azure Pipelines với workload identity federation, slots/revisions.</li></ul>
+</div></aside>

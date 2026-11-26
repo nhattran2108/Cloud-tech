@@ -1,0 +1,119 @@
+<details class="topic" data-track="Cấu hình bảo mật storage account">
+<summary><span class="t-title">Cấu hình bảo mật storage account</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Khuyến nghị</th><th scope="col">Lý do</th></tr></thead><tbody>
+<tr><td><code>supportsHttpsTrafficOnly</code> (Secure transfer required)</td><td>true</td><td>Chặn HTTP và SMB không mã hóa</td></tr>
+<tr><td><code>minimumTlsVersion</code></td><td>TLS1_2</td><td>Loại bỏ TLS cũ</td></tr>
+<tr><td><code>allowBlobPublicAccess</code></td><td>false</td><td>Không container nào được anonymous</td></tr>
+<tr><td><code>allowSharedKeyAccess</code></td><td>false (khi app đã dùng Entra ID)</td><td>Chặn account key và mọi SAS ký bằng key</td></tr>
+<tr><td><code>allowCrossTenantReplication</code></td><td>false</td><td>Chống sao chép dữ liệu sang tenant khác</td></tr>
+<tr><td>Default to Microsoft Entra authorization in the Azure portal</td><td>Bật</td><td>Portal dùng RBAC thay vì key</td></tr>
+<tr><td>Infrastructure encryption</td><td>Bật lúc tạo nếu cần double encryption</td><td>Lớp mã hóa thứ hai ở hạ tầng; không bật sau được</td></tr>
+<tr><td>Encryption: Microsoft-managed key hoặc CMK (Key Vault/Managed HSM)</td><td>CMK khi compliance yêu cầu kiểm soát key</td><td>Thu hồi key = dữ liệu không đọc được</td></tr></tbody></table></div>
+<pre><code class="language-bash">az storage account update -g rg-data -n stordersprod001 \
+  --https-only true --min-tls-version TLS1_2 \
+  --allow-blob-public-access false --allow-shared-key-access false</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Phương thức truy cập: Entra ID, SAS, key, access policy">
+<summary><span class="t-title">Phương thức truy cập: Entra ID, SAS, key, access policy</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương thức</th><th scope="col">Đặc điểm</th><th scope="col">Thu hồi</th></tr></thead><tbody>
+<tr><td>Microsoft Entra ID + RBAC (Storage Blob Data Reader/Contributor/Owner, Storage Queue/Table Data…)</td><td>Khuyến nghị; hỗ trợ ABAC condition (theo tag blob, tên container)</td><td>Gỡ role assignment</td></tr>
+<tr><td>User delegation SAS</td><td>Ký bằng user delegation key lấy qua Entra ID; tối đa 7 ngày; chỉ Blob/Data Lake</td><td>Revoke user delegation keys hoặc gỡ quyền</td></tr>
+<tr><td>Service SAS</td><td>Ký bằng account key, cho 1 service; có thể gắn <strong>stored access policy</strong></td><td>Sửa/xóa stored access policy hoặc xoay key</td></tr>
+<tr><td>Account SAS</td><td>Ký bằng account key, nhiều service</td><td>Chỉ xoay key</td></tr>
+<tr><td>Account access key</td><td>Toàn quyền như root</td><td>Xoay key1/key2</td></tr></tbody></table></div>
+<h3>Stored access policy</h3>
+<ul><li>Định nghĩa trên container/queue/table/share: start, expiry, permissions; tối đa 5 policy mỗi container.</li>
+<li>SAS tham chiếu policy → đổi expiry hoặc xóa policy là thu hồi mọi SAS liên quan mà không cần xoay key.</li>
+<li>Immutability policy ở container cũng gọi là "access policy" trong portal — đọc kỹ đề.</li></ul>
+<h3>Quản lý access key</h3>
+<ul><li>Lưu key trong Key Vault; đặt <strong>key expiration policy</strong> (nhắc xoay, Azure Policy audit), xoay luân phiên key1/key2 để không gián đoạn.</li>
+<li>Tốt nhất: tắt shared key, dùng managed identity.</li>
+<li>Cảnh báo: <code>Microsoft.Storage/storageAccounts/listkeys/action</code> nằm trong Contributor → Contributor đọc được key.</li></ul>
+<pre><code class="language-bash">az storage account update -g rg-data -n stordersprod001 --key-exp-days 90
+az storage account keys renew -g rg-data -n stordersprod001 --key key1
+# User delegation SAS (đăng nhập bằng Entra ID)
+az storage blob generate-sas --account-name stordersprod001 -c reports -n q3.pdf \
+  --permissions r --expiry 2026-12-01T00:00Z --auth-mode login --as-user</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Storage firewall và network">
+<summary><span class="t-title">Storage firewall và network</span></summary>
+<div class="body">
+<ul><li><strong>Public network access</strong>: Enabled from all networks / Enabled from selected virtual networks and IP addresses / Disabled.</li>
+<li>VNet rule: subnet cần service endpoint <code>Microsoft.Storage</code> (hoặc cross-region <code>Microsoft.Storage.Global</code>).</li>
+<li>IP rule: chỉ IP <strong>public</strong>; không dùng được cho IP private hay client trong cùng region Azure (đi qua đường nội bộ) → dùng VNet rule/private endpoint.</li>
+<li><strong>Resource instance rule</strong>: cho phép instance cụ thể (ví dụ một Synapse workspace, Data Factory) qua managed identity.</li>
+<li>Exception: "Allow Azure services on the trusted services list" (Backup, Event Grid, Monitor…).</li>
+<li>Private endpoint mỗi sub-resource (blob, file, queue, table, dfs, web) với private DNS zone tương ứng.</li>
+<li>Service endpoint policy: giới hạn subnet chỉ đi tới storage account được chỉ định (chống exfiltration).</li>
+<li>Network Security Perimeter: nhóm Storage + Key Vault + SQL… vào một biên giới, chặn truy cập public ngoài perimeter.</li></ul>
+<pre><code class="language-bash">az storage account update -g rg-data -n stordersprod001 --default-action Deny --bypass AzureServices Logging Metrics
+az storage account network-rule add -g rg-data --account-name stordersprod001 \
+  --vnet-name vnet-app --subnet snet-app</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Files và Blob: chọn phương thức truy cập">
+<summary><span class="t-title">Azure Files và Blob: chọn phương thức truy cập</span></summary>
+<div class="body">
+<h3>Azure Files (SMB) — identity-based authentication</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn identity</th><th scope="col">Khi nào</th></tr></thead><tbody>
+<tr><td>On-premises AD DS (đồng bộ lên Entra bằng Entra Connect)</td><td>Client domain-joined, có line-of-sight tới DC</td></tr>
+<tr><td>Microsoft Entra Domain Services</td><td>VM trong Azure join domain được quản lý</td></tr>
+<tr><td>Microsoft Entra Kerberos</td><td>Client hybrid/Entra-joined truy cập qua Internet, không cần DC line-of-sight (chủ yếu cho hybrid identities)</td></tr></tbody></table></div>
+<ul><li>Hai lớp quyền: <strong>share-level</strong> (RBAC: Storage File Data SMB Share Reader / Contributor / Elevated Contributor; hoặc default share-level permission) + <strong>file/directory-level</strong> (Windows ACL/NTFS).</li>
+<li>SMB 3.x với AES-256 encryption; port 445 thường bị ISP chặn → dùng VPN/ExpressRoute/private endpoint.</li>
+<li>NFS share: dựa trên network (VNet/private endpoint), không có identity-based auth kiểu SMB.</li>
+<li>Không nên mount bằng storage account key cho người dùng (key = quyền superuser).</li></ul>
+<h3>Blob</h3>
+<ul><li>App trong Azure: managed identity + RBAC data role.</li>
+<li>Bên ngoài tạm thời: user delegation SAS, thời hạn ngắn, HTTPS only, giới hạn IP.</li>
+<li>Data Lake Gen2 (hierarchical namespace): RBAC + POSIX ACL.</li>
+<li>Website tĩnh/public: tách account riêng, đặt sau Front Door.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Bảo vệ dữ liệu và Defender for Storage">
+<summary><span class="t-title">Bảo vệ dữ liệu và Defender for Storage</span></summary>
+<div class="body">
+<h3>Chống xóa/ghi đè/ransomware</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Bảo vệ</th></tr></thead><tbody>
+<tr><td>Blob soft delete / container soft delete</td><td>Khôi phục blob/container bị xóa trong retention (1–365 ngày)</td></tr>
+<tr><td>Blob versioning</td><td>Giữ version trước khi ghi đè</td></tr>
+<tr><td>Point-in-time restore (block blob)</td><td>Đưa container về thời điểm trước (cần versioning, change feed, soft delete)</td></tr>
+<tr><td>Immutable storage (WORM): time-based retention, legal hold; version-level immutability</td><td>Không ai sửa/xóa kể cả admin khi policy locked</td></tr>
+<tr><td>Azure Files soft delete, share snapshot, Azure Backup</td><td>File share</td></tr>
+<tr><td>Lock CanNotDelete trên account</td><td>Xóa nhầm cả storage account</td></tr></tbody></table></div>
+<h3>Microsoft Defender for Storage</h3>
+<ul><li><strong>Activity monitoring</strong>: truy cập bất thường, từ TOR/IP độc hại, thay đổi quyền, upload/download nghi ngờ, lạm dụng SAS.</li>
+<li><strong>Malware scanning</strong>: quét blob khi upload (on-upload) hoặc on-demand; cấu hình giới hạn GB quét mỗi tháng; kết quả qua blob index tag, Event Grid, Defender alert → tự động cách ly/xóa bằng Logic App/Function.</li>
+<li><strong>Sensitive data threat detection</strong>: ưu tiên alert trên dữ liệu nhạy cảm (dựa vào sensitive info types của Purview).</li>
+<li>Bật ở subscription (khuyến nghị) và có thể override từng account; triển khai hàng loạt bằng Azure Policy.</li></ul>
+<pre><code class="language-bash">az security pricing create -n StorageAccounts --tier Standard --subplan DefenderForStorageV2 \
+  --extensions name=OnUploadMalwareScanning isEnabled=True additionalExtensionProperties='{"CapGBPerMonthPerStorageAccount":"5000"}' \
+  --extensions name=SensitiveDataDiscovery isEnabled=True</code></pre>
+<p>So với AWS: Defender for Storage malware scanning ≈ GuardDuty Malware Protection for S3; immutable storage ≈ S3 Object Lock.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Đối tác cần tải 1 file trong 24 giờ, phải thu hồi được nếu lộ, không dùng account key</td><td>User delegation SAS</td><td>Account SAS ký bằng key; service SAS không có policy chỉ thu hồi được bằng xoay key.</td></tr>
+<tr><td>Đã phát hành nhiều service SAS, cần thu hồi mà không ảnh hưởng app dùng key</td><td>Tạo SAS gắn stored access policy, sau đó xóa/sửa policy</td><td>Xoay key làm hỏng mọi app dùng key.</td></tr>
+<tr><td>Dữ liệu tài chính không được sửa/xóa 7 năm, kể cả admin</td><td>Immutable time-based retention policy (locked)</td><td>Soft delete có thể bị tắt; lock không bảo vệ dữ liệu blob.</td></tr>
+<tr><td>Người dùng hybrid truy cập Azure Files qua Internet bằng tài khoản công ty, không có VPN tới DC</td><td>Microsoft Entra Kerberos cho Azure Files</td><td>AD DS auth cần line-of-sight tới DC.</td></tr>
+<tr><td>Cho phép một Synapse workspace cụ thể đọc storage đã bật firewall</td><td>Resource instance rule</td><td>"Trusted services" quá rộng; IP rule không áp cho dịch vụ Azure.</td></tr>
+<tr><td>Phát hiện file độc hại do người dùng upload</td><td>Defender for Storage malware scanning (on-upload) + Event Grid/automation cách ly</td><td>Activity monitoring không quét nội dung file.</td></tr>
+<tr><td>Yêu cầu mã hóa hai lớp ở mức hạ tầng cho account mới</td><td>Bật infrastructure encryption khi tạo account</td><td>Không bật được sau khi tạo; CMK chỉ thay key của lớp dịch vụ.</td></tr>
+<tr><td>App on-prem truy cập blob qua IP private VPN bị chặn bởi firewall IP rule</td><td>Dùng private endpoint (IP rule chỉ áp IP public)</td><td>Thêm dải IP private vào IP rule không có tác dụng.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Tắt public blob, tắt shared key, TLS 1.2, secure transfer; infrastructure encryption chỉ lúc tạo.</li>
+<li>Ưu tiên Entra RBAC; SAS: user delegation &gt; service SAS + stored access policy &gt; account SAS.</li>
+<li>Firewall: VNet rule (service endpoint), IP rule chỉ IP public, resource instance rule, trusted services, private endpoint.</li>
+<li>Azure Files: AD DS / Entra Domain Services / Entra Kerberos; share-level RBAC + NTFS ACL.</li>
+<li>Soft delete, versioning, point-in-time restore, immutable WORM, legal hold.</li>
+<li>Defender for Storage: activity monitoring, malware scanning, sensitive data threat detection.</li></ul></aside>

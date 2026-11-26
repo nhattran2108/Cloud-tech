@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{BASE}}assets/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="topbar">
+    <button id="tocBtn" type="button" aria-controls="tocPanel" aria-expanded="false" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+      <span>Mục lục</span>
+    </button>
+    <button id="homeBtn" class="brand" type="button" aria-label="Về trang chính">{{BRAND}}</button>
+    <nav class="tabs" aria-label="Trang"><a href="{{BASE}}" data-nav="all">Tất cả chứng chỉ</a><a href="#" data-nav="home" aria-current="page">Trang chính</a></nav>
+    <div class="spacer"></div>
+    <button id="searchBtn" type="button" aria-label="Tìm kiếm" title="Tìm kiếm (Ctrl/⌘ + F)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <span class="label">Tìm kiếm kiến thức…</span>
+      <kbd>Ctrl F</kbd>
+    </button>
+  </div>
+</header>
+
+<button id="toggleJump" type="button" hidden>↑ Về đầu chủ đề</button>
+
+<aside id="tocPanel" class="drawer" aria-label="Mục lục" hidden>
+  <div class="drawer-head"><strong>Mục lục</strong><button type="button" data-action="close-toc" aria-label="Đóng mục lục">✕</button></div>
+  <p id="tocTitle"></p>
+  <nav id="tocEntries" aria-label="Các mục trong trang"></nav>
+</aside>
+
+<aside id="searchPanel" class="drawer drawer-search" aria-label="Tìm kiếm" hidden>
+  <div class="search-toolbar">
+    <div class="drawer-head"><strong id="searchHeading">Tìm trên mọi dịch vụ</strong><button type="button" data-action="close-search" aria-label="Đóng tìm kiếm">✕</button></div>
+    <div class="search-input">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+      <input id="searchInput" type="search" autocomplete="off" placeholder="Tìm dịch vụ, khái niệm, so sánh…" aria-label="Nội dung cần tìm" aria-controls="searchResults">
+      <button id="searchClear" type="button" aria-label="Xóa" hidden>×</button>
+    </div>
+    <div class="search-meta">
+      <label>Phạm vi:
+        <select id="searchScope"><option value="all">Tất cả dịch vụ</option><option value="current">Dịch vụ hiện tại</option></select>
+      </label>
+      <p id="searchCount" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+  <div id="searchResults" aria-label="Kết quả tìm kiếm"></div>
+</aside>
+
+<main class="wrap">
+  <div id="home" class="view active">
+    <div class="cert-head">
+      <p class="eyebrow">{{EYEBROW}}</p>
+      <h1 class="home-title">{{HEADING}}</h1>
+{{EXAM_DOMAINS}}
+    </div>
+    <div id="domainFilters" class="chips" role="toolbar" aria-label="Lọc theo nhóm"></div>
+    <div id="cards" class="cards"></div>
+  </div>
+{{SECTIONS}}
+</main>
+
+{{FOOTER}}
+
+<script id="catalog" type="application/json">{{CATALOG}}</script>
+<script type="module" src="{{BASE}}assets/js/app.mjs"></script>
+</body>
+</html>

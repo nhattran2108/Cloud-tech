@@ -1,0 +1,93 @@
+<details class="topic" data-track="Khung migration &amp; chiến lược 6R">
+<summary><span class="t-title">Khung migration &amp; chiến lược 6R</span></summary>
+<div class="body">
+<h3>Bốn giai đoạn (khung migration của Google Cloud)</h3>
+<div class="flow flow-h"><span class="node">Assess</span><span class="arrow">→</span><span class="node">Plan</span><span class="arrow">→</span><span class="node">Deploy</span><span class="arrow">→</span><span class="node">Optimize</span></div>
+<ul><li><strong>Assess</strong>: kiểm kê workload, phụ thuộc, hiệu năng thực tế, license; tính TCO; phân loại ứng dụng theo độ khó và giá trị.</li>
+<li><strong>Plan</strong>: dựng nền tảng (landing zone: resource hierarchy, IAM, mạng, logging, billing), chọn chiến lược từng ứng dụng, chia wave, kế hoạch test và rollback.</li>
+<li><strong>Deploy</strong>: chạy migration theo wave, test, cutover.</li>
+<li><strong>Optimize</strong>: rightsizing, chuyển sang managed service, tự động hóa, áp CUD.</li></ul>
+<h3>Chiến lược theo từng workload</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Ý nghĩa</th><th scope="col">Công cụ Google Cloud</th></tr></thead><tbody><tr><td>Rehost (lift-and-shift)</td><td>Chuyển VM nguyên trạng</td><td>Migrate to Virtual Machines; Google Cloud VMware Engine (giữ nguyên VMware)</td></tr>
+<tr><td>Replatform (lift-and-optimize)</td><td>Đổi nền tảng, ít sửa code</td><td>Database → Cloud SQL/AlloyDB bằng Database Migration Service; VM → container bằng Migrate to Containers</td></tr>
+<tr><td>Refactor / re-architect</td><td>Viết lại cloud-native</td><td>Cloud Run, GKE, Pub/Sub, Spanner</td></tr>
+<tr><td>Repurchase</td><td>Chuyển sang SaaS</td><td>Workspace, Gemini Enterprise, SaaS của bên thứ ba</td></tr>
+<tr><td>Retain</td><td>Giữ on-prem, kết nối hybrid</td><td>Interconnect/VPN, Google Distributed Cloud</td></tr>
+<tr><td>Retire</td><td>Tắt hệ thống không còn dùng</td><td>Kết quả của bước assess</td></tr></tbody></table></div>
+<p>Thứ tự wave điển hình: ứng dụng ít phụ thuộc, rủi ro thấp trước để team học; ứng dụng lõi sau khi nền tảng và quy trình đã ổn định.</p>
+</div>
+</details>
+<details class="topic" data-track="Migration Center &amp; công cụ migration compute">
+<summary><span class="t-title">Migration Center &amp; công cụ migration compute</span></summary>
+<div class="body">
+<h3>Google Cloud Migration Center</h3>
+<ul><li>Nền tảng hợp nhất cho hành trình migration: <strong>discovery</strong> tự động (server, SQL Server, MySQL, PostgreSQL) hoặc import dữ liệu hạ tầng thủ công.</li>
+<li><strong>Assessment</strong>: báo cáo TCO theo mục tiêu/ràng buộc, xác định phụ thuộc ứng dụng và mạng, gợi ý sản phẩm Google Cloud phù hợp và ước tính chi phí.</li>
+<li><strong>Planning</strong>: nhóm asset thành wave, kế hoạch migration; dẫn sang công cụ thực thi cho rehost/replatform/refactor.</li></ul>
+<h3>Chọn công cụ thực thi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Muốn</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>VM VMware, AWS EC2, Azure VM, máy vật lý</td><td>Chạy thành Compute Engine VM</td><td>Migrate to Virtual Machines (replication liên tục, test clone, cutover nhanh, rollback)</td></tr>
+<tr><td>Môi trường vSphere lớn, cần giữ công cụ VMware, thời hạn gấp (hết hợp đồng data center)</td><td>Chạy nguyên VMware trên Google Cloud</td><td>Google Cloud VMware Engine (di chuyển bằng VMware HCX), sau đó hiện đại hóa dần</td></tr>
+<tr><td>VM chạy ứng dụng (Linux/Windows) muốn đóng container</td><td>Chạy trên GKE/Cloud Run</td><td>Migrate to Containers</td></tr>
+<tr><td>Oracle/workload cần phần cứng chuyên dụng, license gắn phần cứng</td><td>Giữ nguyên nền tảng gần Google Cloud</td><td>Bare Metal Solution</td></tr>
+<tr><td>Cluster Kubernetes sẵn có</td><td>Chuyển sang GKE</td><td>Triển khai lại manifest/Helm qua CI/CD; Backup for GKE cho dữ liệu volume khi chuyển giữa cluster GKE</td></tr></tbody></table></div>
+<p><strong>So với AWS</strong>: Migrate to Virtual Machines đóng vai trò giống MGN (rehost bằng replication liên tục); VMware Engine giống Amazon EVS (chạy VMware managed trên hạ tầng cloud); Migration Center gom discovery, TCO và lập kế hoạch vào một nơi.</p>
+</div>
+</details>
+<details class="topic" data-track="Migration database &amp; chuyển dữ liệu">
+<summary><span class="t-title">Migration database &amp; chuyển dữ liệu</span></summary>
+<div class="body">
+<h3>Database Migration Service (DMS)</h3>
+<ul><li><strong>Homogeneous</strong>: MySQL → Cloud SQL for MySQL; PostgreSQL → Cloud SQL for PostgreSQL hoặc AlloyDB; SQL Server → Cloud SQL for SQL Server.</li>
+<li><strong>Heterogeneous</strong>: Oracle hoặc SQL Server → Cloud SQL for PostgreSQL / AlloyDB, dùng <strong>conversion workspace</strong> (chuyển schema tự động, chỉnh tay, có hỗ trợ chuyển đổi bằng Gemini).</li>
+<li>Full load + <strong>CDC</strong> liên tục → downtime chỉ bằng thời gian cutover (dừng ghi, chờ lag về 0, promote).</li>
+<li>Redis, MongoDB không nằm trong DMS: Redis → Memorystore (nạp lại/RDB), MongoDB → Firestore with MongoDB compatibility hoặc MongoDB Atlas trên Google Cloud.</li></ul>
+<h3>Chuyển dữ liệu khối lớn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Từ S3, Azure Blob, HTTP, bucket khác; chạy định kỳ, có lịch</td><td>Storage Transfer Service (agentless cho cloud)</td></tr>
+<tr><td>Từ file system on-prem (NFS/HDFS), băng thông mạng đủ</td><td>Storage Transfer Service với transfer agent on-prem</td></tr>
+<tr><td>Khối rất lớn, mạng chậm/đắt, thời hạn ngắn</td><td>Transfer Appliance (thiết bị vật lý, gửi về Google)</td></tr>
+<tr><td>Dữ liệu nhỏ, thao tác ad-hoc</td><td><code>gcloud storage cp/rsync</code></td></tr>
+<tr><td>Dữ liệu SaaS/quảng cáo, warehouse khác vào BigQuery</td><td>BigQuery Data Transfer Service</td></tr>
+<tr><td>Database → BigQuery liên tục</td><td>Datastream</td></tr></tbody></table></div>
+<h3>Ước lượng thời gian truyền</h3>
+<p>Thời gian ≈ dung lượng (bit) / băng thông thực tế. Cách nhẩm: 1 Gbps chạy hết công suất trong một ngày ≈ 10^9 × 86.400 bit ≈ 10,8 TB/ngày → 100 TB cần khoảng 9–10 ngày, chưa tính overhead và việc chia sẻ băng thông với traffic khác. Khi kết quả vượt thời hạn dự án → Transfer Appliance hoặc tăng băng thông (Interconnect).</p>
+</div>
+</details>
+<details class="topic" data-track="Mạng, phụ thuộc, kiểm thử &amp; license khi migration">
+<summary><span class="t-title">Mạng, phụ thuộc, kiểm thử &amp; license khi migration</span></summary>
+<div class="body">
+<h3>Network planning</h3>
+<ul><li>Quy hoạch IP không chồng lấn với on-prem và các VPC khác (cả dải cho GKE pod/service).</li>
+<li>Kết nối trước khi chuyển: HA VPN để bắt đầu nhanh, Dedicated/Partner Interconnect cho băng thông và độ ổn định khi chuyển khối lớn.</li>
+<li>DNS hybrid (Cloud DNS forwarding zone, inbound server policy) để ứng dụng hai bên phân giải tên lẫn nhau trong giai đoạn chạy song song.</li></ul>
+<h3>Dependency planning &amp; testing</h3>
+<ul><li>Dùng dữ liệu phụ thuộc từ Migration Center để chuyển các ứng dụng nói chuyện nhiều với nhau trong cùng wave (giảm độ trễ hybrid và phí egress).</li>
+<li>Test clone (Migrate to VMs) trên môi trường cô lập trước cutover; load test so sánh với baseline on-prem; có tiêu chí go/no-go và kế hoạch rollback.</li></ul>
+<h3>License &amp; tác động tài chính</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>Không có license mang theo</td><td>Image premium có license đi kèm (Windows Server, SQL Server, RHEL, SLES) trả theo giờ</td></tr>
+<tr><td>BYOL bị ràng buộc theo core vật lý/phần cứng (một số license Microsoft)</td><td>Sole-tenant node (phần cứng riêng, kiểm soát vị trí VM, theo dõi core vật lý)</td></tr>
+<tr><td>Oracle Database cần giữ nguyên</td><td>Bare Metal Solution, hoặc chuyển đổi sang PostgreSQL/AlloyDB để bỏ license</td></tr>
+<tr><td>Chi phí chạy song song</td><td>Tính vào TCO: thời gian chồng lấn on-prem + cloud, egress, đào tạo</td></tr></tbody></table></div>
+<p>CapEx (phần cứng, colocation) chuyển thành OpEx; tận dụng thời điểm hết hạn hợp đồng data center để tạo deadline thực tế (như EHR Healthcare).</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Cần kiểm kê hàng nghìn server, ước tính TCO và phụ thuộc trước khi quyết định</td><td>Migration Center (discovery + assessment)</td><td>Đúng bước Assess. Bẫy: bắt đầu bằng Migrate to VMs khi chưa có đánh giá.</td></tr>
+<tr><td>Hợp đồng data center hết hạn sau 3 tháng, 800 VM vSphere, team quen VMware</td><td>Google Cloud VMware Engine + HCX</td><td>Nhanh nhất, không đổi công cụ vận hành. Bẫy: refactor sang GKE trong 3 tháng.</td></tr>
+<tr><td>Rehost VM từ AWS EC2 sang Compute Engine, downtime tối thiểu</td><td>Migrate to Virtual Machines</td><td>Replication liên tục, test clone, cutover ngắn. Bẫy: export image thủ công từng VM.</td></tr>
+<tr><td>Chuyển SQL Server sang PostgreSQL để bỏ license, downtime thấp</td><td>DMS heterogeneous (conversion workspace + CDC) sang AlloyDB/Cloud SQL for PostgreSQL</td><td>Chuyển schema + replication liên tục. Bẫy: backup/restore một lần (downtime dài, không chuyển schema).</td></tr>
+<tr><td>500 TB dữ liệu on-prem, đường Internet 100 Mbps, cần chuyển trong 1 tháng</td><td>Transfer Appliance</td><td>100 Mbps chỉ ≈ 1 TB/ngày. Bẫy: Storage Transfer Service qua mạng hiện có.</td></tr>
+<tr><td>Đồng bộ định kỳ bucket S3 sang Cloud Storage</td><td>Storage Transfer Service (job theo lịch)</td><td>Managed, không cần agent cho nguồn cloud. Bẫy: script gsutil trên VM.</td></tr>
+<tr><td>License SQL Server BYOL yêu cầu phần cứng dành riêng</td><td>Sole-tenant node</td><td>Đáp ứng điều khoản license theo core vật lý. Bẫy: VM thường (shared tenancy).</td></tr>
+<tr><td>Ứng dụng monolith trên VM muốn chạy trên GKE mà không viết lại</td><td>Migrate to Containers</td><td>Tự tạo image và manifest từ VM. Bẫy: refactor microservice ngay.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-migration" class="exam-tips"><h3 id="exam-tips-migration">Tóm tắt</h3><div class="body">
+<ul><li>Assess → Plan → Deploy → Optimize; Migration Center cho discovery, TCO, phụ thuộc, wave.</li>
+<li>Rehost: Migrate to Virtual Machines; giữ VMware: VMware Engine; VM → container: Migrate to Containers; Oracle: Bare Metal Solution.</li>
+<li>DMS: homogeneous (MySQL/PostgreSQL/SQL Server) và heterogeneous (Oracle/SQL Server → PostgreSQL/AlloyDB) với CDC.</li>
+<li>Dữ liệu: Storage Transfer Service (cloud, on-prem có agent), Transfer Appliance (offline khi mạng không đủ), BigQuery DTS, Datastream.</li>
+<li>Nhẩm: 1 Gbps ≈ 10,8 TB/ngày; 100 Mbps ≈ 1 TB/ngày.</li>
+<li>License: image có license đi kèm, BYOL trên sole-tenant node; tính chi phí chạy song song vào TCO.</li></ul>
+</div></aside>

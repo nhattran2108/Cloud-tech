@@ -1,0 +1,134 @@
+<details class="topic">
+<summary><span class="t-title">Azure Network Watcher: bộ công cụ chẩn đoán</span></summary>
+<div class="body">
+<ul>
+<li>Network Watcher là dịch vụ regional, tự bật khi tạo VNet trong region (resource trong RG <code>NetworkWatcherRG</code>). Một số tính năng cần <strong>Network Watcher Agent</strong> VM extension (packet capture, connection monitor/troubleshoot từ VM).</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời câu hỏi</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>IP flow verify</td><td>NSG/security admin rule nào cho phép hay chặn 5-tuple tới/từ VM?</td><td>Chỉ kiểm tra rule bảo mật, không kiểm tra route.</td></tr>
+<tr><td>NSG diagnostics</td><td>Traffic giữa nguồn/đích (IP, service tag) qua các NSG có được phép không, rule nào</td><td>Áp dụng cho VM, VMSS, App Gateway…</td></tr>
+<tr><td>Effective security rules</td><td>Tập rule tổng hợp áp lên NIC (subnet + NIC NSG, ASG mở rộng)</td><td>Xem nhanh xung đột rule.</td></tr>
+<tr><td>Next hop</td><td>Gói từ VM tới IP đích sẽ đi next hop nào, route table nào</td><td>Phát hiện UDR sai, route None.</td></tr>
+<tr><td>Connection troubleshoot</td><td>Kiểm tra kết nối một lần (TCP/ICMP) VM → VM/FQDN/URI/IP, chỉ ra hop lỗi</td><td>Kết hợp route + NSG + độ trễ.</td></tr>
+<tr><td>Connection monitor</td><td>Giám sát liên tục độ trễ, % lỗi giữa endpoint Azure/on-prem</td><td>Test group, test config (TCP/HTTP/ICMP), threshold, alert; lưu Log Analytics.</td></tr>
+<tr><td>Packet capture</td><td>Bắt gói trên VM/VMSS có filter, giới hạn thời gian/kích thước</td><td>Lưu vào Storage hoặc file local; cần extension.</td></tr>
+<tr><td>VPN troubleshoot</td><td>Chẩn đoán gateway/connection VPN (IKE, shared key…)</td><td>Ghi log chi tiết vào storage account.</td></tr>
+<tr><td>Flow logs + Traffic analytics</td><td>Ai nói chuyện với ai, rule nào allow/deny, top talker</td><td>VNet flow logs (NSG flow logs retire 30/9/2027, không tạo mới được).</td></tr>
+<tr><td>Topology</td><td>Sơ đồ tài nguyên và kết nối</td><td>Hiển thị trong Azure Monitor Network Insights.</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">az network watcher configure -g NetworkWatcherRG -l eastus --enabled true
+az network watcher test-ip-flow -g rg-app --vm vm1 --direction Inbound \
+  --protocol TCP --local 10.1.1.4:22 --remote 203.0.113.10:50000
+az network watcher test-connectivity -g rg-app --source-resource vm1 \
+  --dest-address sql01.contoso.com --dest-port 1433
+az network watcher packet-capture create -g rg-app --vm vm1 -n cap1 \
+  --storage-account stnetdiag --time-limit 300</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Connection monitor, flow logs &amp; Azure Monitor for Networks</span></summary>
+<div class="body">
+<h3>Connection monitor</h3>
+<ul>
+<li>Thay thế Network Performance Monitor và connection monitor (classic). Nguồn: Azure VM/VMSS (Network Watcher extension), máy on-prem (Azure Monitor Agent, Azure Arc). Đích: VM, IP, FQDN, URL, dịch vụ Microsoft 365.</li>
+<li>Cấu trúc: <em>connection monitor</em> → <em>test group</em> (sources × destinations × test configurations). Threshold: <em>checks failed %</em> và <em>round-trip time</em>; vượt ngưỡng → trạng thái lỗi → Azure Monitor alert.</li>
+<li>Dùng để giám sát VPN/ExpressRoute từ góc nhìn ứng dụng (độ trễ hop-by-hop, topology đường đi).</li>
+</ul>
+<h3>Virtual network flow logs &amp; Traffic analytics</h3>
+<ul>
+<li>Bật ở mức VNet, subnet hoặc NIC; ghi JSON mỗi phút vào Storage account <strong>cùng region</strong>, Standard tier.</li>
+<li>Traffic analytics xử lý flow logs vào <strong>Log Analytics workspace</strong> (khoảng xử lý 10 hoặc 60 phút): bản đồ địa lý, top talker, cổng mở ra Internet, IP độc hại.</li>
+<li>Chi tiết định dạng flow tuple xem ở phần NSG.</li>
+</ul>
+<h3>Azure Monitor Network Insights</h3>
+<ul>
+<li>Bảng điều khiển trung tâm: <strong>Network health</strong> (trạng thái tài nguyên mạng + metric/alert), <strong>Connectivity</strong> (Connection monitor), <strong>Traffic</strong> (flow logs / traffic analytics), <strong>Diagnostic toolkit</strong> (truy cập nhanh công cụ Network Watcher), topology.</li>
+<li>Insight riêng cho từng loại: Load Balancer insights, ExpressRoute insights, VPN gateway, Application Gateway, Azure Firewall workbook.</li>
+<li>Metric quan trọng: VPN <code>TunnelAverageBandwidth</code>, <code>TunnelIngressBytes</code>; ExpressRoute <code>BgpAvailability</code>, <code>ArpAvailability</code>, <code>BitsInPerSecond</code>; Load Balancer <code>VipAvailability</code> (data path) và <code>DipAvailability</code> (health probe), <code>SnatConnectionCount</code>; Application Gateway <code>UnhealthyHostCount</code>, <code>FailedRequests</code>.</li>
+<li>Diagnostic settings gửi resource log tới Log Analytics / Storage / Event Hubs (ví dụ <code>GatewayDiagnosticLog</code>, <code>TunnelDiagnosticLog</code>, <code>IKEDiagnosticLog</code>, <code>AzureFirewallNetworkRule</code> hoặc resource-specific tables).</li>
+</ul>
+<pre><code class="language-text">// KQL – Traffic analytics: flow bị chặn nhiều nhất
+NTANetAnalytics
+| where FlowStatus == "Denied"
+| summarize Flows = count() by SrcIp, DestIp, DestPort
+| top 20 by Flows</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure DDoS Protection</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Infrastructure (mặc định)</th><th scope="col">DDoS IP Protection</th><th scope="col">DDoS Network Protection</th></tr></thead><tbody>
+<tr><td>Phạm vi</td><td>Mọi dịch vụ Azure, miễn phí</td><td>Từng public IP</td><td>DDoS plan gắn VNet (nhiều subscription cùng tenant)</td></tr>
+<tr><td>Adaptive tuning theo traffic của bạn</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Metric, alert, mitigation report, mitigation flow logs</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>DDoS Rapid Response (DRR)</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Cost protection (bù chi phí scale-out khi bị tấn công)</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Giảm giá WAF</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Chi phí</td><td>0</td><td>Theo từng IP được bảo vệ</td><td>Phí plan cố định hằng tháng cho tới 100 public IP, vượt tính thêm</td></tr>
+</tbody></table></div>
+<h3>Kích hoạt &amp; giám sát</h3>
+<ol>
+<li>Tạo DDoS protection plan → bật trên VNet (mọi public IP của tài nguyên trong VNet được bảo vệ) hoặc bật IP Protection trên từng public IP.</li>
+<li>Metric <code>IfUnderDDoSAttack</code> (Under DDoS attack or not) → tạo alert. Metric inbound packets dropped/forwarded.</li>
+<li>Diagnostic settings: <code>DDoSProtectionNotifications</code>, <code>DDoSMitigationFlowLogs</code>, <code>DDoSMitigationReports</code>.</li>
+<li>Kiểm thử bằng đối tác mô phỏng được Microsoft phê duyệt; không tự tấn công.</li>
+</ol>
+<ul>
+<li>DDoS Protection bảo vệ L3/L4. Tấn công L7 (HTTP flood) cần WAF (Front Door / App Gateway) với rate limit.</li>
+<li>Dùng Azure Policy để buộc VNet có DDoS plan.</li>
+</ul>
+<pre><code class="language-bash">az network ddos-protection create -g rg-sec -n ddos-plan-corp
+az network vnet update -g rg-net -n vnet-hub \
+  --ddos-protection true --ddos-protection-plan ddos-plan-corp</code></pre>
+<p><strong>So với AWS:</strong> Infrastructure ~ Shield Standard; Network Protection ~ Shield Advanced (DRT, cost protection).</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Microsoft Defender for Cloud cho mạng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Dùng để</th><th scope="col">Yêu cầu</th></tr></thead><tbody>
+<tr><td>Secure Score &amp; recommendations</td><td>Đánh giá cấu hình mạng so với Microsoft cloud security benchmark</td><td>Foundational CSPM (miễn phí)</td></tr>
+<tr><td>Attack path analysis</td><td>Thuật toán đồ thị tìm chuỗi rủi ro có thể khai thác (ví dụ VM lộ Internet có lỗ hổng và có quyền tới Storage chứa dữ liệu nhạy cảm)</td><td>Defender CSPM</td></tr>
+<tr><td>Cloud Security Explorer</td><td>Truy vấn cloud security graph để tìm tài nguyên theo điều kiện (ví dụ "VM exposed to the internet" có port 22 mở)</td><td>Defender CSPM</td></tr>
+<tr><td>Just-in-time VM access</td><td>Mở cổng quản lý tạm thời qua NSG/Firewall</td><td>Defender for Servers Plan 2</td></tr>
+</tbody></table></div>
+<h3>Recommendation mạng hay gặp</h3>
+<ul>
+<li><em>Internet-facing virtual machines should be protected with network security groups</em>.</li>
+<li><em>Management ports should be closed on your virtual machines</em> / <em>Management ports of virtual machines should be protected with just-in-time network access control</em>.</li>
+<li><em>Subnets should be associated with a network security group</em>; <em>All network ports should be restricted on NSGs associated to your VM</em>.</li>
+<li><em>IP forwarding on your virtual machine should be disabled</em> (trừ NVA).</li>
+<li><em>Storage accounts should restrict network access</em>, <em>... should use private link</em>; <em>Azure DDoS Protection should be enabled</em>.</li>
+</ul>
+<h3>Cách đánh giá</h3>
+<ol>
+<li>Ưu tiên theo <strong>mức tăng điểm (potential score increase)</strong> và attack path có risk cao nhất.</li>
+<li>Quick fix (nếu có) hoặc sửa bằng IaC; dùng <em>Exempt</em> khi có biện pháp bù trừ (ví dụ NVA cần IP forwarding).</li>
+<li>Theo dõi bằng Azure Policy initiative để ngăn cấu hình sai lặp lại.</li>
+</ol>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Xác định rule NSG nào chặn RDP tới VM</td><td>IP flow verify (hoặc NSG diagnostics)</td><td>Next hop chỉ cho route; packet capture không chỉ ra rule.</td></tr>
+<tr><td>Giám sát liên tục độ trễ từ VM Azure tới server on-prem, alert khi &gt; 100 ms</td><td>Connection monitor với threshold RTT + alert</td><td>Connection troubleshoot chỉ kiểm tra một lần.</td></tr>
+<tr><td>Cần biết traffic đi next hop nào từ VM tới 172.16.5.10</td><td>Next hop / effective routes</td><td>IP flow verify không kiểm tra định tuyến.</td></tr>
+<tr><td>Bắt gói để phân tích bằng Wireshark trên VM</td><td>Packet capture (Network Watcher Agent extension)</td><td>Flow logs không có payload.</td></tr>
+<tr><td>Cần hỗ trợ chuyên gia khi bị DDoS và được bù chi phí scale-out</td><td>DDoS Network Protection</td><td>IP Protection không có DRR và cost protection.</td></tr>
+<tr><td>Chỉ 2 public IP cần bảo vệ DDoS, tối ưu chi phí</td><td>DDoS IP Protection</td><td>Network Protection có phí plan cố định cao.</td></tr>
+<tr><td>Tìm chuỗi tấn công từ Internet tới Storage chứa dữ liệu nhạy cảm</td><td>Attack path analysis (Defender CSPM)</td><td>Secure Score chỉ liệt kê recommendation riêng lẻ.</td></tr>
+<tr><td>Liệt kê mọi VM có port 22 mở ra Internet</td><td>Cloud Security Explorer</td><td>Network Watcher không truy vấn toàn tenant theo điều kiện bảo mật.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-monitoring" class="exam-tips"><h3 id="exam-tips-network-monitoring">Tóm tắt</h3><div class="body">
+<ul>
+<li>IP flow verify = NSG; Next hop = route; Connection troubleshoot = một lần; Connection monitor = liên tục + alert.</li>
+<li>Packet capture/Connection monitor cần Network Watcher Agent extension.</li>
+<li>VNet flow logs → Storage cùng region; Traffic analytics → Log Analytics; NSG flow logs retire 30/9/2027.</li>
+<li>DDoS: Infrastructure miễn phí; IP Protection theo IP; Network Protection có DRR, cost protection, giảm giá WAF.</li>
+<li>Defender: Secure Score (miễn phí), attack path &amp; Cloud Security Explorer cần Defender CSPM.</li>
+</ul>
+</div></aside>

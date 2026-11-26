@@ -1,0 +1,382 @@
+<details class="topic" data-track="Disaster Recovery: RPO, RTO &amp; recovery strategies">
+<summary><span class="t-title">Disaster Recovery: RPO, RTO &amp; recovery strategies</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Disaster Recovery (DR) là chiến lược khôi phục ứng dụng và dữ liệu sau sự cố lớn như mất Region, Data Center hoặc ransomware.</p>
+<p>Khi thiết kế DR, cần cân bằng ba yếu tố: RPO, RTO và Cost.</p>
+<h3>RPO vs RTO</h3>
+<p>RPO (Recovery Point Objective): Mức mất dữ liệu tối đa có thể chấp nhận, tính theo thời gian.</p>
+<p>RTO (Recovery Time Objective): Thời gian hệ thống ngừng hoạt động tối đa có thể chấp nhận.</p>
+<p>Ví dụ: mất 15 phút dữ liệu và khôi phục trong 30 phút. RPO/RTO là mục tiêu đặt ra, không phải kết quả thực tế được đảm bảo.</p>
+<h3>4 chiến lược Disaster Recovery</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Hệ thống dự phòng trước sự cố</th><th scope="col">Khi xảy ra sự cố</th></tr></thead><tbody><tr><td>Backup &amp; Restore</td><td>Chỉ lưu Backup</td><td>Restore và dựng lại hệ thống</td></tr>
+<tr><td>Pilot Light</td><td>Thành phần cốt lõi chạy sẵn</td><td>Khởi chạy Application</td></tr>
+<tr><td>Warm Standby</td><td>Toàn bộ hệ thống chạy ở quy mô nhỏ</td><td>Scale up và Failover</td></tr>
+<tr><td>Multi-Site Active-Active</td><td>Nhiều site cùng phục vụ Production</td><td>Chuyển tải sang site còn hoạt động</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Backup &amp; Restore</span>
+<span class="arrow">→</span>
+<span class="node">Pilot Light</span>
+<span class="arrow">→</span>
+<span class="node">Warm Standby</span>
+<span class="arrow">→</span>
+<span class="node">Active-Active</span></div>
+<pre class="flow-diagram"><code class="language-text">RTO:   Cao ───────────────────────────→ Thấp
+Cost:  Thấp ──────────────────────────→ Cao</code></pre>
+<h3>Backup &amp; Restore</h3>
+<p>Chỉ duy trì Backup và các mẫu cấu hình hạ tầng. Khi xảy ra sự cố mới khôi phục hệ thống.</p>
+<pre class="flow-diagram"><code class="language-text">Backup → Restore Database
+       → Launch Infrastructure
+       → Switch Traffic</code></pre>
+<p>Sử dụng EBS Snapshot, RDS Backup, S3, AMI và CloudFormation.</p>
+<p>Dùng khi: Chấp nhận downtime dài để giảm chi phí.</p>
+<h3>Pilot Light</h3>
+<p>Duy trì dữ liệu và các thành phần cốt lõi tại nơi dự phòng, nhưng Application Compute chưa chạy đầy đủ.</p>
+<div class="flow"><div class="node">Database đã replicate</div>
+<div class="arrow">↓ Disaster</div>
+<div class="node">Launch EC2 / Application</div>
+<div class="arrow">↓</div>
+<div class="node">Switch Traffic</div></div>
+<p>Dùng khi: Cần RPO thấp nhưng không muốn duy trì toàn bộ hệ thống dự phòng.</p>
+<h3>Warm Standby</h3>
+<p>Toàn bộ hệ thống đã chạy tại nơi dự phòng nhưng có Capacity nhỏ hơn Production.</p>
+<h3>Primary Region: 10 EC2</h3>
+<p>Backup Region:   2 EC2 + ALB + Database</p>
+<div class="flow flow-h"><span class="node">Disaster</span>
+<span class="arrow">→</span>
+<span class="node">Scale lên 10 EC2</span>
+<span class="arrow">→</span>
+<span class="node">Failover</span></div>
+<p>Khác với Pilot Light, Warm Standby đã có Application hoạt động và có thể phục vụ tải ở quy mô nhỏ.</p>
+<h3>Multi-Site Active-Active</h3>
+<p>Ứng dụng chạy đồng thời tại nhiều Region và có khả năng tiếp nhận Traffic.</p>
+<pre class="flow-diagram"><code class="language-text">Route 53
+├── Region A → ALB → Application
+└── Region B → ALB → Application</code></pre>
+<p>Khi một Region gặp sự cố, chuyển Traffic sang Region còn hoạt động.</p>
+<p>Application Active-Active không đồng nghĩa Database ở cả hai Region đều có quyền ghi. Database vẫn có thể cần Promote hoặc Failover.</p>
+<h3>RPO, RTO &amp; Cost tham khảo</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">RPO</th><th scope="col">RTO</th><th scope="col">Cost</th></tr></thead><tbody><tr><td>Backup &amp; Restore</td><td>Hàng giờ</td><td>Hàng giờ</td><td>$</td></tr>
+<tr><td>Pilot Light</td><td>Vài phút</td><td>Hàng chục phút</td><td>$$</td></tr>
+<tr><td>Warm Standby</td><td>Giây – phút</td><td>Vài phút</td><td>$$$</td></tr>
+<tr><td>Active-Active</td><td>Có thể gần 0</td><td>Có thể gần 0</td><td>$$$$</td></tr></tbody></table></div>
+<p>Các mốc trên chỉ mang tính tham khảo, phụ thuộc kiến trúc, Replication Lag và quá trình kiểm thử. Pasted markdown(20261122-031814).md</p>
+<pre class="flow-diagram"><code class="language-text">Backup vs Replication vs Failover
+Backup      → Giữ bản dữ liệu để khôi phục
+Replication → Duy trì bản sao nhằm giảm RPO
+Failover    → Chuyển hệ thống sang nơi dự phòng</code></pre>
+<p>Replication không thay thế Backup vì thao tác xóa nhầm hoặc dữ liệu hỏng cũng có thể được sao chép.</p>
+<p>Multi-AZ chủ yếu bảo vệ trước sự cố AZ; Cross-Region DR bảo vệ trước sự cố cấp Region.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Elastic Disaster Recovery (DRS)">
+<summary><span class="t-title">AWS Elastic Disaster Recovery (DRS)</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS DRS liên tục sao chép dữ liệu Server sang AWS để khởi chạy Recovery EC2 khi hệ thống nguồn gặp sự cố.</p>
+<p>Hỗ trợ Physical Server, VM, On-premises và Server từ Cloud khác.</p>
+<h3>Cách hoạt động</h3>
+<pre class="flow-diagram"><code class="language-text">Source Server
+      ↓ AWS Replication Agent
+Continuous Block Replication
+      ↓
+AWS Staging Area
+├── Replication Server nhỏ
+└── EBS Replica
+      ↓ Disaster
+Launch Recovery EC2 + EBS</code></pre>
+<p>DRS sao chép dữ liệu ở cấp Disk Block, bao gồm OS, Application, Database và Files.</p>
+<p>Staging Area: Môi trường lưu bản sao với chi phí thấp, không cần chạy Production EC2 liên tục.</p>
+<h3>RPO &amp; RTO</h3>
+<p>Continuous Replication giúp đạt RPO ở mức vài giây và RTO ở mức vài phút trong điều kiện phù hợp.</p>
+<p>Nếu Source ghi dữ liệu nhanh hơn tốc độ Replication, Backlog tăng và RPO thực tế sẽ xấu hơn.</p>
+<h3>Failover &amp; Failback</h3>
+<p>Failover:</p>
+<div class="flow flow-h"><span class="node">Source gặp sự cố</span>
+<span class="arrow">→</span>
+<span class="node">Launch Recovery EC2</span>
+<span class="arrow">→</span>
+<span class="node">Switch Traffic</span></div>
+<p>Failback:</p>
+<div class="flow flow-h"><span class="node">AWS Recovery Environment</span>
+<span class="arrow">→</span>
+<span class="node">Replicate Data</span>
+<span class="arrow">→</span>
+<span class="node">Original Site</span></div>
+<p>DRS hỗ trợ khôi phục Server và Failback. Việc chuyển Traffic cần thực hiện riêng, chẳng hạn bằng Route 53. </p>
+<p>AWS Elastic Disaster Recovery</p>
+<p>Nếu xảy ra ransomware, cần chọn Recovery Point trước thời điểm dữ liệu bị mã hóa và kiểm tra trước khi đưa ứng dụng hoạt động lại.</p>
+<h3>[Ngừng hỗ trợ] CloudEndure Disaster Recovery</h3>
+<p>Dịch vụ tiền nhiệm của DRS đã ngừng hỗ trợ từ 29/09/2025, ngoại trừ các AWS China Regions. Sử dụng AWS Elastic Disaster Recovery thay thế. </p>
+<p>AWS Elastic Disaster Recovery</p>
+<p>Phân biệt: DRS bảo vệ Server để phục hồi khi xảy ra sự cố; MGN chuyển Server sang AWS theo kế hoạch Migration.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS DMS &amp; SCT: database migrations">
+<summary><span class="t-title">AWS DMS &amp; SCT: database migrations</span></summary>
+<div class="body">
+<h3>AWS Database Migration Service (DMS)</h3>
+<p>Dịch vụ chuyển dữ liệu Database giữa On-premises, AWS và các hệ thống được hỗ trợ với downtime thấp.</p>
+<div class="flow"><div class="node">Source Database</div>
+<div class="arrow">↓</div>
+<div class="node">DMS Replication</div>
+<div class="arrow">↓</div>
+<div class="node">Target Database</div></div>
+<p>Các thành phần chính:</p>
+<p>Source/Target Endpoint: Thông tin kết nối Database nguồn và đích.</p>
+<p>Replication Task: Quy định dữ liệu cần chuyển và phương thức Migration.</p>
+<p>Replication Instance: Compute thực hiện quá trình sao chép dữ liệu trong DMS Provisioned.</p>
+<p>DMS hỗ trợ hai chế độ: Provisioned (tự chọn Replication Instance) và Serverless (AWS tự quản lý Replication Capacity).</p>
+<h3>Full Load &amp; CDC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Full Load</td><td>Sao chép dữ liệu hiện có.</td></tr>
+<tr><td>CDC</td><td>Tiếp tục sao chép INSERT, UPDATE, DELETE.</td></tr>
+<tr><td>Full Load + CDC</td><td>Chuyển dữ liệu ban đầu và đồng bộ các thay đổi mới.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Source Database vẫn hoạt động</div>
+<div class="arrow">↓</div>
+<div class="node">Full Load → Target có dữ liệu ban đầu</div>
+<div class="arrow">↓</div>
+<div class="node">CDC → Target bắt kịp Source</div>
+<div class="arrow">↓</div>
+<div class="node">Validate → Cutover</div></div>
+<p>CDC (Change Data Capture) giúp giảm downtime khi Migration. Trước Cutover cần kiểm tra Replication Lag và tính toàn vẹn dữ liệu.</p>
+<h3>AWS SCT (Schema Conversion Tool)</h3>
+<p>Công cụ chuyển đổi Schema và Database Code khi Migration giữa hai Database Engine khác nhau.</p>
+<p>Hỗ trợ chuyển đổi Tables, Views, Stored Procedures và các thành phần tương thích. Một số đoạn Code đặc thù vẫn cần chỉnh sửa thủ công.</p>
+<h3>Homogeneous vs Heterogeneous Migration</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Migration</th><th scope="col">Ví dụ</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Homogeneous</td><td>PostgreSQL → RDS PostgreSQL</td><td>DMS</td></tr>
+<tr><td>Heterogeneous</td><td>Oracle → Aurora PostgreSQL</td><td>SCT + DMS</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Oracle
+├── SCT → Convert Schema / Code
+└── DMS → Full Load + CDC
+                 ↓
+           Aurora PostgreSQL</code></pre>
+<p>AWS hiện khuyến nghị sử dụng DMS Schema Conversion, tính năng Managed trên Web được xây dựng dựa trên SCT Conversion Engine, đối với các Migration được hỗ trợ. </p>
+<p>AWS Database Migration Service+1</p>
+<h3>DMS Multi-AZ &amp; Networking</h3>
+<p>DMS Multi-AZ cung cấp Standby Replication Instance để tăng HA, không làm tăng gấp đôi Throughput và không tự biến Source/Target Database thành Multi-AZ.</p>
+<p>DMS phải có đường mạng và Database Credentials để truy cập cả Source lẫn Target, thông qua VPC, VPN hoặc Direct Connect tùy kiến trúc.</p>
+<h3>Các Target được hỗ trợ</h3>
+<p>DMS không chỉ chuyển Database sang Database mà còn hỗ trợ S3, Redshift, DynamoDB, OpenSearch, Kinesis, Kafka và DocumentDB tùy cấu hình.</p>
+<div class="flow"><div class="node">Operational Database → DMS + CDC → S3 / Redshift</div>
+<div class="arrow">↓</div>
+<div class="node">Analytics</div></div>
+<h3>Migration từ RDS sang Aurora</h3>
+<ul><li>Snapshot: Khôi phục sang Aurora từ Snapshot tương thích.</li>
+<li>Aurora Read Replica: Đồng bộ dữ liệu rồi Promote, nếu được hỗ trợ.</li>
+<li>DMS Full Load + CDC: Phù hợp khi cần giảm downtime.</li></ul>
+<p>External MySQL cũng có thể sử dụng Percona XtraBackup hoặc mysqldump để Migration.</p>
+<h3>[Ngừng hỗ trợ] AWS DMS Fleet Advisor</h3>
+<p>Công cụ khảo sát Database đã ngừng hỗ trợ từ 20/05/2026. Thay đổi này không ảnh hưởng đến chức năng Data Migration và CDC của DMS. </p>
+<p>AWS Database Migration Service</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Backup &amp; Backup Vault Lock">
+<summary><span class="t-title">AWS Backup &amp; Backup Vault Lock</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Backup là dịch vụ quản lý và tự động hóa Backup tập trung cho nhiều AWS Service như EC2, EBS, RDS, Aurora, DynamoDB, S3, EFS và FSx.</p>
+<pre class="flow-diagram"><code class="language-text">AWS Resources
+      ↓
+Backup Plan → Backup Job
+      ↓
+Backup Vault
+      ├── Recovery Point 1
+      ├── Recovery Point 2
+      └── Recovery Point 3</code></pre>
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Backup Plan</td><td>Quy định lịch Backup, Retention và Lifecycle.</td></tr>
+<tr><td>Backup Job</td><td>Thực hiện Backup tài nguyên.</td></tr>
+<tr><td>Backup Vault</td><td>Container quản lý các bản Backup.</td></tr>
+<tr><td>Recovery Point</td><td>Bản Backup có thể sử dụng để Restore.</td></tr></tbody></table></div>
+<p>AWS Backup hỗ trợ chọn tài nguyên dựa trên Tag, quản lý Backup tập trung qua AWS Organizations và tự động chuyển Backup sang Cold Storage đối với tài nguyên được hỗ trợ.</p>
+<h3>Cross-Region &amp; Cross-Account Backup</h3>
+<pre class="flow-diagram"><code class="language-text">Production Account
+        ↓ AWS Backup
+   Backup Vault
+        ├── Cross-Region Copy
+        └── Cross-Account Copy</code></pre>
+<p>Cross-Region: Bảo vệ trước sự cố Region.</p>
+<p>Cross-Account: Tăng khả năng cô lập Backup khi Production Account bị xâm nhập.</p>
+<p>Cần cấu hình Vault Policy, IAM và KMS Permission phù hợp.</p>
+<h3>Periodic Backup vs Continuous Backup</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Periodic Backup</th><th scope="col">Continuous Backup</th></tr></thead><tbody><tr><td>Backup theo lịch</td><td>Liên tục ghi nhận thay đổi</td></tr>
+<tr><td>Restore tại Recovery Point đã tạo</td><td>Point-in-Time Recovery (PITR)</td></tr>
+<tr><td>Phù hợp lưu trữ dài hạn</td><td>Recovery Window tối đa 35 ngày</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">09:00 → Backup
+10:00 → Backup
+10:37 → Xóa nhầm dữ liệu</code></pre>
+<pre class="flow-diagram"><code class="language-text">Periodic Backup   → Restore về 10:00
+Continuous Backup → Có thể Restore về 10:36</code></pre>
+<p>Continuous Backup chỉ áp dụng cho tài nguyên được hỗ trợ.</p>
+<p>Khi Copy Continuous Backup sang Region hoặc Account khác, bản sao trở thành Snapshot và không giữ khả năng PITR của bản gốc. </p>
+<p>AWS Backup</p>
+<h3>AWS Backup Vault Lock</h3>
+<p>Bảo vệ Recovery Point khỏi việc xóa sớm hoặc thay đổi Retention trái quy định theo mô hình WORM (Write Once, Read Many).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Governance</td><td>Người có quyền phù hợp có thể gỡ Lock.</td></tr>
+<tr><td>Compliance</td><td>Sau Grace Period, không thể gỡ Lock hoặc xóa Backup trước hạn, kể cả Root User.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">AWS Backup → Backup Vault Lock</div>
+<div class="arrow">↓</div>
+<div class="node">Retention: 90 ngày</div>
+<div class="arrow">↓</div>
+<div class="node">Không thể xóa trước thời hạn</div></div>
+<p>Vault Lock phù hợp bảo vệ Backup trước ransomware và đáp ứng yêu cầu Compliance.</p>
+<p>Phân biệt: Backup Vault Lock bảo vệ Recovery Point trong AWS Backup; S3 Object Lock bảo vệ Object Version trong S3.</p>
+<p>Vault Lock không đảm bảo dữ liệu bên trong còn tốt. Vẫn cần giữ nhiều Recovery Point và kiểm thử Restore.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Application Discovery Service &amp; Application Migration Service (MGN)">
+<summary><span class="t-title">AWS Application Discovery Service &amp; Application Migration Service (MGN)</span></summary>
+<div class="body">
+<h3>[Không nhận khách hàng mới] AWS Application Discovery Service</h3>
+<p>Thu thập thông tin Server On-premises trước khi Migration, bao gồm CPU, RAM, Disk, Utilization và Dependencies.</p>
+<ul><li>Agentless Discovery: Khảo sát nhanh nhiều VM mà không cần cài Agent trên từng Server.</li>
+<li>Agent-based Discovery: Thu thập chi tiết Process, Network Connection và Application Dependencies.</li></ul>
+<p>Dữ liệu thu thập giúp Right-sizing EC2 và chia Migration Waves.</p>
+<p>Không nhận khách hàng mới từ 07/11/2025. AWS Transform là giải pháp thay thế. </p>
+<p>AWS Application Discovery Service</p>
+<h3>[Không nhận khách hàng mới] AWS Migration Hub</h3>
+<p>Theo dõi và quản lý tiến độ Migration tập trung.</p>
+<div class="flow flow-h"><span class="node">Discovery Data</span>
+<span class="arrow">→</span>
+<span class="node">Migration Hub</span>
+<span class="arrow">→</span>
+<span class="node">Migration Progress</span></div>
+<p>Migration Hub không trực tiếp chuyển Server hoặc Database.</p>
+<p>Home Region là nơi lưu Metadata và tiến độ Migration, không quyết định Destination Region của Workload.</p>
+<p>Không nhận khách hàng mới từ 07/11/2025. Sử dụng AWS Transform cho dự án mới. </p>
+<p>Migration Hub Strategy Recommendations</p>
+<div class="flow flow-h"><span class="node">[Đổi tên] AWS Application Migration Service</span>
+<span class="arrow">→</span>
+<span class="node">AWS Transform MGN</span></div>
+<p>Đổi tên từ 08/06/2026, vẫn giữ chức năng Migration theo mô hình Rehost (Lift-and-shift). </p>
+<p>AWS</p>
+<p>MGN giúp chuyển Physical Server, VM hoặc Server từ Cloud khác sang Amazon EC2 mà không cần thay đổi đáng kể ứng dụng.</p>
+<div class="flow"><div class="node">Source Server</div>
+<div class="arrow">↓ Replication Agent</div>
+<div class="node">Continuous Block Replication</div>
+<div class="arrow">↓</div>
+<div class="node">Low-cost Staging Area</div>
+<div class="arrow">↓</div>
+<div class="node">Launch Test Instance</div>
+<div class="arrow">↓</div>
+<div class="node">Validate → Cutover</div>
+<div class="arrow">↓</div>
+<div class="node">Production EC2</div></div>
+<p>Source Server vẫn có thể hoạt động trong quá trình Replication, giúp giảm downtime.</p>
+<p>MGN giữ nguyên Server và Application Stack, không tự chuyển Oracle sang Aurora hoặc Monolith sang Microservices.</p>
+<h3>MGN vs DRS vs DMS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>MGN</td><td>Chuyển Server sang EC2 theo kế hoạch.</td></tr>
+<tr><td>DRS</td><td>Liên tục bảo vệ Server để phục hồi khi gặp sự cố.</td></tr>
+<tr><td>DMS</td><td>Chuyển dữ liệu Database.</td></tr>
+<tr><td>SCT</td><td>Chuyển đổi Database Schema và Code.</td></tr></tbody></table></div>
+<h3>[Không nhận khách hàng mới] AWS App2Container (A2C)</h3>
+<p>Công cụ phân tích và đóng gói Legacy Application thành Container để chạy trên ECS/EKS.</p>
+<div class="flow flow-h"><span class="node">Legacy Application</span>
+<span class="arrow">→</span>
+<span class="node">App2Container</span>
+<span class="arrow">→</span>
+<span class="node">Container Image</span>
+<span class="arrow">→</span>
+<span class="node">ECS / EKS</span></div>
+<p>Không nhận khách hàng mới từ 07/11/2025. AWS khuyến nghị sử dụng AWS Transform. </p>
+<p>AWS App2Container</p>
+<h3>AWS Transform</h3>
+<p>Sử dụng AI Agent để hỗ trợ khảo sát, lập kế hoạch Migration, chuyển đổi Code và hiện đại hóa Application/Infrastructure.</p>
+<pre class="flow-diagram"><code class="language-text">MGN           → Rehost Server lên EC2
+App2Container → Container hóa Application
+AWS Transform → Migration &amp; Modernization bằng AI</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Hybrid migration: VM Import/Export, bulk transfer &amp; VMware Cloud on AWS">
+<summary><span class="t-title">Hybrid migration: VM Import/Export, bulk transfer &amp; VMware Cloud on AWS</span></summary>
+<div class="body">
+<h3>VM Import/Export</h3>
+<p>Cho phép Import VM Image từ On-premises thành AMI để chạy trên EC2 hoặc Export VM đáp ứng điều kiện hỗ trợ về môi trường bên ngoài.</p>
+<div class="flow flow-h"><span class="node">VM Image</span>
+<span class="arrow">→</span>
+<span class="node">S3</span>
+<span class="arrow">→</span>
+<span class="node">VM Import</span>
+<span class="arrow">→</span>
+<span class="node">AMI</span>
+<span class="arrow">→</span>
+<span class="node">EC2</span></div>
+<p>Phân biệt: VM Import/Export chuyển máy ảo dựa trên Image; MGN liên tục sao chép Server đang hoạt động.</p>
+<p>Cần kiểm tra khả năng tương thích OS, Image Format và Licensing.</p>
+<h3>[Không nhận khách hàng mới] AWS Snowball Edge</h3>
+<p>Sử dụng thiết bị vật lý để chuyển lượng lớn dữ liệu khi đường truyền mạng quá chậm.</p>
+<div class="flow flow-h"><span class="node">On-premises Data</span>
+<span class="arrow">→</span>
+<span class="node">Snowball</span>
+<span class="arrow">→</span>
+<span class="node">Ship to AWS</span>
+<span class="arrow">→</span>
+<span class="node">S3</span></div>
+<p>Có thể kết hợp chuyển dữ liệu ban đầu bằng Snowball với DMS CDC hoặc DataSync để đồng bộ các thay đổi mới.</p>
+<p>Không nhận khách hàng mới từ 07/11/2025. Có thể sử dụng DataSync hoặc AWS Data Transfer Terminal thay thế tùy nhu cầu. </p>
+<p>AWS Storage Blog</p>
+<h3>Bulk Data Transfer</h3>
+<p>Khi chuyển lượng lớn dữ liệu, cần cân nhắc Data Size, Bandwidth và thời gian thiết lập kết nối.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chuyển 200 TB</th><th scope="col">Thời gian lý tưởng</th></tr></thead><tbody><tr><td>Internet 100 Mbps</td><td>Khoảng 185 ngày</td></tr>
+<tr><td>Direct Connect 1 Gbps</td><td>Khoảng 18,5 ngày</td></tr></tbody></table></div>
+<p>Chưa tính Network Overhead và thời gian thiết lập đường truyền.</p>
+<h3>[AWS không còn phân phối trực tiếp] VMware Cloud on AWS</h3>
+<p>Cho phép chạy VMware Workload trên AWS mà vẫn giữ VMware Stack gồm vSphere, vSAN và NSX.</p>
+<pre class="flow-diagram"><code class="language-text">On-premises VMware → VMware Cloud on AWS
+                           ├── vSphere
+                           ├── vSAN
+                           └── NSX</code></pre>
+<p>Từ 30/04/2024, AWS không còn bán lại dịch vụ này. Khách hàng có thể tiếp tục mua hoặc gia hạn thông qua Broadcom hoặc đối tác được ủy quyền. Đây không phải việc ngừng hỗ trợ toàn bộ dịch vụ. </p>
+<p>Amazon Web Services, Inc.+1</p>
+<p>Amazon Elastic VMware Service (EVS): Một lựa chọn native AWS để chạy VMware Cloud Foundation trong Amazon VPC. </p>
+<p>Migration &amp; Modernization</p>
+</div>
+</details>
+<details class="topic" data-track="Bảng nhớ nhanh AWS Backup — SAA-C03">
+<summary><span class="t-title">Bảng nhớ nhanh AWS Backup — SAA-C03</span></summary>
+<div class="body">
+<h3>Các cơ chế Backup</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th><th scope="col">Retention</th></tr></thead><tbody><tr><td>RDS Automated Backup</td><td>Backup + Transaction Logs + PITR</td><td>0–35 ngày với DB Instance</td></tr>
+<tr><td>Aurora Automated Backup</td><td>Continuous Backup + PITR</td><td>1–35 ngày</td></tr>
+<tr><td>RDS/Aurora Manual Snapshot</td><td>Backup tại một thời điểm</td><td>Đến khi xóa</td></tr>
+<tr><td>EBS Snapshot</td><td>Incremental Block Backup</td><td>Đến khi xóa hoặc hết Lifecycle</td></tr>
+<tr><td>Amazon DLM</td><td>Tự động quản lý EBS Snapshot và AMI</td><td>Theo Policy</td></tr>
+<tr><td>AWS Backup</td><td>Quản lý Backup nhiều dịch vụ</td><td>Theo Backup Plan</td></tr>
+<tr><td>AWS Backup Continuous</td><td>PITR cho Resource được hỗ trợ</td><td>Tối đa 35 ngày</td></tr>
+<tr><td>DynamoDB PITR</td><td>Khôi phục về thời điểm cụ thể</td><td>1–35 ngày</td></tr>
+<tr><td>DynamoDB On-Demand Backup</td><td>Backup thủ công</td><td>Đến khi xóa</td></tr>
+<tr><td>EFS Automatic Backup</td><td>Backup File System</td><td>Theo Backup Policy</td></tr>
+<tr><td>S3 Versioning</td><td>Giữ các phiên bản Object</td><td>Theo Lifecycle</td></tr>
+<tr><td>S3 Object Lock</td><td>Chống xóa Object Version</td><td>Theo Retention hoặc Legal Hold</td></tr>
+<tr><td>S3 CRR/SRR</td><td>Sao chép Object sang Bucket khác</td><td>Không phải Backup Retention</td></tr></tbody></table></div>
+<h3>Các lưu ý quan trọng</h3>
+<ul><li>RDS DB Instance có thể tắt Automated Backup bằng cách đặt Retention bằng 0.</li>
+<li>RDS Multi-AZ DB Cluster hỗ trợ Automated Backup từ 1–35 ngày.</li>
+<li>Aurora không thể tắt Automated Backup.</li>
+<li>AWS Backup không hỗ trợ Continuous Backup cho RDS Multi-AZ DB Cluster. </li></ul>
+<h3>  AWS Backup</h3>
+<ul><li>PITR của RDS, Aurora và DynamoDB tạo tài nguyên mới, không ghi đè tài nguyên hiện tại.</li></ul>
+<pre class="flow-diagram"><code class="language-text">DLM vs AWS Backup
+DLM        → Quản lý EBS Snapshot và EBS-backed AMI</code></pre>
+<pre class="flow-diagram"><code class="language-text">AWS Backup → Quản lý Backup nhiều AWS Service
+             + Cross-Region / Cross-Account
+             + Backup Vault Lock</code></pre>
+<p>DLM phù hợp khi chỉ cần tự động Backup EBS. AWS Backup phù hợp quản lý tập trung nhiều loại tài nguyên và nhiều Account.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-disasterrecoverymigratio" class="exam-tips"><h3 id="exam-tips-disasterrecoverymigratio">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ / Khái niệm</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>RPO</td><td>Chấp nhận mất bao nhiêu dữ liệu, tính theo thời gian.</td></tr>
+<tr><td>RTO</td><td>Chấp nhận hệ thống ngừng hoạt động bao lâu.</td></tr>
+<tr><td>Backup &amp; Restore</td><td>Restore và dựng lại hệ thống khi có sự cố.</td></tr>
+<tr><td>Pilot Light</td><td>Thành phần cốt lõi chạy sẵn.</td></tr>
+<tr><td>Warm Standby</td><td>Toàn bộ hệ thống chạy ở quy mô nhỏ.</td></tr>
+<tr><td>Active-Active</td><td>Nhiều site cùng phục vụ Production.</td></tr>
+<tr><td>DRS</td><td>Continuous Server Replication để Disaster Recovery.</td></tr>
+<tr><td>DMS</td><td>Migration dữ liệu Database, Full Load + CDC.</td></tr>
+<tr><td>SCT</td><td>Chuyển đổi Schema và Database Code.</td></tr>
+<tr><td>AWS Backup</td><td>Quản lý Backup tập trung.</td></tr>
+<tr><td>Vault Lock</td><td>Bảo vệ Backup khỏi việc xóa trước hạn.</td></tr>
+<tr><td>MGN</td><td>Lift-and-shift Server sang EC2.</td></tr>
+<tr><td>AWS Transform</td><td>Migration và Modernization bằng AI.</td></tr>
+<tr><td>VM Import/Export</td><td>Chuyển máy ảo dựa trên Image.</td></tr>
+<tr><td>DataSync</td><td>Chuyển và đồng bộ dữ liệu Storage qua mạng.</td></tr></tbody></table></div>
+</div></aside>

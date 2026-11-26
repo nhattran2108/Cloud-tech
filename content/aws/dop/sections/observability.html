@@ -1,0 +1,111 @@
+<details class="topic" data-track="X-Ray: trace, sampling &amp; phân tích">
+<summary><span class="t-title">X-Ray: trace, sampling &amp; phân tích</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Trace</td><td>Toàn bộ hành trình một request, gắn trace ID (header <code>X-Amzn-Trace-Id</code> hoặc W3C traceparent)</td></tr>
+<tr><td>Segment / subsegment</td><td>Công việc của một service / lời gọi downstream (DynamoDB, HTTP, SQL)</td></tr>
+<tr><td>Annotation</td><td>Key-value <strong>được index</strong>, dùng trong filter expression và group (ví dụ <code>customer_tier</code>)</td></tr>
+<tr><td>Metadata</td><td>Dữ liệu bổ sung <strong>không index</strong>, không lọc được</td></tr>
+<tr><td>Sampling rule</td><td>Reservoir (số request/giây luôn lấy) + fixed rate (% phần còn lại); mặc định: request đầu tiên mỗi giây + 5% số còn lại</td></tr>
+<tr><td>Group</td><td>Tập trace theo filter expression; có metric và trace map riêng</td></tr>
+<tr><td>X-Ray Insights</td><td>Phát hiện bất thường tỉ lệ lỗi/fault, gửi notification qua EventBridge</td></tr></tbody></table></div>
+<pre><code class="language-text">Filter expression ví dụ:
+service("orders") AND responsetime &gt; 2
+annotation.customer_tier = "gold" AND fault = true
+http.status = 429</code></pre>
+<h3>Trace map</h3>
+<p>X-Ray service map và CloudWatch ServiceLens map đã hợp nhất thành <strong>X-Ray trace map</strong> trong CloudWatch console: node màu đỏ (5xx fault), vàng (4xx error), tím (429 throttle). Hỗ trợ trace qua SQS → Lambda (trace linking) và cross-account khi dùng cross-account observability.</p>
+<h3>Bật tracing theo dịch vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Cách bật</th></tr></thead><tbody><tr><td>Lambda</td><td>Active tracing (<code>Tracing: Active</code>), role có quyền X-Ray; instrument SDK để thấy subsegment downstream</td></tr>
+<tr><td>API Gateway</td><td>Bật X-Ray tracing trên stage</td></tr>
+<tr><td>ECS/EKS</td><td>Sidecar/DaemonSet collector (ADOT collector hoặc CloudWatch agent nhận OTLP); task role có quyền ghi trace</td></tr>
+<tr><td>EC2</td><td>CloudWatch agent/ADOT collector + instrument ứng dụng</td></tr>
+<tr><td>Step Functions, SNS, SQS, ALB</td><td>Truyền/ghi trace header; Step Functions bật tracing trên state machine</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="OpenTelemetry, ADOT &amp; Application Signals">
+<summary><span class="t-title">OpenTelemetry, ADOT &amp; Application Signals</span></summary>
+<div class="body">
+<h3>Hướng đi hiện tại của instrumentation</h3>
+<ul><li>X-Ray SDK và X-Ray daemon vào <strong>maintenance mode từ 25/02/2026</strong> (chỉ sửa lỗi bảo mật), kết thúc hỗ trợ 25/02/2027. Dịch vụ X-Ray vẫn hoạt động.</li>
+<li>Khuyến nghị: OpenTelemetry SDK hoặc <strong>AWS Distro for OpenTelemetry (ADOT)</strong>; span OTel được chuyển thành segment X-Ray, trải nghiệm console giữ nguyên.</li>
+<li>Một bộ instrument OTel cho cả trace + metric, gửi tới X-Ray, CloudWatch, Amazon Managed Service for Prometheus hoặc backend khác.</li></ul>
+<pre class="flow-diagram"><code class="language-text">App (OTel SDK / ADOT auto-instrumentation)
+   │ OTLP
+   ▼
+Collector (ADOT collector hoặc CloudWatch agent)
+   ├── traces  → X-Ray / CloudWatch (Transaction Search)
+   ├── metrics → CloudWatch / Amazon Managed Service for Prometheus
+   └── logs    → CloudWatch Logs</code></pre>
+<h3>Application Signals</h3>
+<ul><li>Tự động instrument (EKS, ECS, EC2, Lambda) để thu thập metric chuẩn: latency, request volume, fault, error theo service/operation.</li>
+<li>Service map và dashboard theo service, liên kết tới trace và log liên quan.</li>
+<li><strong>SLO</strong>: định nghĩa mục tiêu (ví dụ 99.9% request &lt; 300 ms trong 28 ngày), theo dõi error budget, tạo alarm khi burn rate cao.</li>
+<li><strong>Transaction Search</strong>: thu toàn bộ span vào CloudWatch Logs để tìm kiếm theo thuộc tính nghiệp vụ.</li></ul>
+<h3>Các "Insights" khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Thu thập</th><th scope="col">Cách bật</th></tr></thead><tbody><tr><td>Container Insights</td><td>CPU/memory/network/disk theo cluster, service, task, pod; enhanced observability cho EKS/ECS</td><td>ECS: bật ở cluster/account setting; EKS: add-on CloudWatch Observability</td></tr>
+<tr><td>Lambda Insights</td><td>Metric hệ thống của function (memory, CPU time, cold start)</td><td>Thêm Lambda Insights extension layer + quyền</td></tr>
+<tr><td>Contributor Insights</td><td>Top-N từ log</td><td>Rule trên log group</td></tr>
+<tr><td>Internet Monitor</td><td>Độ khả dụng/hiệu năng Internet giữa người dùng và ứng dụng</td><td>Tạo monitor cho VPC/CloudFront</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Synthetics &amp; RUM: giám sát từ góc nhìn người dùng">
+<summary><span class="t-title">Synthetics &amp; RUM: giám sát từ góc nhìn người dùng</span></summary>
+<div class="body">
+<h3>CloudWatch Synthetics canary</h3>
+<ul><li>Script (Node.js/Python, có blueprint: heartbeat, API canary, broken link checker, visual monitoring, GUI workflow) chạy theo lịch.</li>
+<li>Kết quả: metric SuccessPercent, Duration; screenshot, HAR, log lưu S3; có thể bật X-Ray tracing.</li>
+<li>Chạy trong VPC để kiểm tra endpoint nội bộ.</li>
+<li>Canary chạy cả khi chưa có traffic thật → phát hiện sự cố trước người dùng; dùng làm smoke test sau deploy và làm health signal cho Route 53/rollback.</li></ul>
+<h3>CloudWatch RUM</h3>
+<p>Snippet JavaScript trên web app thu thập page load, lỗi JS, HTTP error, Core Web Vitals từ người dùng thật; phân tích theo trình duyệt, thiết bị, vị trí; liên kết trace X-Ray tới backend.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Synthetics</th><th scope="col">RUM</th></tr></thead><tbody><tr><td>Nguồn dữ liệu</td><td>Traffic giả lập theo lịch</td><td>Người dùng thật</td></tr>
+<tr><td>Phát hiện khi không có traffic</td><td>Có</td><td>Không</td></tr>
+<tr><td>Phản ánh trải nghiệm thật đa dạng</td><td>Hạn chế</td><td>Có</td></tr></tbody></table></div>
+<h3>Feature flag &amp; thử nghiệm</h3>
+<p>CloudWatch Evidently đã ngừng (10/2025); dùng AppConfig feature flag kết hợp metric CloudWatch.</p>
+</div>
+</details>
+<details class="topic" data-track="Prometheus, Grafana &amp; phân tích log quy mô lớn">
+<summary><span class="t-title">Prometheus, Grafana &amp; phân tích log quy mô lớn</span></summary>
+<div class="body">
+<h3>Amazon Managed Service for Prometheus (AMP)</h3>
+<ul><li>Workspace tương thích Prometheus; nhận metric qua <strong>remote write</strong> (từ Prometheus server, ADOT collector, hoặc scraper managed không agent cho EKS).</li>
+<li>Truy vấn PromQL; <strong>rule group</strong> (recording/alerting) + <strong>alert manager</strong> gửi cảnh báo tới SNS.</li>
+<li>Xác thực bằng IAM (SigV4); phù hợp khi đã chuẩn hóa trên Prometheus/Kubernetes.</li></ul>
+<h3>Amazon Managed Grafana</h3>
+<ul><li>Workspace Grafana managed; data source: CloudWatch, AMP, X-Ray, OpenSearch, Athena, Timestream và nguồn bên thứ ba.</li>
+<li>Xác thực người dùng qua IAM Identity Center hoặc SAML; phân quyền Admin/Editor/Viewer.</li>
+<li>Dashboard tập trung nhiều account (dùng role cross-account hoặc dữ liệu từ monitoring account).</li></ul>
+<h3>Chọn nền tảng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>Metric/log AWS native, alarm, dashboard</td><td>CloudWatch</td></tr>
+<tr><td>Kubernetes đã dùng Prometheus/PromQL</td><td>AMP + Managed Grafana</td></tr>
+<tr><td>Full-text search, phân tích log phức tạp</td><td>Amazon OpenSearch Service (nhận log qua Firehose/subscription filter hoặc OpenSearch Ingestion)</td></tr>
+<tr><td>Phân tích log lưu S3 theo SQL, chi phí thấp</td><td>Athena (CloudTrail, ALB, VPC Flow Logs)</td></tr>
+<tr><td>Distributed tracing</td><td>X-Ray / Application Signals với OpenTelemetry</td></tr></tbody></table></div>
+<h3>Phát hiện bất thường &amp; AIOps</h3>
+<p>DevOps Guru ngừng nhận khách hàng mới từ 29/10/2026 (hết hỗ trợ 30/09/2027); AWS khuyến nghị CloudWatch anomaly detection cho cảnh báo bất thường và các công cụ điều tra AI của AWS cho phân tích sự cố. Không chọn DevOps Guru cho thiết kế mới.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Cần lọc trace theo ID khách hàng VIP</td><td>Ghi <strong>annotation</strong> <code>customer_id</code>, dùng filter expression/group</td><td>Metadata không được index nên không lọc được</td></tr>
+<tr><td>Chi phí X-Ray quá cao do lưu lượng lớn</td><td>Điều chỉnh sampling rule (reservoir, rate thấp hơn cho endpoint ồn)</td><td>Tắt tracing làm mất khả năng điều tra</td></tr>
+<tr><td>Instrument ứng dụng mới để gửi trace X-Ray</td><td>OpenTelemetry/ADOT</td><td>X-Ray SDK/daemon đã maintenance mode từ 02/2026</td></tr>
+<tr><td>Lambda chậm không rõ ở bước nào (DynamoDB hay API ngoài)</td><td>Active tracing + instrument SDK để có subsegment</td><td>Chỉ xem duration trong log không biết bước nào chậm</td></tr>
+<tr><td>Phát hiện endpoint đăng nhập lỗi lúc 3 giờ sáng khi chưa có người dùng</td><td>CloudWatch Synthetics canary + alarm</td><td>RUM cần người dùng thật</td></tr>
+<tr><td>Đo trải nghiệm tải trang thực tế theo quốc gia, trình duyệt</td><td>CloudWatch RUM</td><td>Synthetics chỉ từ vị trí chạy canary</td></tr>
+<tr><td>Theo dõi SLO 99.9% và error budget cho microservice</td><td>CloudWatch Application Signals SLO</td><td>Alarm tĩnh không tính error budget</td></tr>
+<tr><td>EKS đã dùng Prometheus exporter, muốn bỏ tự vận hành Prometheus/Grafana</td><td>Amazon Managed Service for Prometheus + Managed Grafana</td><td>Chuyển hết sang CloudWatch phải viết lại query/dashboard</td></tr>
+<tr><td>Thiếu metric memory theo task/pod của ECS/EKS</td><td>Container Insights</td><td>Metric mặc định của ECS service chỉ ở mức service</td></tr>
+<tr><td>Đề gợi ý DevOps Guru cho hệ thống mới</td><td>CloudWatch anomaly detection + alarm</td><td>DevOps Guru không nhận khách hàng mới từ 10/2026</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-observability" class="exam-tips"><h3 id="exam-tips-observability">Tóm tắt</h3><div class="body">
+<ul><li>X-Ray: annotation (index, lọc được) vs metadata; sampling mặc định 1 req/giây + 5%; trace map (gộp ServiceLens).</li>
+<li>Instrument mới bằng OpenTelemetry/ADOT; X-Ray SDK/daemon maintenance từ 02/2026.</li>
+<li>Application Signals: metric chuẩn + SLO; Container/Lambda Insights cho metric tài nguyên.</li>
+<li>Synthetics (giả lập, chủ động) vs RUM (người dùng thật).</li>
+<li>Prometheus/Grafana managed cho hệ sinh thái Kubernetes; OpenSearch cho log search.</li></ul>
+</div></aside>

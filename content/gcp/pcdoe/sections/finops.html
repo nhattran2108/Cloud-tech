@@ -1,0 +1,99 @@
+<details class="topic" data-track="Thông tin hiệu năng &amp; Active Assist">
+<summary><span class="t-title">Thông tin hiệu năng &amp; Active Assist</span></summary>
+<div class="body">
+<h3>Application và agent performance monitoring</h3>
+<ul><li>Bộ công cụ APM: Cloud Trace (latency theo request/span), Cloud Profiler (hàm tốn tài nguyên), Error Reporting, metric của Cloud Monitoring, Application Monitoring theo ứng dụng App Hub.</li>
+<li>Với agent: latency từng bước, token, tỉ lệ lỗi model/tool, mức dùng Provisioned Throughput.</li>
+<li>Số liệu utilization (CPU, memory thực dùng so với request/limit) là đầu vào cho rightsizing.</li></ul>
+<h3>Active Assist: recommender &amp; insight</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Recommender</th><th scope="col">Nhóm</th><th scope="col">Hành động</th></tr></thead><tbody><tr><td>VM machine type (rightsizing)</td><td>Performance / cost</td><td>Đổi machine type theo mức dùng thực tế</td></tr>
+<tr><td>Idle VM, idle persistent disk, idle IP address</td><td>Cost</td><td>Dừng/xóa VM, snapshot rồi xóa disk, giải phóng IP tĩnh</td></tr>
+<tr><td>Resource-based / spend-based CUD recommender</td><td>Cost</td><td>Mua commitment phù hợp mức dùng ổn định</td></tr>
+<tr><td>Idle GKE cluster</td><td>Cost</td><td>Xóa cluster không dùng</td></tr>
+<tr><td>Cloud Run CPU allocation</td><td>Cost</td><td>Đổi mô hình billing phù hợp traffic</td></tr>
+<tr><td>IAM recommender</td><td>Security</td><td>Gỡ quyền dư</td></tr>
+<tr><td>Unattended project</td><td>Security / manageability</td><td>Thu hồi hoặc xóa project bỏ hoang</td></tr></tbody></table></div>
+<ul><li>Xem tập trung ở FinOps hub (billing admin) và trang Optimization của Cloud Hub; truy cập bằng Recommender API, export sang BigQuery để báo cáo/tự động hóa.</li>
+<li>Recommendation có trạng thái (active, claimed, succeeded, dismissed) → tích hợp quy trình ticket để theo dõi.</li>
+<li>Gemini Cloud Assist có thể tóm tắt chi phí và gợi ý tối ưu.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Mô hình giá: CUD, SUD, Spot VM, network tier">
+<summary><span class="t-title">Mô hình giá: CUD, SUD, Spot VM, network tier</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Resource-based CUD</td><td>Cam kết vCPU/memory/GPU... 1 hoặc 3 năm theo region; tới 55% (tới 70% cho memory-optimized); không hủy được; chia sẻ trong billing account tùy cấu hình</td><td>Workload ổn định, biết rõ machine family/region</td></tr>
+<tr><td>Compute flexible CUD (spend-based)</td><td>Cam kết chi tiêu theo giờ ở cấp billing account, áp qua project/region; bao gồm Compute Engine, GKE (Standard/Autopilot), Cloud Run</td><td>Chi tiêu ổn định nhưng hình dạng workload thay đổi</td></tr>
+<tr><td>Sustained use discount</td><td>Tự động khi chạy phần lớn tháng: tới 30% (N1, M1, M2), tới 20% (N2, N2D, C2); <strong>không áp cho E2</strong> và nhiều series mới; không cộng với phần đã có CUD</td><td>Không cần làm gì; đừng chọn làm "chiến lược" trong đề</td></tr>
+<tr><td>Spot VM</td><td>Giảm tới 91%; có thể bị thu hồi bất kỳ lúc nào (shutdown best-effort tối đa 30 giây); không SLA, không live migration; STOP hoặc DELETE khi bị preempt</td><td>Batch, CI runner, xử lý chịu lỗi, stateless có checkpoint</td></tr>
+<tr><td>Network Service Tiers</td><td>Premium (mặc định, backbone Google, global LB, SLA VM 99,99%) vs Standard (đi Internet công cộng, chỉ regional, rẻ hơn)</td><td>Standard cho workload một region, không nhạy latency, tối ưu chi phí</td></tr></tbody></table></div>
+<ul><li>Thứ tự áp dụng: resource-based CUD → flexible CUD → giá on-demand (kèm SUD nếu đủ điều kiện).</li>
+<li>Flexible CUD không áp cho Spot/preemptible.</li>
+<li>Reservation đảm bảo capacity nhưng tính phí dù không dùng → kết hợp CUD để giảm giá.</li></ul>
+<pre><code class="language-bash"># MIG dùng Spot VM cho worker batch
+gcloud compute instance-templates create batch-spot \
+  --machine-type=e2-standard-4 --provisioning-model=SPOT \
+  --instance-termination-action=DELETE
+
+# GKE node pool Spot
+gcloud container node-pools create spot-pool --cluster=prod-gke --region=us-central1 \
+  --spot --enable-autoscaling --min-nodes=0 --max-nodes=20</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Budget, billing export &amp; cost allocation">
+<summary><span class="t-title">Budget, billing export &amp; cost allocation</span></summary>
+<div class="body">
+<h3>Budget</h3>
+<ul><li>Budget kiểu alert <strong>không tự chặn chi tiêu</strong>; ngưỡng mặc định 50%, 90%, 100% theo chi phí thực tế; có thể đặt ngưỡng theo <strong>forecast</strong>.</li>
+<li>Phạm vi: cả billing account, folder/project, dịch vụ, label.</li>
+<li>Thông báo: email cho billing admin/user, notification channel của Cloud Monitoring, <strong>Pub/Sub</strong> cho tự động hóa (ví dụ function tắt resource hoặc gỡ billing khỏi project sandbox).</li></ul>
+<pre class="flow-diagram"><code class="language-text">Budget (project sandbox, 500 USD, ngưỡng 100%)
+   → Pub/Sub topic budget-alerts
+   → Cloud Run function: nếu costAmount &gt;= budgetAmount
+        → scale về 0 / dừng VM / gỡ billing account của project sandbox
+   (cảnh báo: gỡ billing có thể làm dừng và mất resource — chỉ cho môi trường không quan trọng)</code></pre>
+<h3>Billing export &amp; phân bổ chi phí</h3>
+<ul><li>Cloud Billing export sang BigQuery (standard usage cost, detailed usage cost, pricing) → báo cáo, Looker Studio, phát hiện bất thường.</li>
+<li><strong>Label</strong> (team, env, app, cost-center) bắt buộc qua IaC/policy → chargeback/showback; GKE cost allocation chia chi phí theo namespace/label.</li>
+<li>Project theo team/môi trường tự nhiên tách chi phí.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tối ưu chi phí theo workload, observability &amp; AI">
+<summary><span class="t-title">Tối ưu chi phí theo workload, observability &amp; AI</span></summary>
+<div class="body">
+<h3>Theo nền tảng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Đòn bẩy</th></tr></thead><tbody><tr><td>GKE</td><td>Rightsizing request theo VPA recommendation; Autopilot (trả theo request của Pod, không trả node rỗng); cluster autoscaler profile <code>optimize-utilization</code>; Spot node pool/ComputeClass; scale dev về 0 ngoài giờ; GKE cost allocation</td></tr>
+<tr><td>Cloud Run</td><td>Request-based billing cho traffic thất thường; instance-based cho traffic đều hoặc xử lý nền; tăng concurrency để ít instance hơn; min instances chỉ khi cần; max instances làm trần chi phí; flexible CUD</td></tr>
+<tr><td>Compute Engine</td><td>Rightsizing, custom machine type, xóa VM/disk/IP idle, instance schedule tắt VM dev ngoài giờ, MIG autoscaling, Spot cho batch, CUD cho nền ổn định</td></tr>
+<tr><td>Mạng</td><td>Đặt resource cùng region (giảm egress), Standard Tier khi phù hợp, Cloud CDN giảm egress từ origin</td></tr>
+<tr><td>Lưu trữ</td><td>Lifecycle Cloud Storage (Nearline/Coldline/Archive), cleanup policy Artifact Registry</td></tr></tbody></table></div>
+<h3>Chi phí observability</h3>
+<ul><li>Logging: exclusion filter, sampling, chỉ bật Data Access log cần thiết, retention hợp lý, tránh route trùng.</li>
+<li>Monitoring: hạn chế custom metric và label cardinality cao; tần suất ghi hợp lý; Prometheus scrape interval vừa đủ.</li>
+<li>Trace: sampling; VPC Flow Logs: giảm sampling rate/tăng aggregation interval.</li></ul>
+<h3>Chi phí AI: Provisioned Throughput &amp; token</h3>
+<ul><li><strong>Provisioned Throughput</strong>: chi phí cố định theo kỳ cho throughput đặt trước → dễ dự báo; kiểm soát overage bằng header (<code>dedicated</code> chặn spillover tính tiền thêm). Phù hợp tải ổn định, lớn; tải thấp/thất thường dùng pay-as-you-go.</li>
+<li><strong>Tối ưu token</strong>: chọn model nhỏ hơn cho tác vụ đơn giản (Flash/Flash-Lite), rút gọn prompt và lịch sử hội thoại, giới hạn số token đầu ra, context caching cho nội dung lặp lại, batch cho xử lý không cần real-time, đếm token trước khi gửi, chặn vòng lặp tool call vô hạn của agent.</li>
+<li>Theo dõi token theo agent/team bằng metric và label để phân bổ chi phí.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Fleet VM chạy 24/7 ổn định 3 năm, cùng machine family và region</td><td>Resource-based CUD 3 năm</td><td>SUD tự động nhưng thấp hơn và không áp cho E2</td></tr>
+<tr><td>Chi tiêu compute ổn định nhưng chuyển dần từ VM sang GKE Autopilot và Cloud Run</td><td>Compute flexible CUD (spend-based)</td><td>Resource-based CUD gắn region/resource, không theo kịp thay đổi</td></tr>
+<tr><td>Job xử lý ảnh hàng đêm chịu được gián đoạn, muốn rẻ nhất</td><td>Spot VM (MIG hoặc GKE Spot node pool) + checkpoint</td><td>Spot không có SLA — không dùng cho DB chính</td></tr>
+<tr><td>Muốn dừng chi tiêu project sandbox khi vượt budget</td><td>Budget → Pub/Sub → function tự động tắt resource/gỡ billing</td><td>Budget alert một mình không chặn chi tiêu</td></tr>
+<tr><td>Tìm VM quá cỡ và disk không gắn trên toàn tổ chức</td><td>Recommender (machine type, idle disk), export BigQuery</td><td>Tự viết script quét metric là làm lại tính năng có sẵn</td></tr>
+<tr><td>GKE Standard: node dùng 25% nhưng Pod pending thì thêm node</td><td>Rightsizing request (VPA recommendation), profile optimize-utilization, hoặc chuyển Autopilot</td><td>Cluster autoscaler dựa trên request; request phóng đại gây lãng phí</td></tr>
+<tr><td>Cloud Run có traffic đều, xử lý nền giữa các request</td><td>Instance-based billing (<code>--no-cpu-throttling</code>) + min instances</td><td>Request-based billing hạn chế CPU ngoài request</td></tr>
+<tr><td>Ứng dụng một region, người dùng cùng khu vực, cần giảm chi phí egress</td><td>Standard network tier</td><td>Global external Application LB cần Premium Tier</td></tr>
+<tr><td>Hóa đơn Gemini tăng do agent gửi toàn bộ lịch sử mỗi lượt</td><td>Rút gọn/tóm tắt context, context caching, model nhỏ hơn, giới hạn output</td><td>Mua thêm Provisioned Throughput không giảm số token tiêu thụ</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-finops" class="exam-tips"><h3 id="exam-tips-finops">Tóm tắt</h3><div class="body">
+<ul><li>Active Assist: recommender (rightsizing, idle, CUD, IAM...) và insight; FinOps hub; export BigQuery.</li>
+<li>Resource-based CUD (tới 55%/70%, không hủy) vs flexible CUD (spend, áp GKE/Cloud Run); SUD tự động tới 30%, không cho E2; Spot tới 91%, không SLA.</li>
+<li>Budget không chặn chi tiêu — Pub/Sub để tự động hóa; billing export BigQuery + label để phân bổ.</li>
+<li>GKE: rightsizing, Autopilot, Spot, optimize-utilization; Cloud Run: request vs instance billing, concurrency, min/max instances.</li>
+<li>Observability cost: exclusion, sampling, cardinality; AI cost: Provisioned Throughput cho tải ổn định, giảm token.</li></ul>
+</div></aside>

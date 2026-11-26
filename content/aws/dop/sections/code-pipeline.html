@@ -1,0 +1,262 @@
+<details class="topic" data-track="CodePipeline: stage, action, artifact &amp; V2 features">
+<summary><span class="t-title">CodePipeline: stage, action, artifact &amp; V2 features</span></summary>
+<div class="body">
+<h3>Mô hình hoạt động</h3>
+<p>CodePipeline điều phối release: chia thành <strong>stage</strong>, mỗi stage có nhiều <strong>action</strong>. Action trao đổi dữ liệu qua <strong>artifact</strong> (file zip) lưu trong <strong>artifact store</strong> là S3 bucket. Mỗi Region có action phải có artifact store riêng tại Region đó.</p>
+<pre class="flow-diagram"><code class="language-text">Pipeline
+├── Stage Source   → action: GitHub (CodeConnections) → SourceArtifact
+├── Stage Build    → action: CodeBuild (input SourceArtifact) → BuildArtifact
+├── Stage Staging  → CloudFormation deploy → Test (CodeBuild) → Manual approval
+└── Stage Prod     → CodeDeploy / ECS / CloudFormation (cross-account)</code></pre>
+<ul><li>Action category: Source, Build, Test, Deploy, Approval, Invoke (Lambda, Step Functions), Compute (Commands action).</li>
+<li><code>runOrder</code>: action cùng runOrder chạy song song; số lớn hơn chạy sau.</li>
+<li>Một stage chỉ xử lý một execution tại một thời điểm; stage lỗi sẽ dừng pipeline (trừ khi cấu hình retry/rollback).</li>
+<li>Action variables: action xuất biến qua <code>namespace</code>, action sau tham chiếu <code>#{BuildVariables.IMAGE_TAG}</code>. CodeBuild xuất biến bằng <code>env/exported-variables</code>.</li></ul>
+<h3>Source &amp; phát hiện thay đổi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Source</th><th scope="col">Cơ chế kích hoạt khuyến nghị</th></tr></thead><tbody><tr><td>GitHub, GitHub Enterprise, GitLab, Bitbucket</td><td>CodeConnections (tên cũ CodeStar Connections) + webhook do connection quản lý</td></tr>
+<tr><td>CodeCommit</td><td>EventBridge rule trên event của repository</td></tr>
+<tr><td>S3</td><td>EventBridge (S3 event qua CloudTrail data event hoặc EventBridge notification); bucket phải bật versioning</td></tr>
+<tr><td>ECR</td><td>EventBridge khi image được push với tag chỉ định</td></tr></tbody></table></div>
+<p>Polling là cơ chế cũ, không nên dùng cho pipeline mới. CodeCommit từng đóng với khách hàng mới (07/2024) nhưng đã trở lại General Availability từ 11/2025; đề thi vẫn có thể dùng CodeCommit làm source.</p>
+<h3>Pipeline type V1 vs V2</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">V1</th><th scope="col">V2</th></tr></thead><tbody><tr><td>Trigger filter theo Git tag, branch, file path, pull request</td><td>Không</td><td>Có</td></tr>
+<tr><td>Pipeline-level variables truyền lúc start</td><td>Không</td><td>Có</td></tr>
+<tr><td>Execution mode QUEUED / PARALLEL</td><td>Không (chỉ SUPERSEDED)</td><td>Có</td></tr>
+<tr><td>Stage conditions, stage rollback, auto retry stage</td><td>Không</td><td>Có</td></tr>
+<tr><td>Commands action, source revision override</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<h4>Execution mode</h4>
+<ul><li><strong>SUPERSEDED</strong> (mặc định): execution mới hơn có thể thay thế execution cũ đang chờ vào stage.</li>
+<li><strong>QUEUED</strong>: xử lý tuần tự theo thứ tự, không bỏ qua commit nào.</li>
+<li><strong>PARALLEL</strong>: các execution chạy độc lập, phù hợp nhánh feature; không dùng cho môi trường dùng chung.</li></ul>
+<h3>Stage conditions (V2)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Condition</th><th scope="col">Kết quả có thể chọn</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Entry (beforeEntry)</td><td>FAIL hoặc SKIP</td><td>Chặn vào stage Prod nếu CloudWatch alarm đang ALARM</td></tr>
+<tr><td>On Failure</td><td>ROLLBACK (hoặc retry stage/action)</td><td>Stage lỗi → tự rollback về execution thành công trước</td></tr>
+<tr><td>On Success</td><td>ROLLBACK hoặc FAIL</td><td>Sau deploy, nếu alarm báo lỗi trong thời gian chờ → rollback</td></tr></tbody></table></div>
+<p>Rule có sẵn: <code>CloudWatchAlarm</code>, <code>DeploymentWindow</code> (cron), <code>LambdaInvoke</code>, <code>VariableCheck</code>, Commands. Kết quả SKIP chỉ hỗ trợ rule LambdaInvoke và VariableCheck.</p>
+<h3>Manual approval</h3>
+<ul><li>Gửi thông báo qua SNS topic, kèm URL review tùy chọn.</li>
+<li>Không phản hồi trong 7 ngày → action Failed.</li>
+<li>Quyền approve: <code>codepipeline:PutApprovalResult</code> cho IAM principal phù hợp.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="CodeBuild: buildspec.yml &amp; build environment">
+<summary><span class="t-title">CodeBuild: buildspec.yml &amp; build environment</span></summary>
+<div class="body">
+<h3>Cách CodeBuild chạy</h3>
+<div class="flow"><div class="node">Trigger (CodePipeline / webhook / StartBuild API)</div>
+<div class="arrow">↓</div>
+<div class="node">Provision container build (managed image hoặc custom image)</div>
+<div class="arrow">↓</div>
+<div class="node">DOWNLOAD_SOURCE → INSTALL → PRE_BUILD → BUILD → POST_BUILD</div>
+<div class="arrow">↓</div>
+<div class="node">UPLOAD_ARTIFACTS → FINALIZING (log tới CloudWatch Logs / S3)</div></div>
+<p>Build chạy với <strong>service role</strong> của project. Thiếu quyền (ECR push, S3 artifact, ssm:GetParameters, KMS decrypt) là lỗi phổ biến.</p>
+<h3>buildspec.yml mẫu (build image và xuất biến)</h3>
+<pre><code class="language-yaml">version: 0.2
+env:
+  variables:
+    REPO_NAME: "web"
+  parameter-store:
+    API_URL: /app/prod/api-url
+  secrets-manager:
+    DB_PASS: prod/db:password
+  exported-variables:
+    - IMAGE_TAG
+phases:
+  install:
+    runtime-versions:
+      nodejs: 20
+  pre_build:
+    commands:
+      - aws ecr get-login-password | docker login --username AWS --password-stdin $ECR_URI
+      - export IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
+  build:
+    on-failure: ABORT
+    commands:
+      - npm ci &amp;&amp; npm test
+      - docker build -t $ECR_URI:$IMAGE_TAG .
+    finally:
+      - echo "luôn chạy kể cả khi commands lỗi"
+  post_build:
+    commands:
+      - docker push $ECR_URI:$IMAGE_TAG
+      - printf '[{"name":"web","imageUri":"%s"}]' $ECR_URI:$IMAGE_TAG &gt; imagedefinitions.json
+reports:
+  unit-tests:
+    files: ['**/*']
+    base-directory: reports
+    file-format: JUNITXML
+artifacts:
+  files:
+    - imagedefinitions.json
+cache:
+  paths:
+    - '/root/.npm/**/*'</code></pre>
+<h3>Điểm cần nhớ</h3>
+<ul><li>Tên mặc định <code>buildspec.yml</code> ở root source; có thể override bằng đường dẫn khác hoặc <code>buildspecOverride</code> khi StartBuild.</li>
+<li>Thứ tự ưu tiên biến môi trường: StartBuild override &gt; project &gt; buildspec.</li>
+<li>Không đặt secret trong <code>env/variables</code> (hiện plaintext); dùng <code>parameter-store</code> hoặc <code>secrets-manager</code>. Secret bị mask trong log chỉ khi giá trị in ra trùng khớp chính xác.</li>
+<li><code>on-failure</code>: ABORT, CONTINUE, RETRY, RETRY-<em>count</em>, RETRY-<em>regex</em>. <code>finally</code> chạy dù commands lỗi.</li>
+<li>Exported variables không thể export secret của Parameter Store/Secrets Manager hay biến bắt đầu bằng <code>AWS_</code>.</li>
+<li>Build Docker image cần bật <strong>privileged mode</strong> trên project.</li>
+<li><code>secondary-artifacts</code> + secondary sources cho build nhiều input/output.</li></ul>
+<h3>Environment &amp; tối ưu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>On-demand EC2 compute</td><td>Mặc định, linh hoạt</td></tr>
+<tr><td>Lambda compute</td><td>Build nhẹ, khởi động nhanh; không hỗ trợ privileged/Docker build, không dùng on-failure</td></tr>
+<tr><td>Reserved capacity fleet</td><td>Cần máy luôn sẵn, giảm thời gian chờ, build lớn</td></tr>
+<tr><td>VPC config</td><td>Truy cập RDS/private resource; cần NAT hoặc VPC endpoint để ra Internet/AWS API</td></tr>
+<tr><td>Cache S3</td><td>Dùng chung giữa các host build</td></tr>
+<tr><td>Local cache (source, Docker layer, custom)</td><td>Tăng tốc build liên tiếp trên cùng host</td></tr>
+<tr><td>Batch build (build-list, build-matrix, build-graph, build-fanout)</td><td>Chạy nhiều build song song / theo phụ thuộc trong một lần</td></tr></tbody></table></div>
+<p>Test report: report group nhận JUnit, NUnit, TestNG, Cucumber, Visual Studio TRX; coverage report nhận JaCoCo, Cobertura, Clover, SimpleCov.</p>
+<p>Webhook (GitHub/GitLab/Bitbucket) có filter group theo event (PUSH, PULL_REQUEST_CREATED...), branch, file path, actor. CodeBuild cũng có thể làm self-hosted runner cho GitHub Actions.</p>
+</div>
+</details>
+<details class="topic" data-track="CodeDeploy: thành phần &amp; appspec.yml">
+<summary><span class="t-title">CodeDeploy: thành phần &amp; appspec.yml</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Application</td><td>Container logic, gắn compute platform: EC2/On-Premises, ECS hoặc Lambda</td></tr>
+<tr><td>Deployment group</td><td>Tập target (tag EC2, ASG, ECS service, Lambda function) + deployment config + rollback + alarm + trigger</td></tr>
+<tr><td>Deployment configuration</td><td>Tốc độ/tỉ lệ triển khai (OneAtATime, HalfAtATime, Canary, Linear...)</td></tr>
+<tr><td>Revision</td><td>Bundle (S3 hoặc GitHub) chứa code + appspec</td></tr>
+<tr><td>CodeDeploy agent</td><td>Bắt buộc trên EC2/on-premises; cài qua Systems Manager (Distributor/State Manager) là cách khuyến nghị</td></tr>
+<tr><td>Service role</td><td>Cho CodeDeploy thao tác ASG, ELB, ECS; EC2 cần instance profile đọc được bucket revision</td></tr></tbody></table></div>
+<h3>appspec.yml cho EC2/On-Premises</h3>
+<pre><code class="language-yaml">version: 0.0
+os: linux
+files:
+  - source: /app
+    destination: /var/www/app
+file_exists_behavior: OVERWRITE   # DISALLOW (mặc định) | OVERWRITE | RETAIN
+permissions:
+  - object: /var/www/app
+    owner: nginx
+hooks:
+  ApplicationStop:
+    - location: scripts/stop.sh
+      timeout: 120
+  BeforeInstall:
+    - location: scripts/backup.sh
+  AfterInstall:
+    - location: scripts/config.sh
+      runas: root
+  ApplicationStart:
+    - location: scripts/start.sh
+  ValidateService:
+    - location: scripts/health.sh
+      timeout: 300</code></pre>
+<h3>Thứ tự hook EC2 in-place (có load balancer)</h3>
+<div class="flow"><div class="node">BeforeBlockTraffic → <em>BlockTraffic</em> → AfterBlockTraffic</div>
+<div class="arrow">↓</div>
+<div class="node">ApplicationStop → <em>DownloadBundle</em> → BeforeInstall → <em>Install</em> → AfterInstall</div>
+<div class="arrow">↓</div>
+<div class="node">ApplicationStart → ValidateService</div>
+<div class="arrow">↓</div>
+<div class="node">BeforeAllowTraffic → <em>AllowTraffic</em> → AfterAllowTraffic</div></div>
+<ul><li>Sự kiện in nghiêng do agent thực hiện, không chạy script được (Start, DownloadBundle, Install, BlockTraffic, AllowTraffic, End).</li>
+<li>Sáu hook liên quan traffic chỉ xuất hiện khi deployment group có ELB.</li>
+<li><strong>ApplicationStop dùng appspec và script của revision thành công trước đó</strong>; lần deploy đầu tiên không chạy ApplicationStop. Script stop lỗi → có thể bật tùy chọn bỏ qua lỗi ApplicationStop.</li>
+<li>Timeout mặc định mỗi script 3600 giây, tổng mỗi lifecycle event tối đa 3600 giây.</li>
+<li>Biến môi trường trong script: <code>DEPLOYMENT_GROUP_NAME</code>, <code>DEPLOYMENT_ID</code>, <code>LIFECYCLE_EVENT</code>, <code>APPLICATION_NAME</code>.</li></ul>
+<h3>Blue/green EC2</h3>
+<p>Replacement instances chạy: ApplicationStop → ... → ValidateService → BeforeAllowTraffic → AllowTraffic → AfterAllowTraffic. Original instances chạy: BeforeBlockTraffic → BlockTraffic → AfterBlockTraffic, sau đó bị terminate sau thời gian chờ cấu hình (hoặc giữ lại).</p>
+<h3>appspec cho ECS và Lambda</h3>
+<pre><code class="language-yaml"># ECS (CodeDeploy blue/green)
+version: 0.0
+Resources:
+  - TargetService:
+      Type: AWS::ECS::Service
+      Properties:
+        TaskDefinition: "arn:aws:ecs:...:task-definition/web:12"
+        LoadBalancerInfo:
+          ContainerName: "web"
+          ContainerPort: 80
+Hooks:
+  - BeforeInstall: "HookFnName"
+  - AfterInstall: "HookFnName"
+  - AfterAllowTestTraffic: "RunSmokeTests"
+  - BeforeAllowTraffic: "HookFnName"
+  - AfterAllowTraffic: "HookFnName"
+---
+# Lambda
+version: 0.0
+Resources:
+  - myFn:
+      Type: AWS::Lambda::Function
+      Properties:
+        Name: myFn
+        Alias: live
+        CurrentVersion: "5"
+        TargetVersion: "6"
+Hooks:
+  - BeforeAllowTraffic: "PreTrafficCheck"
+  - AfterAllowTraffic: "PostTrafficCheck"</code></pre>
+<p>Hook của ECS/Lambda là Lambda function; function phải gọi <code>PutLifecycleEventHookExecutionStatus</code> trả Succeeded/Failed. Không phản hồi trong 1 giờ → deployment thất bại.</p>
+</div>
+</details>
+<details class="topic" data-track="Pipeline cross-account &amp; cross-Region">
+<summary><span class="t-title">Pipeline cross-account &amp; cross-Region</span></summary>
+<div class="body">
+<h3>Kiến trúc chuẩn</h3>
+<pre class="flow-diagram"><code class="language-text">Tooling account (pipeline)
+├── Artifact bucket S3 (SSE-KMS, customer managed key)
+│     ├── Bucket policy: cho phép role của account Dev/Prod đọc/ghi
+│     └── Key policy: cho phép role của account Dev/Prod Decrypt/GenerateDataKey
+├── Pipeline service role → sts:AssumeRole vào role ở account đích
+└── Stage Deploy (roleArn = arn:aws:iam::PROD:role/CrossAccountPipelineRole)
+
+Prod account
+├── CrossAccountPipelineRole (trust: Tooling account)
+│     └── quyền: cloudformation:*, iam:PassRole cho CFN execution role, S3/KMS artifact
+└── CloudFormationExecutionRole (CFN dùng để tạo resource)</code></pre>
+<h3>Checklist bắt buộc</h3>
+<ul><li>Artifact bucket phải mã hóa bằng <strong>customer managed KMS key</strong>; key mặc định <code>aws/s3</code> không chia sẻ cross-account được.</li>
+<li>Key policy cấp quyền cho principal ở account đích; bucket policy cấp quyền S3.</li>
+<li>Pipeline service role có quyền <code>sts:AssumeRole</code> vào role ở account đích; action khai báo <code>roleArn</code>.</li>
+<li>CloudFormation action dùng thêm <code>RoleArn</code> (execution role) ở account đích, cần <code>iam:PassRole</code>.</li>
+<li>CodeDeploy cross-account: instance profile ở account đích phải đọc được artifact bucket + KMS key của tooling account.</li></ul>
+<h3>Cross-Region</h3>
+<ul><li>Mỗi Region có action cần một artifact store (S3 bucket) tại Region đó; khai báo <code>artifactStores</code> theo Region và thuộc tính <code>region</code> trên action.</li>
+<li>CodePipeline tự sao chép artifact sang bucket Region đích.</li>
+<li>Thay thế: dùng CloudFormation StackSets action để deploy nhiều account/Region trong một action.</li></ul>
+<h3>Mô hình đa môi trường</h3>
+<div class="flow flow-h"><span class="node">Source</span>
+<span class="arrow">→</span>
+<span class="node">Build + unit test</span>
+<span class="arrow">→</span>
+<span class="node">Deploy Dev account</span>
+<span class="arrow">→</span>
+<span class="node">Integration test</span>
+<span class="arrow">→</span>
+<span class="node">Manual approval</span>
+<span class="arrow">→</span>
+<span class="node">Deploy Prod account (wave Region 1 → Region 2)</span></div>
+<p>Build một lần, promote cùng một artifact qua các môi trường; cấu hình theo môi trường lấy từ parameter file, Parameter Store hoặc AppConfig.</p>
+<h3>Thông báo &amp; giám sát pipeline</h3>
+<ul><li>Event CodePipeline/CodeBuild/CodeDeploy đi vào EventBridge (state change: STARTED, SUCCEEDED, FAILED) → SNS, Lambda, chat.</li>
+<li>Notification rules (AWS CodeStar Notifications) gửi tới SNS hoặc Amazon Q Developer in chat applications.</li>
+<li>CodeDeploy trigger (SNS) theo deployment/instance event; CloudTrail ghi API call như <code>PutApprovalResult</code>, <code>StartPipelineExecution</code>.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Pipeline ở tooling account deploy sang Prod account báo AccessDenied khi đọc artifact</td><td>Mã hóa artifact bucket bằng customer managed KMS key, cấp key policy + bucket policy cho role Prod</td><td>Key <code>aws/s3</code> không dùng cross-account được. Bẫy: chỉ sửa bucket policy mà quên KMS</td></tr>
+<tr><td>Chỉ chạy pipeline khi push Git tag <code>v*</code> hoặc khi thay đổi thư mục <code>services/api/</code></td><td>Pipeline V2 với trigger filter theo tag / file path</td><td>V1 không lọc được. Bẫy: viết Lambda lọc event thủ công</td></tr>
+<tr><td>Không được bỏ qua commit nào khi nhiều commit tới liên tiếp</td><td>Execution mode QUEUED</td><td>SUPERSEDED (mặc định) có thể bỏ qua execution đang chờ</td></tr>
+<tr><td>Chặn deploy Prod khi alarm sức khỏe Prod đang ALARM hoặc ngoài khung giờ cho phép</td><td>Stage entry condition với rule CloudWatchAlarm / DeploymentWindow</td><td>Không cần Lambda tự viết; manual approval không tự kiểm tra alarm</td></tr>
+<tr><td>Secret DB cần dùng trong CodeBuild mà không lộ trong console</td><td><code>env/secrets-manager</code> hoặc <code>parameter-store</code> (SecureString) trong buildspec</td><td><code>env/variables</code> hiện plaintext. Cần quyền service role và KMS decrypt</td></tr>
+<tr><td>Lần deploy CodeDeploy thứ hai thất bại ở ApplicationStop vì script cũ hỏng</td><td>Bỏ qua lỗi ApplicationStop (ignore application stop failures) rồi deploy revision sửa lỗi</td><td>ApplicationStop chạy script của revision thành công trước đó, nên sửa script trong revision mới không có tác dụng ngay</td></tr>
+<tr><td>CodeDeploy báo lỗi file đã tồn tại tại đích</td><td><code>file_exists_behavior: OVERWRITE</code> (hoặc RETAIN)</td><td>Mặc định DISALLOW làm deployment fail</td></tr>
+<tr><td>Build Docker image trong CodeBuild báo không kết nối được Docker daemon</td><td>Bật privileged mode cho project</td><td>Lambda compute không hỗ trợ Docker build</td></tr>
+<tr><td>Build cần truy cập RDS private nhưng sau khi gắn VPC thì không tải được package từ Internet</td><td>Đặt build ở private subnet có NAT Gateway (hoặc VPC endpoint cho AWS service)</td><td>CodeBuild trong VPC không có public IP; đặt public subnet không giải quyết</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-code-pipeline" class="exam-tips"><h3 id="exam-tips-code-pipeline">Tóm tắt</h3><div class="body">
+<ul><li>CodePipeline = stage/action/artifact; V2 thêm trigger filter, variables, QUEUED/PARALLEL, stage conditions, rollback, Commands action.</li>
+<li>buildspec: install → pre_build → build → post_build; secret qua parameter-store/secrets-manager; exported-variables để truyền sang action sau.</li>
+<li>appspec EC2: ApplicationStop → BeforeInstall → AfterInstall → ApplicationStart → ValidateService (+ Block/AllowTraffic khi có ELB). ECS/Lambda: hook là Lambda function.</li>
+<li>Cross-account: CMK cho artifact bucket + bucket/key policy + roleArn trên action + CFN execution role ở account đích.</li>
+<li>Cross-Region: artifact store mỗi Region, hoặc StackSets action.</li></ul>
+</div></aside>

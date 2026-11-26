@@ -1,0 +1,62 @@
+{
+  "code": "SAA-C03",
+  "name": "Solutions Architect – Associate",
+  "level": "Associate",
+  "heading": "Sổ tay Kiến trúc & Dịch vụ AWS SAA-C03",
+  "source": {
+    "label": "AWS SAA-C03 Notebook",
+    "url": "https://github.com/Dattrong0512/aws-saa-c03-notebook",
+    "site": "https://aws.trongle.tech/",
+    "author": "Dattrong0512"
+  },
+  "domains": [
+    {
+      "id": "security",
+      "label": "Danh tính và bảo mật"
+    },
+    {
+      "id": "compute",
+      "label": "Điện toán và container"
+    },
+    {
+      "id": "storage",
+      "label": "Lưu trữ"
+    },
+    {
+      "id": "database",
+      "label": "Cơ sở dữ liệu và phân tích"
+    },
+    {
+      "id": "network",
+      "label": "Mạng và phân phối nội dung"
+    },
+    {
+      "id": "ops",
+      "label": "Tích hợp, vận hành và kiến trúc"
+    }
+  ],
+  "sections": [
+    {"hash": "iam", "name": "IAM", "domain": "security", "icon": "Arch_AWS-Identity-and-Access-Management_48.svg", "desc": "Global Infrastructure, Users, Groups, Roles, Policies & STS"},
+    {"hash": "iamadvanced", "name": "IAM - Advanced", "domain": "security", "icon": "Arch_AWS-Organizations_48.svg", "desc": "Organizations, SCP, Identity Center, AD, SAML/SCIM & Control Tower"},
+    {"hash": "ec2", "name": "EC2", "domain": "compute", "icon": "Arch_Amazon-EC2_48.svg", "desc": "Instances, Lifecycle, Hibernate, ENA/EFA, RI/Spot, Placement & Local Zones"},
+    {"hash": "ebs", "name": "EBS & EFS", "domain": "storage", "icon": "Arch_Amazon-Elastic-Block-Store_48.svg", "desc": "EBS Volumes, IOPS/RAID, Snapshots, Archive/Lock, EFS Classes & Modes"},
+    {"hash": "alb", "name": "ALB, ASG & Beanstalk", "domain": "compute", "icon": "Arch_Elastic-Load-Balancing_48.svg", "desc": "ALB, NLB, GWLB, Auto Scaling Policies, Elastic Beanstalk & App Runner"},
+    {"hash": "rdsauroraelasticcache", "name": "RDS, Aurora & ElastiCache", "domain": "database", "icon": "Arch_Amazon-RDS_48.svg", "desc": "Multi-AZ, Replicas, Aurora I/O-Optimized, IAM DB Auth, RDS Proxy & Cache"},
+    {"hash": "databases", "name": "Purpose-Built Databases", "domain": "database", "icon": "Arch-Category_Databases_64.svg", "desc": "DocumentDB, Amazon Neptune (SPARQL/Gremlin), Timestream & Keyspaces"},
+    {"hash": "route53", "name": "Route 53 & Hybrid DNS", "domain": "network", "icon": "Arch_Amazon-Route-53_48.svg", "desc": "Hosted Zones, Alias, Routing Policies, Health Checks & Resolver Rules"},
+    {"hash": "s3", "name": "Amazon S3", "domain": "storage", "icon": "Arch_Amazon-Simple-Storage-Service_48.svg", "desc": "Storage Classes, Lifecycle, Replication, Object Lock, Encryption & Access Points"},
+    {"hash": "cloudfrontawsglobalaccel", "name": "CloudFront & Global Accelerator", "domain": "network", "icon": "Arch_Amazon-CloudFront_48.svg", "desc": "Edge Caching, OAC, Signed URL/Cookies, Streaming, Compression & Anycast"},
+    {"hash": "awsstorageextras", "name": "AWS Storage Extras", "domain": "storage", "icon": "Arch-Category_Storage_64.svg", "desc": "Snow Family, FSx (Windows/Lustre/ONTAP/OpenZFS), Storage Gateway & Transfer"},
+    {"hash": "sqssnskinesisactivemq", "name": "SQS, SNS, Kinesis & Amazon MQ", "domain": "ops", "icon": "Arch-Category_Application-Integration_64.svg", "desc": "Decoupling Queues, FIFO Deduplication, Fan-out, Data Streams & Firehose"},
+    {"hash": "ecsfargateecreks", "name": "ECS, Fargate, ECR & EKS", "domain": "compute", "icon": "Arch_Amazon-Elastic-Container-Service_48.svg", "desc": "Container Compute Modes, Task Placement, ECR Scanning, EKS Scaling & Endpoints"},
+    {"hash": "severlessoverview", "name": "Serverless Overview", "domain": "compute", "icon": "Arch_AWS-Lambda_48.svg", "desc": "Lambda (Layers/SnapStart/VPC), DynamoDB, API Gateway, AppSync, Step Functions & Cognito"},
+    {"hash": "dataanalytics", "name": "Data & Analytics", "domain": "database", "icon": "Arch-Category_Analytics_64.svg", "desc": "Athena, Redshift/Spectrum, OpenSearch, EMR, QuickSight, Glue, MSK/Flink & MWAA"},
+    {"hash": "machinelearning", "name": "Machine Learning & AI", "domain": "database", "icon": "Arch-Category_Artificial-Intelligence_64.svg", "desc": "Rekognition, Textract, Transcribe/Polly, Lex/Connect, Comprehend, SageMaker & Kendra"},
+    {"hash": "awsmonitoringauditcloudw", "name": "Monitoring, Audit & Observability", "domain": "ops", "icon": "Arch_Amazon-CloudWatch_48.svg", "desc": "CloudWatch (Alarms/OAM), EventBridge, CloudTrail, Config Aggregator, X-Ray & Grafana"},
+    {"hash": "awssecurityencryptionkms", "name": "Security, Encryption & Threat Detection", "domain": "security", "icon": "Arch_AWS-Key-Management-Service_48.svg", "desc": "KMS (BYOK/XKS), Secrets, ACM, CloudHSM, WAF/Shield, GuardDuty, Security Hub & Audit"},
+    {"hash": "networkingvpc", "name": "Networking & Hybrid VPC", "domain": "network", "icon": "Arch_Amazon-Virtual-Private-Cloud_48.svg", "desc": "CIDR, NAT, SG/NACL/Firewall, Peering, PrivateLink, VPC Lattice, VPN, DXGW & TGW"},
+    {"hash": "disasterrecoverymigratio", "name": "Disaster Recovery & Migrations", "domain": "ops", "icon": "Arch_AWS-Elastic-Disaster-Recovery_48.svg", "desc": "RPO/RTO Strategies, Elastic DRS, DMS/SCT, AWS Backup, Discovery, MGN & VMware"},
+    {"hash": "whitepaperandarchitectur", "name": "Well-Architected & Trusted Advisor", "domain": "ops", "icon": "Arch_AWS-Well-Architected-Tool_48.svg", "desc": "6 Pillars của AWS Well-Architected Framework, Workload Reviews & Trusted Advisor"},
+    {"hash": "otherservices", "name": "Governance, Cost & Other Services", "domain": "ops", "icon": "Arch-Category_Management-Tools_64.svg", "desc": "CloudFormation, SSM/AppConfig, Billing/Savings Plans, Service Catalog, Batch & Outposts"}
+  ]
+}

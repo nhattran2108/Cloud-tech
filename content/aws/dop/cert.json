@@ -1,0 +1,32 @@
+{
+  "code": "DOP-C02",
+  "name": "DevOps Engineer – Professional",
+  "level": "Professional",
+  "heading": "Sổ tay AWS DevOps Engineer – Professional (DOP-C02)",
+  "guide": "https://docs.aws.amazon.com/aws-certification/latest/devops-engineer-professional-02/devops-engineer-professional-02.html",
+  "domains": [
+    { "id": "sdlc", "label": "SDLC Automation", "weight": 22 },
+    { "id": "iac", "label": "Configuration Management & IaC", "weight": 17 },
+    { "id": "resilience", "label": "Resilient Cloud Solutions", "weight": 15 },
+    { "id": "monitoring", "label": "Monitoring & Logging", "weight": 15 },
+    { "id": "incident", "label": "Incident & Event Response", "weight": 14 },
+    { "id": "security", "label": "Security & Compliance", "weight": 17 }
+  ],
+  "sections": [
+    { "hash": "code-pipeline", "name": "CodePipeline, CodeBuild & CodeDeploy", "domain": "sdlc", "desc": "CodePipeline V2, buildspec, appspec hooks, CodeDeploy, pipeline cross-account/Region" },
+    { "hash": "deployment-strategies", "name": "Chiến lược triển khai", "domain": "sdlc", "desc": "Rolling, immutable, blue/green, canary/linear, ECS/Lambda, Beanstalk, AppConfig, rollback" },
+    { "hash": "artifacts-testing", "name": "Artifact & Testing", "domain": "sdlc", "desc": "CodeArtifact, ECR scanning/replication, Inspector, test report, Image Builder" },
+    { "hash": "cloudformation", "name": "CloudFormation & StackSets", "domain": "iac", "desc": "Change set, drift, DeletionPolicy, cfn-init/cfn-signal, custom resource, Hooks, StackSets" },
+    { "hash": "cdk-sam", "name": "AWS CDK & SAM", "domain": "iac", "desc": "CDK construct/bootstrap, CDK Pipelines, SAM template, DeploymentPreference, SAM CLI" },
+    { "hash": "systems-manager", "name": "Systems Manager", "domain": "iac", "desc": "Run Command, State Manager, Patch Manager, Automation runbook, Session Manager, OpsCenter" },
+    { "hash": "multi-account", "name": "Tự động hóa đa account", "domain": "iac", "icon": "Arch_AWS-Organizations_48.svg", "desc": "Organizations SCP/RCP, Control Tower controls, Account Factory, CfCT, StackSets, RAM" },
+    { "hash": "ha-scaling", "name": "High Availability & Auto Scaling", "domain": "resilience", "icon": "Arch_Elastic-Load-Balancing_48.svg", "desc": "ASG health check, lifecycle hook, warm pool, instance refresh, ELB, Multi-AZ" },
+    { "hash": "multi-region-dr", "name": "Multi-Region & DR", "domain": "resilience", "icon": "Arch_AWS-Elastic-Disaster-Recovery_48.svg", "desc": "RTO/RPO, pilot light/warm standby, Aurora Global, AWS Backup, DRS, Route 53 ARC" },
+    { "hash": "cloudwatch", "name": "CloudWatch Logs, Metrics & Alarms", "domain": "monitoring", "icon": "Arch_Amazon-CloudWatch_48.svg", "desc": "Custom metric/EMF, agent, metric/subscription filter, Logs Insights, composite alarm" },
+    { "hash": "observability", "name": "X-Ray & Observability", "domain": "monitoring", "desc": "X-Ray sampling/annotation, OpenTelemetry, Application Signals, Synthetics, AMP/Grafana" },
+    { "hash": "event-remediation", "name": "EventBridge & tự động khắc phục", "domain": "incident", "desc": "EventBridge pattern, Health event, Config remediation, SSM Automation, Step Functions" },
+    { "hash": "troubleshooting", "name": "Xử lý sự cố triển khai", "domain": "incident", "desc": "Lỗi CodeDeploy/CodeBuild, CloudFormation kẹt, ASG launch, ECS task, Lambda" },
+    { "hash": "pipeline-security", "name": "IAM & Secrets cho pipeline", "domain": "security", "icon": "Arch_AWS-Identity-and-Access-Management_48.svg", "desc": "IAM role/PassRole, OIDC, Secrets Manager vs Parameter Store, KMS, Access Analyzer" },
+    { "hash": "compliance", "name": "Config, Security Hub & Compliance", "domain": "security", "desc": "Config rule/conformance pack, Security Hub, GuardDuty, Inspector, Macie, audit trail" }
+  ]
+}

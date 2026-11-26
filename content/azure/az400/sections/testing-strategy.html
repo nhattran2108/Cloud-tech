@@ -1,0 +1,153 @@
+<details class="topic">
+<summary><span class="t-title">Chiến lược test toàn diện</span></summary>
+<div class="body">
+<h3>Test pyramid &amp; vị trí trong pipeline</h3>
+<pre class="flow-diagram"><code class="language-text">            /\        E2E/UI test (ít, chậm, dễ flaky)  → sau deploy lên test/staging
+           /  \       Integration / contract test       → CI với dependency thật hoặc container
+          /    \      Unit test (nhiều, nhanh)          → máy dev + PR build validation
+         /______\
+  Ngoài kim tự tháp: load/performance (staging), security (SAST/DAST/SCA), smoke test sau mỗi deploy,
+                     chaos (Azure Chaos Studio), synthetic monitoring trên prod (shift-right)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại test</th><th scope="col">Chạy ở đâu</th><th scope="col">Mục tiêu</th></tr></thead><tbody><tr><td>Local test</td><td>Máy dev, pre-commit hook, dev container</td><td>Phản hồi trong vài giây, không đẩy lỗi hiển nhiên lên CI</td></tr>
+<tr><td>Unit test</td><td>Mọi build, PR</td><td>Logic từng đơn vị, mock dependency</td></tr>
+<tr><td>Integration test</td><td>CI (service container, Testcontainers) hoặc môi trường test</td><td>Tương tác DB, queue, API thật</td></tr>
+<tr><td>UI/E2E (Playwright, Selenium)</td><td>Sau deploy test/staging</td><td>Luồng người dùng chính</td></tr>
+<tr><td>Load test</td><td>Staging giống prod, theo lịch hoặc trước release</td><td>Throughput, latency, điểm gãy</td></tr>
+<tr><td>Smoke test</td><td>Ngay sau mỗi deploy (kể cả prod)</td><td>Xác nhận bản mới sống, quyết định rollback</td></tr></tbody></table></div>
+<ul><li><strong>Shift left</strong>: test sớm, rẻ; <strong>shift right</strong>: canary, feature flag, synthetic test, quan sát prod.</li>
+<li>Test phải nhanh và tin cậy: test flaky làm người ta bỏ qua kết quả đỏ.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Chạy test trong pipeline &amp; tích hợp kết quả</span></summary>
+<div class="body">
+<pre><code class="language-yaml">jobs:
+- job: test
+  pool:
+    vmImage: ubuntu-latest
+  services:
+    sql: sqlcontainer                     # service container cho integration test
+  steps:
+  - task: UseDotNet@2
+    inputs:
+      version: 8.x
+  - script: dotnet test tests/Unit --logger trx --results-directory $(Agent.TempDirectory) --collect "XPlat Code Coverage"
+    displayName: Unit test + coverage
+  - task: PublishTestResults@2
+    condition: succeededOrFailed()        # vẫn publish khi test fail
+    inputs:
+      testResultsFormat: VSTest           # JUnit, NUnit, VSTest, XUnit, CTest
+      testResultsFiles: '$(Agent.TempDirectory)/**/*.trx'
+      failTaskOnFailedTests: true
+  - task: PublishCodeCoverageResults@2
+    inputs:
+      summaryFileLocation: '$(Agent.TempDirectory)/**/coverage.cobertura.xml'
+resources:
+  containers:
+  - container: sqlcontainer
+    image: mcr.microsoft.com/mssql/server:2022-latest</code></pre>
+<ul><li><code>DotNetCoreCLI@2</code> command <code>test</code> tự publish kết quả; <code>VSTest@3</code> cho .NET Framework/Windows, hỗ trợ chia test chạy song song (job <code>parallel: N</code> → test slicing).</li>
+<li>Test agent: Microsoft-hosted đủ cho unit/headless browser; UI test desktop Windows cần self-hosted agent chạy <strong>interactive</strong> (không phải service); <code>VisualStudioTestPlatformInstaller@1</code> cài test platform khi agent không có Visual Studio.</li>
+<li>Kết quả test xuất hiện ở tab Tests của run, Test analytics, widget Test Results Trend; test fail có thể tạo bug kèm thông tin build.</li>
+<li>GitHub Actions: upload file kết quả bằng <code>actions/upload-artifact</code>, ghi tóm tắt vào <code>$GITHUB_STEP_SUMMARY</code>, hoặc dùng action reporter của bên thứ ba; required status check chặn merge.</li></ul>
+<pre><code class="language-yaml"># GitHub Actions: matrix test + service container
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 20, 22]
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node }}
+    - run: npm ci &amp;&amp; npm test -- --coverage
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: coverage-${{ matrix.node }}
+        path: coverage/</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Code coverage</span></summary>
+<div class="body">
+<ul><li>Công cụ: Coverlet / "XPlat Code Coverage" (.NET, xuất Cobertura), JaCoCo (Java), Istanbul/nyc (JS), coverage.py (Python).</li>
+<li><code>PublishCodeCoverageResults@2</code> nhận file Cobertura/JaCoCo..., hiển thị tab Code Coverage của run.</li>
+<li><strong>Diff coverage</strong> trên PR (Azure Repos): file <code>azurepipelines-coverage.yml</code> đặt ngưỡng coverage cho dòng code thay đổi, post status lên PR → đặt status check Required trong branch policy.</li>
+<li>Coverage là chỉ số <em>cần</em> chứ không <em>đủ</em>: 90% coverage mà không có assert vẫn vô nghĩa. Đặt gate cho code mới (diff) thay vì toàn bộ legacy.</li></ul>
+<pre><code class="language-yaml"># azurepipelines-coverage.yml (ở root repo)
+coverage:
+  status:
+    comments: on        # bình luận coverage trên PR
+    diff:
+      target: 70%       # dòng thay đổi phải được cover tối thiểu 70%</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Quality gate &amp; release gate</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Gate</th><th scope="col">Cơ chế</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Trước merge</td><td>Branch policy build validation, required status check, GHAS status check</td><td>Unit test pass, diff coverage ≥ 70%, không có alert High/Critical mới</td></tr>
+<tr><td>Trong pipeline</td><td>Step fail khi vượt ngưỡng (<code>failTaskOnFailedTests</code>, tool scanner <code>break</code>)</td><td>Lint, SAST, license check</td></tr>
+<tr><td>Trước deploy (YAML)</td><td>Check trên environment: Approvals, Branch control, Business hours, Invoke Azure Function, Invoke REST API, Query Azure Monitor alerts, Required template, Exclusive lock</td><td>Chỉ deploy prod từ <code>main</code>, không có alert đang mở, giờ hành chính</td></tr>
+<tr><td>Classic release</td><td>Pre/post-deployment approval + gate (Azure Monitor alerts, work item query, Azure Policy compliance, REST API)</td><td>Hệ thống cũ chưa migrate</td></tr>
+<tr><td>GitHub</td><td>Environment protection rule: required reviewers, wait timer, deployment branches, custom deployment protection rule (GitHub App)</td><td>Gọi hệ thống ITSM phê duyệt</td></tr></tbody></table></div>
+<ul><li>Security &amp; governance gate: Azure Policy cho tài nguyên, kiểm tra kết quả Defender for Cloud, template bắt buộc (<code>extends</code> + Required template check).</li>
+<li>Gate tự động sau deploy (post-deployment): theo dõi Azure Monitor alert trong N phút trước khi sang stage tiếp.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Load test &amp; Azure Test Plans</span></summary>
+<div class="body">
+<h3>Azure Load Testing</h3>
+<pre><code class="language-yaml"># loadtest.yaml
+version: v0.1
+testId: web-checkout
+testPlan: tests/checkout.jmx        # JMeter (hoặc Locust script)
+engineInstances: 4
+failureCriteria:
+  - avg(response_time_ms) &gt; 500
+  - percentage(error) &gt; 2
+env:
+  - name: host
+    value: staging.contoso.com</code></pre>
+<pre><code class="language-yaml"># Azure Pipelines
+- task: AzureLoadTest@1
+  inputs:
+    azureSubscription: sc-staging-wif
+    loadTestConfigFile: loadtest.yaml
+    loadTestResource: lt-contoso
+    resourceGroup: rg-test
+# GitHub Actions: uses: azure/load-testing@v1 (sau azure/login)</code></pre>
+<ul><li>Fail criteria làm pipeline fail → gate cho hiệu năng; xem kết quả kèm metric App Insights/tài nguyên Azure phía server.</li></ul>
+<h3>Azure Test Plans</h3>
+<ul><li>Test plan → test suite: <strong>static</strong>, <strong>requirement-based</strong> (gắn user story → truy vết), <strong>query-based</strong>.</li>
+<li>Manual test case với step/expected result, shared steps, parameter; configuration (trình duyệt/OS).</li>
+<li>Exploratory testing và feedback bằng <strong>Test &amp; Feedback extension</strong>; tạo bug kèm ảnh, log.</li>
+<li>Gắn automated test với test case và chạy từ test plan qua pipeline.</li>
+<li>Access level: tạo/quản lý test plan cần <strong>Basic + Test Plans</strong> (hoặc Visual Studio Enterprise/Test Professional); Basic chỉ chạy test được giao và xem kết quả.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Test fail thì không thấy kết quả trong tab Tests</td><td><code>PublishTestResults@2</code> với <code>condition: succeededOrFailed()</code></td><td>Mặc định step chỉ chạy khi các step trước thành công</td></tr>
+<tr><td>Chặn PR nếu dòng code mới không đủ coverage</td><td><code>azurepipelines-coverage.yml</code> diff target + status check Required</td><td>Gate theo tổng coverage phạt cả code cũ</td></tr>
+<tr><td>Bộ test UI WinForms cần desktop thật</td><td>Self-hosted agent chạy interactive mode</td><td>Agent chạy dạng service không có phiên desktop</td></tr>
+<tr><td>Bộ test 2 giờ cần chạy nhanh hơn</td><td>Job <code>parallel: N</code> + VSTest test slicing</td><td>Tăng timeout không rút ngắn thời gian</td></tr>
+<tr><td>Release fail nếu P95/avg latency vượt ngưỡng</td><td>Azure Load Testing với failureCriteria trong pipeline</td><td>Chỉ xem dashboard không chặn được release</td></tr>
+<tr><td>Liên kết test case với user story để báo cáo độ phủ yêu cầu</td><td>Requirement-based suite trong Test Plans</td><td>Static suite không gắn với requirement</td></tr>
+<tr><td>Không deploy prod nếu có alert Sev1 đang mở</td><td>Check "Query Azure Monitor alerts" trên environment prod</td><td>Approval thủ công dựa vào trí nhớ người duyệt</td></tr>
+<tr><td>Stakeholder cần ghi nhận phản hồi khi dùng thử app</td><td>Test &amp; Feedback extension</td><td>Tạo test plan cần Basic + Test Plans</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Pyramid: nhiều unit, ít E2E; thêm load, smoke, security, chaos; shift left + shift right.</li>
+<li>PublishTestResults@2 (succeededOrFailed), PublishCodeCoverageResults@2, VSTest slicing, service container.</li>
+<li>Diff coverage gate qua azurepipelines-coverage.yml + status check.</li>
+<li>Gate: branch policy, environment checks (approval, branch control, Azure Monitor alerts, REST/Function, required template), GitHub environment protection.</li>
+<li>Azure Load Testing (JMeter/Locust, failureCriteria); Test Plans cần Basic + Test Plans.</li></ul></aside>

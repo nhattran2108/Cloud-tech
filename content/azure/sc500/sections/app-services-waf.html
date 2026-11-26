@@ -1,0 +1,118 @@
+<details class="topic" data-track="Azure App Service">
+<summary><span class="t-title">Azure App Service</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Kiểm soát</th></tr></thead><tbody>
+<tr><td>Inbound</td><td><strong>Access restrictions</strong> (IP, service tag như AzureFrontDoor.Backend kèm header X-Azure-FDID, VNet/service endpoint) cho site chính và riêng site SCM; <strong>private endpoint</strong> + tắt public network access</td></tr>
+<tr><td>Outbound</td><td><strong>VNet integration</strong> (regional) để gọi resource private; route all traffic qua VNet → NSG/UDR/firewall</td></tr>
+<tr><td>Transport</td><td>HTTPS Only, minimum TLS 1.2 (hoặc 1.3), managed certificate hoặc cert từ Key Vault; client certificate (mTLS) khi cần</td></tr>
+<tr><td>Authentication</td><td>Built-in <strong>App Service authentication</strong> (Easy Auth) với Microsoft Entra ID, "Require authentication", token store</td></tr>
+<tr><td>Secret</td><td>Managed identity + Key Vault references trong app settings</td></tr>
+<tr><td>Deploy</td><td>Tắt FTP (FTPS only hoặc disabled), tắt <strong>basic authentication</strong> cho SCM/FTP, deploy bằng Entra/OIDC</td></tr>
+<tr><td>Cô lập mạnh</td><td>App Service Environment v3 (single-tenant trong VNet của khách)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az webapp update -g rg-web -n app-orders --https-only true
+az webapp config set -g rg-web -n app-orders --min-tls-version 1.2 --ftps-state Disabled
+az resource update -g rg-web --namespace Microsoft.Web --resource-type basicPublishingCredentialsPolicies \
+  --parent sites/app-orders -n scm --set properties.allow=false
+az webapp config access-restriction add -g rg-web -n app-orders --rule-name fd-only --priority 100 \
+  --service-tag AzureFrontDoor.Backend --http-header x-azure-fdid=&lt;front-door-id&gt;</code></pre>
+<p>Bẫy: service tag AzureFrontDoor.Backend một mình cho phép mọi Front Door của mọi khách hàng → phải kèm header X-Azure-FDID.</p>
+</div>
+</details>
+<details class="topic" data-track="Azure Functions">
+<summary><span class="t-title">Azure Functions</span></summary>
+<div class="body">
+<ul><li>HTTP trigger <code>authLevel</code>: anonymous, function, admin. <strong>Function key/host key/master key</strong> chỉ là shared secret — không thay cho xác thực người dùng.</li>
+<li>Khuyến nghị: Easy Auth với Entra ID (hoặc APIM phía trước validate token), managed identity cho binding/trigger (identity-based connections thay connection string).</li>
+<li>Network: plan <strong>Flex Consumption</strong>, Premium, Dedicated hỗ trợ VNet integration và private endpoint inbound; storage account của Functions có thể đặt sau private endpoint (cấu hình phù hợp theo plan).</li>
+<li>Access restrictions giống App Service; CORS chỉ các origin cần thiết.</li>
+<li>Bảo vệ master key; lưu key/secret ứng dụng trong Key Vault.</li></ul>
+<pre><code class="language-json">{
+  "bindings": [{
+    "type": "httpTrigger",
+    "direction": "in",
+    "authLevel": "function",
+    "methods": ["post"],
+    "name": "req"
+  }]
+}</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Logic Apps">
+<summary><span class="t-title">Azure Logic Apps</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểm soát</th><th scope="col">Consumption</th><th scope="col">Standard</th></tr></thead><tbody>
+<tr><td>Network</td><td>Multitenant; giới hạn IP gọi trigger/xem run history</td><td>Chạy trên runtime single-tenant: VNet integration, private endpoint, access restrictions</td></tr>
+<tr><td>Request trigger auth</td><td>SAS trong URL callback; thêm <strong>OAuth với Entra ID</strong> (authorization policy theo issuer/audience claim)</td><td>Tương tự, cộng thêm Easy Auth</td></tr>
+<tr><td>Identity tới connector/API</td><td>Managed identity (system/user-assigned)</td><td>Managed identity, built-in connector chạy trong runtime</td></tr></tbody></table></div>
+<ul><li><strong>Secure inputs/outputs</strong> trên action/trigger để che dữ liệu nhạy cảm khỏi run history.</li>
+<li>Access control run history: giới hạn IP xem nội dung (<code>accessControl.contents</code>).</li>
+<li>Tham số chứa secret dùng kiểu <code>securestring</code>, giá trị lấy từ Key Vault.</li>
+<li>Logic Apps cũng là nền của Sentinel playbook và Defender for Cloud workflow automation → bảo vệ chúng như hệ thống đặc quyền.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Azure Web Application Firewall">
+<summary><span class="t-title">Azure Web Application Firewall</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nơi triển khai</th><th scope="col">Đặc điểm</th><th scope="col">Khi chọn</th></tr></thead><tbody>
+<tr><td>Application Gateway WAF_v2 (regional)</td><td>Ruleset DRS 2.x/CRS 3.x, bot protection, custom rule, per-site/per-listener/per-URI policy</td><td>App trong một region, backend private trong VNet</td></tr>
+<tr><td>Azure Front Door Premium (global edge)</td><td>Managed rule DRS + bot manager (cần Premium cho managed rules), rate limit, geo filter, private link tới origin</td><td>App toàn cầu, chặn sớm ở edge, kết hợp CDN</td></tr>
+<tr><td>Application Gateway for Containers</td><td>WAF cho ingress Kubernetes</td><td>AKS</td></tr></tbody></table></div>
+<ul><li>Mode: <strong>Detection</strong> (log) → tuning → <strong>Prevention</strong> (block).</li>
+<li>Anomaly scoring (DRS 2.x): request bị chặn khi tổng điểm vượt ngưỡng; xử lý false positive bằng <strong>exclusions</strong> (header/cookie/arg cụ thể) hoặc tắt rule đơn lẻ, không tắt cả ruleset.</li>
+<li>Custom rule chạy trước managed rule: match IP, geo, request size, header; <strong>rate limit</strong> rule.</li>
+<li>Log: AGWFirewallLogs / FrontDoorWebApplicationFirewallLog → Sentinel; Azure Policy enforce WAF bật và ở Prevention.</li>
+<li>DDoS: DDoS Network Protection/IP Protection cho IP public L3/L4; WAF cho L7.</li></ul>
+<pre><code class="language-bash">az network application-gateway waf-policy create -g rg-web -n wafp-orders --type Microsoft_DefaultRuleSet --version 2.1
+az network application-gateway waf-policy policy-setting update -g rg-web --policy-name wafp-orders \
+  --mode Prevention --state Enabled --request-body-check true
+az network application-gateway waf-policy custom-rule create -g rg-web --policy-name wafp-orders \
+  -n rate-login --priority 10 --rule-type RateLimitRule --rate-limit-threshold 100 \
+  --rate-limit-duration OneMin --action Block
+# sau đó thêm match condition (ví dụ RequestUri chứa /login) bằng: az network application-gateway waf-policy custom-rule match-condition add</code></pre>
+</div>
+</details>
+<details class="topic" data-track="API Management bảo vệ back-end API">
+<summary><span class="t-title">API Management bảo vệ back-end API</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Policy / cấu hình</th></tr></thead><tbody>
+<tr><td>Xác thực caller bằng Entra token</td><td><code>validate-azure-ad-token</code> hoặc <code>validate-jwt</code> (audience, issuer, claim role)</td></tr>
+<tr><td>Giới hạn lưu lượng theo client</td><td><code>rate-limit-by-key</code>, <code>quota-by-key</code></td></tr>
+<tr><td>Chỉ IP được phép</td><td><code>ip-filter</code></td></tr>
+<tr><td>Kiểm tra request/response theo schema</td><td><code>validate-content</code>, <code>validate-parameters</code>, <code>validate-headers</code></td></tr>
+<tr><td>APIM xác thực tới backend không dùng secret</td><td><code>authentication-managed-identity</code> hoặc client certificate (<code>authentication-certificate</code>) từ Key Vault</td></tr>
+<tr><td>Ẩn header lộ công nghệ backend</td><td><code>set-header</code> exists-action="delete" (X-Powered-By…)</td></tr>
+<tr><td>Backend chỉ nhận traffic từ APIM</td><td>APIM VNet injection (internal mode) hoặc private endpoint/VNet integration; backend access restriction chỉ cho APIM</td></tr></tbody></table></div>
+<pre><code class="language-xml">&lt;inbound&gt;
+  &lt;base /&gt;
+  &lt;validate-jwt header-name="Authorization" failed-validation-httpcode="401"&gt;
+    &lt;openid-config url="https://login.microsoftonline.com/{{tenant-id}}/v2.0/.well-known/openid-configuration" /&gt;
+    &lt;audiences&gt;&lt;audience&gt;api://orders&lt;/audience&gt;&lt;/audiences&gt;
+    &lt;required-claims&gt;&lt;claim name="roles" match="any"&gt;&lt;value&gt;Orders.Read&lt;/value&gt;&lt;/claim&gt;&lt;/required-claims&gt;
+  &lt;/validate-jwt&gt;
+  &lt;rate-limit-by-key calls="100" renewal-period="60" counter-key="@(context.Request.IpAddress)" /&gt;
+  &lt;authentication-managed-identity resource="api://orders-backend" /&gt;
+&lt;/inbound&gt;</code></pre>
+<ul><li>Subscription key chỉ định danh consumer, không phải cơ chế xác thực mạnh.</li>
+<li>Defender for APIs (Defender for Cloud) phát hiện bất thường trên API publish qua APIM; WAF/Front Door đặt trước APIM external.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Web app chỉ nhận traffic từ Front Door của công ty</td><td>Access restriction service tag AzureFrontDoor.Backend + header X-Azure-FDID (hoặc Private Link origin)</td><td>Chỉ service tag cho phép Front Door của tenant khác.</td></tr>
+<tr><td>Web app gọi SQL qua private endpoint</td><td>VNet integration (outbound) + private DNS</td><td>Private endpoint của web app chỉ cho inbound.</td></tr>
+<tr><td>Bắt người dùng đăng nhập Entra trước khi vào app mà không sửa code</td><td>App Service authentication (Easy Auth) Require authentication</td><td>Access restriction lọc theo mạng, không theo danh tính.</td></tr>
+<tr><td>Function HTTP được gọi bởi app nội bộ, cần xác thực mạnh</td><td>Easy Auth/Entra token (hoặc APIM validate-jwt), không chỉ function key</td><td>Function key là shared secret dễ lộ.</td></tr>
+<tr><td>Ẩn số thẻ khỏi run history Logic App</td><td>Secure inputs/outputs</td><td>Giới hạn IP chỉ hạn chế người xem, dữ liệu vẫn lưu.</td></tr>
+<tr><td>Ứng dụng toàn cầu cần WAF ở edge kèm CDN</td><td>Front Door Premium với WAF policy managed rules</td><td>App Gateway WAF là regional.</td></tr>
+<tr><td>WAF chặn nhầm form chứa ký tự đặc biệt ở một field</td><td>Exclusion cho field đó (hoặc tắt rule cụ thể), giữ Prevention</td><td>Chuyển cả policy về Detection mất bảo vệ.</td></tr>
+<tr><td>APIM gọi backend không lưu secret</td><td>authentication-managed-identity</td><td>Subscription key không xác thực APIM tới backend.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>App Service: access restriction (inbound), VNet integration (outbound), private endpoint, HTTPS + TLS 1.2, Easy Auth, tắt FTP/basic auth.</li>
+<li>Functions: function key ≠ xác thực; dùng Entra/Easy Auth, identity-based connection, VNet trên Flex/Premium/Dedicated.</li>
+<li>Logic Apps: OAuth Entra cho request trigger, managed identity, secure inputs/outputs; Standard hỗ trợ VNet/private endpoint.</li>
+<li>WAF: App Gateway (regional) vs Front Door Premium (edge); Detection → Prevention; exclusion; custom/rate limit rule.</li>
+<li>APIM: validate-jwt/validate-azure-ad-token, rate-limit-by-key, ip-filter, validate-content, managed identity tới backend.</li></ul></aside>

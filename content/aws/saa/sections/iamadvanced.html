@@ -1,0 +1,325 @@
+<details class="topic" data-track="AWS Organizations &amp; Service Control Policies (SCP)">
+<summary><span class="t-title">AWS Organizations &amp; Service Control Policies (SCP)</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Organizations giúp quản lý tập trung nhiều AWS Account, tách biệt workload, quản lý chi phí và áp dụng chính sách chung.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Management Account</td><td>Account quản lý Organization.</td></tr>
+<tr><td>Member Account</td><td>Account thành viên trong Organization.</td></tr>
+<tr><td>Organizational Unit (OU)</td><td>Nhóm các Account để áp dụng chính sách chung, có thể lồng nhau.</td></tr>
+<tr><td>Consolidated Billing</td><td>Gộp hóa đơn, quản lý chi phí tập trung, chia sẻ RI/Savings Plans.</td></tr>
+<tr><td>SCP</td><td>Giới hạn quyền tối đa của các Account thành viên.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Organization Root
+├── Development OU
+│   ├── Dev Account
+│   └── Test Account
+└── Production OU
+    ├── Prod Account
+    └── Finance Account</code></pre>
+<p>Tách Account giúp cô lập workload, phân chia quyền, theo dõi chi phí và giảm phạm vi ảnh hưởng khi xảy ra sự cố (Blast Radius).</p>
+<p>Một Account chỉ thuộc một Organization tại một thời điểm.</p>
+<h3>Service Control Policy (SCP)</h3>
+<p>SCP giới hạn quyền tối đa của User/Role trong Member Account, không tự cấp quyền.</p>
+<p>Có thể gắn SCP tại Root, OU hoặc Account. Quyền bị giới hạn ở cấp trên không thể được mở lại ở cấp dưới.</p>
+<pre class="flow-diagram"><code class="language-text">Root
+└── Sandbox OU (SCP: Deny S3)
+    ├── Account A → S3 Denied
+    └── Account B → S3 Denied</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách hoạt động</th></tr></thead><tbody><tr><td>Blocklist</td><td>Giữ FullAWSAccess và Deny những hành động không mong muốn.</td></tr>
+<tr><td>Allowlist</td><td>Chỉ Allow những hành động cần thiết tại mỗi cấp.</td></tr></tbody></table></div>
+<p>SCP không áp dụng cho Management Account và Service-Linked Role.</p>
+<h3>Tag Policy</h3>
+<p>Chuẩn hóa tên và giá trị Tag trong Organization, phục vụ Billing, Cost Allocation, Audit và ABAC.</p>
+<p>Ví dụ: Environment chỉ sử dụng các giá trị Dev, Test, Prod.</p>
+<ul><li>Tag Policy: Quy định tiêu chuẩn Tag.</li>
+<li>IAM Policy: Quy định quyền thực hiện hành động, có thể dựa trên Tag.</li></ul>
+<h3>Centralized Logging</h3>
+<p>Tập trung log từ nhiều Account về một Account riêng để quản lý và kiểm toán.</p>
+<div class="flow"><div class="node">Dev / Test / Prod</div>
+<div class="arrow">↓</div>
+<div class="node">CloudTrail / CloudWatch Logs</div>
+<div class="arrow">↓</div>
+<div class="node">Central Logging Account</div></div>
+<p>Security Team có thể sử dụng Cross-Account Role để điều tra các Account khác.</p>
+</div>
+</details>
+<details class="topic" data-track="IAM policy evaluation, boundaries &amp; cross-account access">
+<summary><span class="t-title">IAM policy evaluation, boundaries &amp; cross-account access</span></summary>
+<div class="body">
+<h3>Policy Evaluation</h3>
+<p>AWS đánh giá các Policy liên quan để quyết định một Request được Allow hay Deny.</p>
+<ul><li>Implicit Deny: Mặc định từ chối nếu không có Allow phù hợp.</li>
+<li>Explicit Deny: Lệnh cấm rõ ràng, luôn thắng Allow.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Identity-based Policy</td><td>Danh tính được làm gì.</td></tr>
+<tr><td>Resource-based Policy</td><td>Ai được truy cập tài nguyên.</td></tr>
+<tr><td>SCP</td><td>Giới hạn quyền ở cấp Organization, OU hoặc Account.</td></tr>
+<tr><td>Permissions Boundary</td><td>Giới hạn quyền tối đa mà Identity Policy có thể cấp cho User/Role.</td></tr>
+<tr><td>Session Policy</td><td>Giới hạn quyền trong một phiên truy cập tạm thời.</td></tr></tbody></table></div>
+<h3>Effective Permission</h3>
+<p>Đối với quyền được cấp qua Identity Policy:</p>
+<pre class="flow-diagram"><code class="language-text">Identity Policy
+      ∩
+Permissions Boundary
+      ∩
+SCP
+      ∩
+Session Policy
+      ↓
+Effective Permission</code></pre>
+<p>Chỉ xét các lớp giới hạn đang được áp dụng. Resource-based Policy có quy tắc đánh giá riêng tùy loại Principal.</p>
+<h3>Permissions Boundary</h3>
+<p>Thường dùng khi cho phép Developer tự tạo IAM User/Role nhưng cần ngăn việc leo thang đặc quyền (Privilege Escalation).</p>
+<h3>Role Policy: AdministratorAccess</h3>
+<div class="flow"><div class="node">Boundary:    Allow S3 + EC2</div>
+<div class="arrow">↓</div>
+<div class="node">Role chỉ có quyền trong phạm vi S3 + EC2</div></div>
+<p>Boundary không tự cấp quyền. Cần kiểm soát việc tạo Role và ngăn Developer tự gỡ hoặc sửa Boundary.</p>
+<h3>IAM Conditions &amp; ABAC</h3>
+<p>Condition bổ sung điều kiện kiểm tra quyền như MFA, IP, Tag, VPC Endpoint hoặc Organization ID.</p>
+<p>ABAC (Attribute-Based Access Control): Quản lý quyền dựa trên thuộc tính, thường là Tag của Principal và Resource.</p>
+<div class="flow"><div class="node">User: Department = Data</div>
+<div class="arrow">↓</div>
+<div class="node">Policy kiểm tra Tag</div>
+<div class="arrow">↓</div>
+<div class="node">EC2: Department = Data → Allow</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Condition Key</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>aws:PrincipalOrgID</td><td>Kiểm tra Principal thuộc Organization nào.</td></tr>
+<tr><td>aws:PrincipalOrgPaths</td><td>Kiểm tra đường dẫn OU của Principal.</td></tr>
+<tr><td>aws:PrincipalTag/&lt;Key&gt;</td><td>Kiểm tra Tag của Principal.</td></tr>
+<tr><td>aws:SourceIp</td><td>Kiểm tra địa chỉ IP nguồn khi thông tin này có sẵn.</td></tr>
+<tr><td>aws:MultiFactorAuthPresent</td><td>Kiểm tra MFA trong các trường hợp Request có Condition Key này.</td></tr></tbody></table></div>
+<h3>Cross-Account Access</h3>
+<p>Có hai cách phổ biến để truy cập tài nguyên của Account khác.</p>
+<h3>1. AssumeRole</h3>
+<div class="flow"><div class="node">Principal Account A</div>
+<div class="arrow">↓ AssumeRole</div>
+<div class="node">IAM Role Account B</div>
+<div class="arrow">↓ Temporary Credentials</div>
+<div class="node">AWS Resources Account B</div></div>
+<p>Principal sử dụng quyền của Role Session tại Account B.</p>
+<h3>2. Resource-Based Policy</h3>
+<div class="flow"><div class="node">Principal Account A</div>
+<div class="arrow">↓</div>
+<div class="node">S3 Bucket Policy Account B</div>
+<div class="arrow">↓</div>
+<div class="node">S3 Bucket</div></div>
+<p>Principal giữ nguyên danh tính tại Account A và truy cập trực tiếp tài nguyên.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">AssumeRole</th><th scope="col">Resource-Based Policy</th></tr></thead><tbody><tr><td>Sử dụng quyền của Role được Assume.</td><td>Giữ nguyên danh tính hiện tại.</td></tr>
+<tr><td>Phù hợp truy cập nhiều tài nguyên, dịch vụ.</td><td>Phù hợp chia sẻ S3, SQS, SNS...</td></tr></tbody></table></div>
+<p>Thông thường, truy cập cross-account cần quyền phù hợp từ cả hai phía.</p>
+<h3>EventBridge Permissions</h3>
+<p>Rule match được Event không đồng nghĩa với có quyền gọi Target.</p>
+<div class="flow flow-h"><span class="node">EventBridge</span>
+<span class="arrow">→</span>
+<span class="node">Lambda Resource Policy</span>
+<span class="arrow">→</span>
+<span class="node">Invoke Lambda</span></div>
+<div class="flow flow-h"><span class="node">EventBridge</span>
+<span class="arrow">→</span>
+<span class="node">Assume IAM Role</span>
+<span class="arrow">→</span>
+<span class="node">Run ECS Task</span></div>
+<h3>S3 Bucket ARN vs Object ARN</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Resource ARN</th></tr></thead><tbody><tr><td>s3:ListBucket</td><td>arn:aws:s3:::my-bucket</td></tr>
+<tr><td>s3:GetObject</td><td>arn:aws:s3:::my-bucket/*</td></tr>
+<tr><td>s3:PutObject</td><td>arn:aws:s3:::my-bucket/*</td></tr>
+<tr><td>s3:DeleteObject</td><td>arn:aws:s3:::my-bucket/*</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AWS IAM Identity Center">
+<summary><span class="t-title">AWS IAM Identity Center</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>IAM Identity Center giúp nhân viên đăng nhập một lần (SSO) để truy cập nhiều AWS Account và ứng dụng được cấp quyền, không cần tạo IAM User riêng trong từng Account.</p>
+<pre class="flow-diagram"><code class="language-text">Employee
+    ↓ SSO
+IAM Identity Center
+    ├── Dev Account  → FullAccess
+    ├── Prod Account → ReadOnly
+    └── Business Applications</code></pre>
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Identity Source</td><td>Nguồn quản lý danh tính: Built-in Directory, Active Directory, Okta, OneLogin...</td></tr>
+<tr><td>Permission Set</td><td>Bộ quyền được định nghĩa sẵn, có thể chứa Managed Policy hoặc Inline Policy.</td></tr>
+<tr><td>Assignment</td><td>Gán User/Group vào AWS Account với Permission Set tương ứng.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Cách hoạt động
+User → Identity Source → SSO Portal
+                            ↓
+                     Chọn AWS Account
+                            ↓
+                     Chọn quyền truy cập
+                            ↓
+                     Temporary Role Session
+                            ↓
+                     AWS Console / CLI</code></pre>
+<p>Identity Center tạo IAM Role tương ứng trong Account khi được cấp quyền qua Permission Set.</p>
+<p>Ví dụ:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Group</th><th scope="col">Account</th><th scope="col">Permission Set</th></tr></thead><tbody><tr><td>Developer</td><td>Dev</td><td>DeveloperAccess</td></tr>
+<tr><td>Developer</td><td>Prod</td><td>ReadOnlyAccess</td></tr>
+<tr><td>Administrator</td><td>Dev / Prod</td><td>AdministratorAccess</td></tr></tbody></table></div>
+<p>Identity Center cũng hỗ trợ ABAC và SSO vào các ứng dụng như Salesforce, Microsoft 365 và SAML Applications.</p>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>IAM Group</td><td>Quản lý nhóm IAM User trong một Account.</td></tr>
+<tr><td>Identity Center Group</td><td>Quản lý quyền truy cập nhiều Account và ứng dụng.</td></tr>
+<tr><td>IAM Identity Center</td><td>Đăng nhập cho nhân viên (Workforce Identity).</td></tr>
+<tr><td>Amazon Cognito</td><td>Đăng nhập cho người dùng ứng dụng web/mobile.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AWS Directory Service &amp; Active Directory integration">
+<summary><span class="t-title">AWS Directory Service &amp; Active Directory integration</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Directory Service giúp ứng dụng trên AWS sử dụng Active Directory (AD) bằng cách tạo AD trên AWS hoặc kết nối AD hiện có.</p>
+<p>Active Directory: Hệ thống quản lý tập trung tài khoản người dùng, nhóm, máy tính và xác thực đăng nhập.</p>
+<h3>Các loại Directory Service</h3>
+<h3>AWS Managed Microsoft AD</h3>
+<p>Microsoft AD đầy đủ, được triển khai trên AWS và do AWS quản lý hạ tầng.</p>
+<div class="flow"><div class="node">User → AWS Application → Microsoft AD trên AWS</div>
+<div class="arrow">↕ Trust</div>
+<div class="node">AD On-premises</div></div>
+<p>Dùng khi: cần Microsoft AD đầy đủ, domain join máy Windows hoặc thiết lập Trust với AD doanh nghiệp.</p>
+<h3>AD Connector</h3>
+<p>Cầu nối chuyển tiếp yêu cầu xác thực từ AWS đến AD hiện có, không tạo Directory mới.</p>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">AWS Service</span>
+<span class="arrow">→</span>
+<span class="node">AD Connector</span>
+<span class="arrow">→</span>
+<span class="node">AD On-premises</span></div>
+<p>Dùng khi: doanh nghiệp đã có AD và muốn tiếp tục quản lý User, Group, Password tại đó.</p>
+<h3>Simple AD</h3>
+<p>Directory độc lập trên AWS, tương thích AD và hỗ trợ các tính năng cơ bản.</p>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">AWS Application</span>
+<span class="arrow">→</span>
+<span class="node">Simple AD</span></div>
+<p>Dùng khi: chỉ cần Directory đơn giản, không cần Trust hoặc Microsoft AD đầy đủ.</p>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Managed Microsoft AD</th><th scope="col">AD Connector</th><th scope="col">Simple AD</th></tr></thead><tbody><tr><td>Tạo Directory mới</td><td>Có</td><td>Không</td><td>Có</td></tr>
+<tr><td>Lưu User trực tiếp</td><td>Có</td><td>Không</td><td>Có</td></tr>
+<tr><td>Kết nối AD hiện có</td><td>Qua Trust</td><td>Chuyển tiếp xác thực</td><td>Không</td></tr>
+<tr><td>Hỗ trợ Trust</td><td>Có</td><td>Không</td><td>Không</td></tr>
+<tr><td>IAM Identity Center</td><td>Có</td><td>Có</td><td>Không</td></tr></tbody></table></div>
+<h3>Active Directory Forest Trust</h3>
+<p>Xét từ góc nhìn AWS Managed Microsoft AD:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Trust</th><th scope="col">Quan hệ</th><th scope="col">Hướng truy cập được phép cấp quyền</th></tr></thead><tbody><tr><td>Outgoing</td><td>AWS AD tin On-premises AD</td><td>On-premises → AWS</td></tr>
+<tr><td>Incoming</td><td>On-premises AD tin AWS AD</td><td>AWS → On-premises</td></tr>
+<tr><td>Two-way</td><td>Hai AD tin nhau</td><td>Hai chiều</td></tr></tbody></table></div>
+<p>Trust không tự động cấp quyền truy cập tài nguyên.</p>
+<h3>Tích hợp IAM Identity Center</h3>
+<div class="flow"><div class="node">Active Directory</div>
+<div class="arrow">↓ Xác thực danh tính</div>
+<div class="node">IAM Identity Center</div>
+<div class="arrow">↓ Account Assignment + Permission Set</div>
+<div class="node">AWS Accounts</div></div>
+<p>AD xác định User là ai; Identity Center quản lý quyền truy cập AWS Account. Có tài khoản AD không đồng nghĩa với có quyền truy cập AWS.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Control Tower">
+<summary><span class="t-title">AWS Control Tower</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Control Tower tự động thiết lập và quản trị môi trường Multi-Account theo cấu hình và quy tắc chung, sử dụng AWS Organizations làm nền tảng.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Landing Zone</td><td>Môi trường Multi-Account được thiết lập theo baseline chuẩn.</td></tr>
+<tr><td>Account Factory</td><td>Tự động cấp phát Account mới theo cấu hình chuẩn.</td></tr>
+<tr><td>Controls (Guardrails)</td><td>Các quy tắc kiểm soát và theo dõi Compliance.</td></tr>
+<tr><td>Drift</td><td>Sai lệch giữa cấu hình hiện tại và cấu hình chuẩn.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">AWS Organizations
+        ↓
+AWS Control Tower
+        ↓
+Landing Zone
+        ├── Account Factory → Tạo Account mới
+        └── Controls → Quản lý Compliance</code></pre>
+<h3>Control Tower Controls</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Control</th><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Preventive</td><td>SCP / RCP</td><td>Ngăn chặn hành động vi phạm.</td></tr>
+<tr><td>Proactive</td><td>CloudFormation Hooks</td><td>Kiểm tra trước khi CloudFormation tạo hoặc cập nhật Resource.</td></tr>
+<tr><td>Detective</td><td>AWS Config Rules</td><td>Phát hiện Resource không tuân thủ.</td></tr></tbody></table></div>
+<p>Ví dụ:</p>
+<div class="flow flow-h"><span class="node">Preventive</span>
+<span class="arrow">→</span>
+<span class="node">Chặn API tại Region bị cấm.</span></div>
+<pre class="flow-diagram"><code class="language-text">Proactive  → Chặn CloudFormation tạo S3 Bucket
+             không đáp ứng quy định.</code></pre>
+<div class="flow flow-h"><span class="node">Detective</span>
+<span class="arrow">→</span>
+<span class="node">Phát hiện Resource đang thiếu Tag.</span></div>
+<h3>Notification &amp; Remediation</h3>
+<p>Có thể cấu hình workflow bổ sung để thông báo và tự động sửa Resource vi phạm.</p>
+<div class="flow"><div class="node">Resource thiếu Tag</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Config → NON_COMPLIANT</div>
+<div class="arrow">↓</div>
+<div class="node">SNS → Thông báo Admin</div>
+<div class="arrow">↓</div>
+<div class="node">Lambda → Sửa Tag theo quy tắc</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Config đánh giá lại</div></div>
+<p>Detective Control không tự động sửa Resource. Workflow remediation cần được cấu hình thêm.</p>
+<h3>Drift</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại Drift</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Account / OU Drift</td><td>Account bị chuyển OU ngoài quy trình quản lý.</td></tr>
+<tr><td>SCP / Control Drift</td><td>SCP do Control Tower quản lý bị sửa hoặc xóa.</td></tr>
+<tr><td>Landing Zone Drift</td><td>IAM Role bắt buộc hoặc Trusted Access bị thay đổi.</td></tr>
+<tr><td>Inheritance Drift</td><td>Account không còn kế thừa đúng baseline từ OU.</td></tr></tbody></table></div>
+<h3>Organizations vs Control Tower</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">AWS Organizations</th><th scope="col">AWS Control Tower</th></tr></thead><tbody><tr><td>Quản lý nhiều Account, OU, Billing, SCP.</td><td>Tự động thiết lập và quản trị môi trường Multi-Account.</td></tr>
+<tr><td>Nền tảng quản lý Account.</td><td>Sử dụng Organizations làm nền tảng.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="LDAP, SAML 2.0, SCIM &amp; Custom Identity Broker">
+<summary><span class="t-title">LDAP, SAML 2.0, SCIM &amp; Custom Identity Broker</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Các giao thức và thành phần giúp tích hợp hệ thống danh tính doanh nghiệp với AWS.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>LDAP</td><td>Giao thức truy vấn Directory và hỗ trợ xác thực tài khoản.</td></tr>
+<tr><td>Identity Provider (IdP)</td><td>Hệ thống xác thực danh tính, ví dụ Okta, AD FS, Entra ID, Keycloak.</td></tr>
+<tr><td>SAML 2.0</td><td>Truyền thông tin xác thực từ IdP sang AWS để đăng nhập SSO.</td></tr>
+<tr><td>SCIM</td><td>Tự động đồng bộ vòng đời User/Group giữa các hệ thống.</td></tr>
+<tr><td>Custom Identity Broker</td><td>Ứng dụng trung gian tự xây dựng để liên kết hệ thống danh tính với AWS.</td></tr>
+<tr><td>AWS STS</td><td>Cấp Temporary Credentials.</td></tr>
+<tr><td>AWS Federation Endpoint</td><td>Chuyển Temporary Credentials thành URL đăng nhập AWS Console.</td></tr></tbody></table></div>
+<h3>SAML 2.0 Federation</h3>
+<p>Sử dụng khi doanh nghiệp có IdP hỗ trợ SAML 2.0, không cần tự xây dựng Identity Broker.</p>
+<pre class="flow-diagram"><code class="language-text">Employee
+    ↓
+IdP → Xác thực với AD / LDAP
+    ↓
+SAML Assertion
+    ↓
+AWS SAML Endpoint / STS
+    (AssumeRoleWithSAML)
+    ↓
+AWS Console</code></pre>
+<p>AWS nhận SAML Assertion thay vì nhận trực tiếp mật khẩu của nhân viên.</p>
+<h3>Custom Identity Broker</h3>
+<p>Sử dụng khi cần tích hợp hệ thống xác thực riêng không hỗ trợ các chuẩn Federation phù hợp.</p>
+<div class="flow"><div class="node">Employee</div>
+<div class="arrow">↓</div>
+<div class="node">Custom Identity Broker</div>
+<div class="arrow">↓</div>
+<div class="node">LDAP Authentication</div>
+<div class="arrow">↓</div>
+<div class="node">AWS STS → Temporary Credentials</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Federation Endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Console</div></div>
+<pre class="flow-diagram"><code class="language-text">SAML vs SCIM
+SAML: IdP → Xác thực đăng nhập → AWS</code></pre>
+<div class="flow flow-h"><span class="node">SCIM: IdP</span>
+<span class="arrow">→</span>
+<span class="node">Đồng bộ Users / Groups</span>
+<span class="arrow">→</span>
+<span class="node">IAM Identity Center</span></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">SAML</th><th scope="col">SCIM</th></tr></thead><tbody><tr><td>Authentication / Federation</td><td>User Provisioning</td></tr>
+<tr><td>Hỗ trợ đăng nhập SSO.</td><td>Tự động tạo, cập nhật, vô hiệu hóa User/Group.</td></tr>
+<tr><td>Xử lý đăng nhập.</td><td>Quản lý vòng đời danh tính.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iamadvanced" class="exam-tips"><h3 id="exam-tips-iamadvanced">Tóm tắt</h3><div class="body">
+<ul><li>Organizations &amp; SCP: Quản lý nhiều Account và giới hạn quyền tối đa.</li>
+<li>Policy Evaluation: Explicit Deny luôn thắng Allow; Boundary giới hạn quyền của User/Role.</li>
+<li>IAM Identity Center: SSO và quản lý quyền truy cập tập trung.</li>
+<li>Directory Service: Tạo AD trên AWS hoặc kết nối AD hiện có.</li>
+<li>Control Tower: Tự động dựng Landing Zone, cấp phát Account và quản lý Compliance.</li>
+<li>LDAP / SAML / SCIM / STS: Truy vấn Directory / đăng nhập liên kết / đồng bộ danh tính / cấp Credential tạm thời.</li></ul>
+</div></aside>

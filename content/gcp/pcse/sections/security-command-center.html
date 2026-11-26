@@ -1,0 +1,115 @@
+<details class="topic" data-track="Tier và kích hoạt Security Command Center">
+<summary><span class="t-title">Tier và kích hoạt Security Command Center</span></summary>
+<div class="body">
+<p>Security Command Center (SCC) là nền tảng quản lý rủi ro và phát hiện mối đe dọa của Google Cloud: tổng hợp asset, finding về lỗ hổng/cấu hình sai, mối đe dọa và tuân thủ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Standard</th><th scope="col">Premium</th><th scope="col">Enterprise (deprecated)</th></tr></thead><tbody>
+<tr><td>Security Health Analytics</td><td>Có (giới hạn)</td><td>Có</td><td>Có</td></tr>
+<tr><td>SHA custom module</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Event / Container / VM Threat Detection</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Attack path simulation, toxic combinations</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Security posture, compliance monitoring</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Compliance Manager, Mandiant CVE assessment</td><td>Giới hạn</td><td>Có</td><td>Có</td></tr>
+<tr><td>Multi-cloud (AWS, Azure), Google SecOps, Mandiant Attack Surface Management</td><td>Không</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<ul><li>Ngoài ra còn tier <strong>Standard-legacy</strong> cho tổ chức kích hoạt từ trước.</li>
+<li><strong>Enterprise đã deprecated</strong>: tổ chức đang dùng sẽ được chuyển tự động sang Premium vào hoặc sau ngày 21/5/2027.</li>
+<li>Kích hoạt: Premium ở cấp organization hoặc project (một số tính năng như attack path simulation, security posture cần kích hoạt ở organization); Standard ở cấp organization.</li>
+<li>Kích hoạt ở organization để có bức tranh toàn bộ, project mới tự được bao phủ; phân quyền xem finding theo folder/project bằng IAM.</li></ul>
+<p>So với AWS: SCC gộp vai trò Security Hub (tổng hợp, chuẩn), GuardDuty (Event/Container/VM Threat Detection), Inspector (lỗ hổng) và một phần Config (SHA).</p>
+</div>
+</details>
+<details class="topic" data-track="Dịch vụ phát hiện tích hợp sẵn">
+<summary><span class="t-title">Dịch vụ phát hiện tích hợp sẵn</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Nguồn dữ liệu</th><th scope="col">Ví dụ finding</th></tr></thead><tbody>
+<tr><td>Security Health Analytics (SHA)</td><td>Cấu hình asset (quét real-time/batch)</td><td>Bucket public, firewall mở 0.0.0.0/0 cho SSH, SA key user-managed, MFA chưa bật, Cloud SQL public IP, thiếu CMEK, flow logs tắt</td></tr>
+<tr><td>Event Threat Detection</td><td>Cloud Logging (audit log, DNS, flow...) — agentless</td><td>Grant IAM bất thường cho identity ngoài, kết nối tới domain malware/crypto mining, exfiltration BigQuery/Cloud SQL, brute force SSH, persistence qua SA key</td></tr>
+<tr><td>Container Threat Detection</td><td>Kernel/runtime của node GKE</td><td>Binary lạ được thực thi trong container, reverse shell, thư viện độc hại được nạp</td></tr>
+<tr><td>VM Threat Detection</td><td>Quét bộ nhớ VM từ hypervisor (không cần agent)</td><td>Crypto miner, kernel-mode rootkit, malware</td></tr>
+<tr><td>Sensitive Actions Service</td><td>Admin Activity log</td><td>Hành động nhạy cảm có thể gây hại nếu do kẻ xấu thực hiện (ví dụ thay đổi billing, sửa role tổ chức)</td></tr>
+<tr><td>Web Security Scanner</td><td>Quét ứng dụng web public (App Engine, GKE, Compute)</td><td>XSS, mixed content, thư viện lỗi thời, mật khẩu dạng clear text</td></tr>
+<tr><td>Integrated services</td><td>Cloud Armor, SDP discovery, Cloud IDS, Agent Anomaly Detection, đối tác</td><td>Finding từ sản phẩm khác đưa về một nơi</td></tr></tbody></table></div>
+<h3>Ưu tiên hóa rủi ro</h3>
+<ul><li><strong>Attack path simulation</strong>: mô phỏng kẻ tấn công từ internet tới tài nguyên giá trị cao (<em>high-value resource set</em> do bạn định nghĩa) → <strong>attack exposure score</strong> cho finding/resource.</li>
+<li><strong>Toxic combinations</strong>: nhóm các vấn đề riêng lẻ (ví dụ VM public + lỗ hổng RCE + SA quyền cao) thành một rủi ro lớn cần xử lý trước.</li>
+<li>Kết quả discovery của SDP nâng mức nghiêm trọng cho resource chứa dữ liệu nhạy cảm.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="SHA custom module và security posture">
+<summary><span class="t-title">SHA custom module và security posture</span></summary>
+<div class="body">
+<h3>SHA custom module</h3>
+<ul><li>Detector tự định nghĩa bằng YAML với biểu thức CEL trên thuộc tính asset (resource type hỗ trợ: Compute, Cloud Storage, BigQuery, IAM, GKE, Cloud Run, Secret Manager...).</li>
+<li>Bật ở organization, folder hoặc project; chạy cùng chu kỳ quét của SHA; cần Premium (hoặc Enterprise).</li>
+<li>Có API test/simulate trước khi bật; mặc định tối đa 100 custom module (tăng được).</li></ul>
+<pre><code class="language-yaml"># Phát hiện bucket không bật retention policy
+severity: MEDIUM
+description: "Bucket chứa log chưa có retention policy"
+recommendation: "Đặt retention policy và cân nhắc Bucket Lock"
+resource_selector:
+  resource_types:
+    - storage.googleapis.com/Bucket
+predicate:
+  expression: "resource.name.contains('logs') &amp;&amp; !has(resource.retentionPolicy)"</code></pre>
+<pre><code class="language-bash">gcloud scc custom-modules sha create --organization=123456789012 \
+  --display-name=bucket_no_retention --enablement-state=enabled \
+  --custom-config-from-file=module.yaml</code></pre>
+<h3>Security posture</h3>
+<pre class="flow-diagram"><code class="language-text">Posture
+ └── Policy set (thường tương ứng một chuẩn: CIS, NIST SP 800-53, ISO 27001, PCI DSS...)
+      ├── Policy phòng ngừa: org policy constraint (managed + custom)
+      └── Policy phát hiện: SHA detector (built-in + custom module)
+Posture deployment ──► organization | folder | project (kế thừa xuống, cấp dưới ghi đè khi xung đột)
+Drift (ai đó sửa lệch posture) ──► finding trong SCC</code></pre>
+<ul><li>Template có sẵn: Secure by default, Secure AI, BigQuery, Cloud Storage, VPC, CIS 2.0, NIST SP 800-53, ISO 27001, PCI DSS — bản "essentials" dùng ngay, bản "extended" cần tùy chỉnh.</li>
+<li>Một posture deployment cho mỗi organization/folder/project; thường đặt baseline ở organization và posture chặt hơn ở folder nhạy cảm.</li>
+<li>Cần Premium/Enterprise và kích hoạt SCC ở organization.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Quản lý finding và tự động hóa">
+<summary><span class="t-title">Quản lý finding và tự động hóa</span></summary>
+<div class="body">
+<h3>Vòng đời finding</h3>
+<ul><li>Finding có state ACTIVE/INACTIVE (tự INACTIVE khi cấu hình được sửa với SHA), severity, category, resource, có thể gắn <strong>security mark</strong> (nhãn của bạn, ví dụ owner, ngoại lệ đã duyệt).</li>
+<li><strong>Mute rule</strong> ẩn finding chấp nhận được hoặc nhiễu (static — áp dụng lâu dài, dynamic — tạm thời/có hết hạn); finding bị mute vẫn được lưu để audit.</li>
+<li>IAM: <code>roles/securitycenter.adminViewer</code>, <code>findingsViewer</code>, <code>findingsEditor</code>... cấp theo organization/folder/project để team chỉ thấy finding của mình.</li></ul>
+<h3>Xuất và tự động phản ứng</h3>
+<div class="flow"><div class="node">SCC finding mới/cập nhật</div>
+<div class="arrow">↓ notification config (filter theo severity/category)</div>
+<div class="node">Pub/Sub topic</div>
+<div class="arrow">↓</div>
+<div class="node">Cloud Run function: khắc phục tự động (gỡ allUsers, đóng firewall rule, disable SA key) / tạo ticket / gửi chat</div>
+<div class="arrow">↓ song song</div>
+<div class="node">Continuous export sang BigQuery để báo cáo xu hướng; tích hợp SIEM (Google SecOps, Splunk...)</div></div>
+<pre><code class="language-bash">gcloud scc notifications create high-findings --organization=123456789012 \
+  --location=global --pubsub-topic=projects/sec-ops/topics/scc-findings \
+  --filter='state="ACTIVE" AND (severity="HIGH" OR severity="CRITICAL")'
+
+gcloud scc muteconfigs create mute-dev-public-ip --organization=123456789012 \
+  --location=global --description="IP public được duyệt ở dev sandbox" \
+  --filter='category="PUBLIC_IP_ADDRESS" AND resource.projectDisplayName="dev-sandbox"'</code></pre>
+<h3>Compliance trong SCC</h3>
+<p>Compliance dashboard/Compliance Manager ánh xạ finding SHA vào control của chuẩn (CIS, PCI DSS, NIST, ISO) — dùng làm bằng chứng tuân thủ, kết hợp Assured Workloads cho môi trường được quản lý.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Phát hiện VM bị cài crypto miner, không muốn cài agent</td><td>VM Threat Detection (SCC Premium)</td><td>Container Threat Detection chỉ cho GKE.</td></tr>
+<tr><td>Phát hiện ai đó cấp IAM cho tài khoản gmail.com</td><td>Event Threat Detection (anomalous IAM grant) — phòng ngừa bằng domain restricted sharing</td><td>SHA quét cấu hình theo chu kỳ, không phải detector chính cho hành vi này.</td></tr>
+<tr><td>Container GKE chạy binary không có trong image gốc</td><td>Container Threat Detection</td><td>Artifact Analysis chỉ quét image, không thấy runtime.</td></tr>
+<tr><td>Cần kiểm tra quy tắc nội bộ không có trong detector sẵn (ví dụ bucket log phải có retention)</td><td>SHA custom module</td><td>Org policy custom constraint chặn lúc tạo, không báo resource cũ.</td></tr>
+<tr><td>Áp chuẩn CIS cho cả tổ chức, chặn và phát hiện, theo dõi drift</td><td>Security posture (template CIS) deploy ở organization</td><td>Tự viết từng org policy và module rời rạc khó theo dõi drift.</td></tr>
+<tr><td>Hàng nghìn finding, cần biết cái nào dẫn tới dữ liệu quan trọng</td><td>Attack path simulation + high-value resource set, toxic combinations</td><td>Chỉ sắp theo severity bỏ qua bối cảnh phơi nhiễm.</td></tr>
+<tr><td>Finding "public IP" trong sandbox đã được chấp nhận rủi ro</td><td>Mute rule theo project/category (kèm security mark ghi lý do)</td><td>Xóa finding không được; tắt detector làm mất bảo vệ chỗ khác.</td></tr>
+<tr><td>Tự động gỡ quyền public khi bucket bị public</td><td>Notification config → Pub/Sub → Cloud Run function khắc phục</td><td>Kiểm tra dashboard thủ công không tự động.</td></tr>
+<tr><td>Tổ chức đang dùng SCC Enterprise, lo về lộ trình</td><td>Enterprise deprecated, tự chuyển sang Premium từ 21/5/2027 — lên kế hoạch cho tính năng multi-cloud/SecOps</td><td>Bẫy: chọn Enterprise cho triển khai mới.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-security-command-center" class="exam-tips"><h3 id="exam-tips-security-command-center">Tóm tắt</h3><div class="body">
+<ul><li>Tier: Standard (SHA giới hạn), Premium (threat detection, custom module, posture, attack path), Enterprise deprecated → Premium từ 21/5/2027.</li>
+<li>SHA = cấu hình; ETD = log; Container TD = runtime GKE; VM TD = bộ nhớ VM; Web Security Scanner = ứng dụng web.</li>
+<li>Custom module (CEL, phát hiện) vs custom constraint (chặn); posture gom cả hai và báo drift.</li>
+<li>Ưu tiên: attack exposure score, high-value resource set, toxic combinations.</li>
+<li>Vận hành: mute rule, security mark, notification config → Pub/Sub → tự động khắc phục, export BigQuery/SIEM.</li></ul>
+</div></aside>

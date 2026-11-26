@@ -1,0 +1,107 @@
+<details class="topic" data-track="Mã hóa đĩa">
+<summary><span class="t-title">Mã hóa đĩa</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Mã hóa ở đâu</th><th scope="col">Phạm vi</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Server-side encryption (SSE) với PMK</td><td>Storage của managed disk</td><td>OS/data disk, snapshot, image</td><td>Mặc định, luôn bật</td></tr>
+<tr><td>SSE với CMK</td><td>Storage, key trong Key Vault/Managed HSM qua <strong>Disk Encryption Set</strong></td><td>Như trên</td><td>Kiểm soát/thu hồi key; có auto key rotation</td></tr>
+<tr><td><strong>Encryption at host</strong></td><td>Trên host VM trước khi dữ liệu tới storage</td><td>Thêm temp disk, OS/data disk cache, luồng dữ liệu</td><td>Không dùng CPU của VM, hỗ trợ mọi OS; cần đăng ký feature <code>EncryptionAtHost</code> ở subscription</td></tr>
+<tr><td>Azure Disk Encryption (ADE)</td><td>Trong guest OS (BitLocker/DM-Crypt), key trong Key Vault</td><td>OS/data disk</td><td>Dùng CPU VM, giới hạn OS/size; Microsoft khuyến nghị chuyển sang encryption at host (ADE có lộ trình ngừng)</td></tr>
+<tr><td>Confidential disk encryption</td><td>Gắn với vTPM của Confidential VM</td><td>OS disk của CVM</td><td>Key giải phóng chỉ khi attestation thành công</td></tr></tbody></table></div>
+<pre><code class="language-bash">az feature register --namespace Microsoft.Compute --name EncryptionAtHost
+az disk-encryption-set create -g rg-sec -n des-prod --key-url &lt;key-url&gt; --source-vault kv-cmk-prod \
+  --enable-auto-key-rotation true
+az vm create -g rg-app -n vm-api --image Ubuntu2204 --encryption-at-host true \
+  --os-disk-encryption-set des-prod --security-type TrustedLaunch</code></pre>
+<p>Disk Encryption Set cần identity có quyền wrap/unwrap trên key; Key Vault phải bật purge protection.</p>
+</div>
+</details>
+<details class="topic" data-track="Security type: Trusted launch và Confidential VM">
+<summary><span class="t-title">Security type: Trusted launch và Confidential VM</span></summary>
+<div class="body">
+<ul><li><strong>Security type</strong>: Standard, <strong>Trusted launch</strong> (mặc định cho VM Gen2 mới), Confidential virtual machines.</li>
+<li>Trusted launch gồm: <strong>Secure Boot</strong> (chỉ chạy bootloader/kernel/driver được ký), <strong>vTPM</strong> (lưu key, đo đạc boot), <strong>integrity monitoring</strong> (boot integrity qua Guest Attestation extension, báo cáo trong Defender for Cloud).</li>
+<li>Confidential VM (AMD SEV-SNP, Intel TDX): mã hóa bộ nhớ bằng phần cứng, cô lập khỏi hypervisor/host admin; kết hợp confidential disk encryption.</li>
+<li>Có thể nâng Gen2 Standard → Trusted launch cho VM hiện có (cần dừng VM).</li>
+<li>Azure Policy/Defender recommendation: "Secure Boot should be enabled", "vTPM should be enabled", "Guest Attestation extension should be installed".</li></ul>
+<pre><code class="language-bash">az vm update -g rg-app -n vm-api --set securityProfile.securityType=TrustedLaunch \
+  --enable-secure-boot true --enable-vtpm true</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Bastion và just-in-time VM access">
+<summary><span class="t-title">Azure Bastion và just-in-time VM access</span></summary>
+<div class="body">
+<h3>Azure Bastion</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Tính năng</th></tr></thead><tbody>
+<tr><td>Developer</td><td>Miễn phí, chia sẻ, không cần AzureBastionSubnet, 1 kết nối, cho dev/test</td></tr>
+<tr><td>Basic</td><td>RDP/SSH qua portal, VNet peering</td></tr>
+<tr><td>Standard</td><td>Thêm native client (<code>az network bastion rdp/ssh</code>), IP-based connection, shareable link, scale host, file transfer</td></tr>
+<tr><td>Premium</td><td>Thêm <strong>session recording</strong>, <strong>private-only deployment</strong> (không IP public)</td></tr></tbody></table></div>
+<ul><li>Subnet tên <code>AzureBastionSubnet</code>, tối thiểu /26; VM không cần IP public; kết nối qua TLS 443 tới Bastion.</li>
+<li>NSG trên AzureBastionSubnet phải cho các luồng bắt buộc (443 từ Internet/GatewayManager, outbound tới VirtualNetwork 3389/22…). NSG của VM chỉ cần cho RDP/SSH từ subnet Bastion.</li>
+<li>Kết hợp Entra ID login cho VM, SSH key trong Key Vault.</li></ul>
+<h3>Just-in-time (JIT) VM access</h3>
+<ul><li>Thuộc <strong>Defender for Servers Plan 2</strong>. Mặc định khóa port quản trị (22, 3389, 5985, 5986) bằng NSG/Azure Firewall rule deny.</li>
+<li>User có quyền (<code>Microsoft.Security/locations/jitNetworkAccessPolicies/initiate/action</code>) xin mở port cho IP của mình trong khoảng thời gian tối đa đã cấu hình (ví dụ 3 giờ) → tự đóng lại.</li>
+<li>Ép dùng JIT: Azure Policy/recommendation "Management ports of virtual machines should be protected with just-in-time network access control".</li></ul>
+<pre><code class="language-bash">az network bastion ssh -g rg-net -n bas-hub --target-resource-id &lt;vm-resource-id&gt; \
+  --auth-type AAD</code></pre>
+<p>So với AWS/GCP: Bastion ≈ EC2 Instance Connect Endpoint / Session Manager; IAP TCP forwarding của Google Cloud.</p>
+</div>
+</details>
+<details class="topic" data-track="Azure Arc, Defender for Servers và agentless scanning">
+<summary><span class="t-title">Azure Arc, Defender for Servers và agentless scanning</span></summary>
+<div class="body">
+<h3>Azure Arc-enabled servers</h3>
+<ul><li>Cài <strong>Connected Machine agent</strong> trên server on-prem/AWS/GCP → server thành resource Azure: Azure Policy, Machine Configuration, Defender for Servers, Azure Monitor Agent, Update Manager, RBAC.</li>
+<li>Onboard bằng service principal có role "Azure Connected Machine Onboarding" (không dùng tài khoản cá nhân); với AWS/GCP, connector của Defender for Cloud tự động provision Arc.</li>
+<li>Nối mạng qua private endpoint (Azure Arc Private Link Scope) nếu yêu cầu.</li></ul>
+<h3>Defender for Servers</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Plan 1</th><th scope="col">Plan 2</th></tr></thead><tbody>
+<tr><td>Microsoft Defender for Endpoint (EDR) tích hợp, auto-provision</td><td>Có</td><td>Có</td></tr>
+<tr><td>Defender Vulnerability Management (core)</td><td>Có</td><td>Có + premium</td></tr>
+<tr><td>Agentless scanning (vulnerability, secret, malware trên disk snapshot)</td><td>—</td><td>Có</td></tr>
+<tr><td>JIT VM access, File integrity monitoring, network map</td><td>—</td><td>Có</td></tr>
+<tr><td>Free data ingestion cho một số bảng bảo mật vào Log Analytics</td><td>—</td><td>Có</td></tr></tbody></table></div>
+<ul><li>Bật ở subscription (Azure) hoặc connector (AWS/GCP); có thể chọn plan theo từng resource.</li>
+<li><strong>Agentless scanning</strong>: chụp snapshot đĩa, phân tích ngoài VM, không ảnh hưởng hiệu năng; có thể loại trừ theo tag; hỗ trợ đĩa mã hóa CMK (cấu hình quyền).</li>
+<li>Vulnerability findings: MDVM (agent MDE) và/hoặc agentless; recommendation "Machines should have vulnerability findings resolved".</li>
+<li>EDR: MDE onboarding tự động, Defender for Endpoint chế độ active; alert vào Defender XDR.</li></ul>
+<pre><code class="language-bash">az security pricing create -n VirtualMachines --tier Standard --subplan P2</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Machine Configuration">
+<summary><span class="t-title">Azure Machine Configuration</span></summary>
+<div class="body">
+<ul><li>Tên cũ: Azure Policy Guest Configuration. Audit và áp cấu hình <strong>bên trong OS</strong> (password policy, service, registry, TLS, phần mềm cài đặt) cho Azure VM và Arc server.</li>
+<li>Yêu cầu: extension Machine Configuration + <strong>system-assigned managed identity</strong> (initiative built-in "Deploy prerequisites to enable Guest Configuration policies on virtual machines").</li>
+<li>Assignment type: <strong>Audit</strong>, <strong>ApplyAndMonitor</strong> (áp một lần, báo cáo drift), <strong>ApplyAndAutoCorrect</strong> (tự sửa drift).</li>
+<li>Package cấu hình viết bằng DSC (PowerShell) và publish qua custom policy DeployIfNotExists.</li>
+<li>Baseline có sẵn: Windows/Linux security baseline (MCSB) — recommendation "Vulnerabilities in security configuration on your machines should be remediated".</li></ul>
+<pre class="flow-diagram">Azure Policy (DINE) --&gt; guestConfigurationAssignment trên VM/Arc
+                          |
+         Machine Configuration agent (trong OS) chạy DSC
+                          |
+        Compliant / NonCompliant --&gt; Azure Policy compliance, Defender for Cloud</pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Mã hóa cả temp disk và cache, không tốn CPU VM, mọi OS</td><td>Encryption at host</td><td>ADE dùng CPU VM và không mã hóa temp disk theo cách này; SSE không bao phủ temp disk/cache.</td></tr>
+<tr><td>Kiểm soát key mã hóa managed disk và tự xoay key</td><td>SSE với CMK qua Disk Encryption Set (auto key rotation)</td><td>PMK do Microsoft giữ key.</td></tr>
+<tr><td>Chặn rootkit/bootkit ở VM mới</td><td>Trusted launch: Secure Boot + vTPM + integrity monitoring</td><td>Defender for Endpoint không kiểm soát chuỗi boot.</td></tr>
+<tr><td>Admin RDP vào VM không IP public, cần ghi lại phiên</td><td>Azure Bastion Premium (session recording)</td><td>Basic/Standard không có session recording.</td></tr>
+<tr><td>Port 3389 chỉ mở khi cần, theo IP người xin, tự đóng</td><td>JIT VM access (Defender for Servers Plan 2)</td><td>NSG rule thủ công dễ quên đóng; Plan 1 không có JIT.</td></tr>
+<tr><td>Đưa server on-prem và EC2 vào Defender for Servers</td><td>Arc Connected Machine agent (AWS connector tự provision Arc) + bật plan</td><td>Cài MDE riêng lẻ không có posture/Policy của Azure.</td></tr>
+<tr><td>Quét lỗ hổng VM mà không cài agent, kể cả VM tắt hoặc tối thiểu tài nguyên</td><td>Agentless scanning (Plan 2 hoặc Defender CSPM)</td><td>MDVM agent-based cần MDE chạy trong VM.</td></tr>
+<tr><td>Ép mọi Windows server có cấu hình TLS chuẩn và tự sửa nếu bị đổi</td><td>Machine Configuration ApplyAndAutoCorrect (cần system-assigned MI)</td><td>Azure Policy thường chỉ thấy thuộc tính ARM, không vào trong OS.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>SSE (PMK/CMK qua Disk Encryption Set) vs encryption at host (temp disk + cache) vs ADE (in-guest, đang được thay thế) vs confidential disk.</li>
+<li>Trusted launch: Secure Boot, vTPM, integrity monitoring; Confidential VM cho dữ liệu in use.</li>
+<li>Bastion: AzureBastionSubnet /26; Standard có native client; Premium có session recording, private-only.</li>
+<li>JIT thuộc Defender for Servers Plan 2.</li>
+<li>Arc cho hybrid/multicloud; P1 = MDE + MDVM core; P2 = agentless, JIT, FIM, MDVM premium.</li>
+<li>Machine Configuration: extension + system-assigned MI; Audit / ApplyAndMonitor / ApplyAndAutoCorrect.</li></ul></aside>

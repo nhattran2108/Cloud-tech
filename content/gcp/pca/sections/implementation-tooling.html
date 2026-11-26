@@ -1,0 +1,100 @@
+<details class="topic" data-track="API management: Apigee, API Gateway &amp; thực hành tốt">
+<summary><span class="t-title">API management: Apigee, API Gateway &amp; thực hành tốt</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Apigee</th><th scope="col">API Gateway</th></tr></thead><tbody><tr><td>Đối tượng</td><td>API doanh nghiệp, đối tác/bên ngoài, sản phẩm API</td><td>API đơn giản trước backend serverless (Cloud Run, Cloud Run functions)</td></tr>
+<tr><td>Tính năng</td><td>Policy đầy đủ (OAuth, API key, quota, spike arrest, transform, mediation), analytics, developer portal, monetization, API product</td><td>Xác thực (API key, JWT), định nghĩa bằng OpenAPI, quota cơ bản</td></tr>
+<tr><td>Triển khai</td><td>Apigee (managed trên Google Cloud) hoặc Apigee hybrid (runtime chạy trong môi trường khách hàng)</td><td>Managed, serverless</td></tr>
+<tr><td>Chọn khi</td><td>Onboard nhiều đối tác, bọc hệ thống cũ, cần analytics/kiếm tiền từ API</td><td>Nhu cầu nhẹ, chi phí thấp</td></tr></tbody></table></div>
+<h3>Best practice khi thiết kế API</h3>
+<ul><li>Thiết kế API-first bằng OpenAPI; versioning rõ ràng (<code>/v1</code>), không phá vỡ client cũ.</li>
+<li>Bảo vệ backend: quota theo app/đối tác, spike arrest, cache response, Cloud Armor trước Apigee cho WAF/DDoS.</li>
+<li>Façade cho hệ thống cũ (mainframe, ERP, SOAP): Apigee chuyển đổi REST ↔ SOAP, che giấu chi tiết nội bộ, cho phép thay backend dần (strangler fig).</li>
+<li>Apigee cũng dùng được làm gateway trước API LLM/agent: xác thực, quota theo ứng dụng, analytics; có thể kết hợp Model Armor để sàng lọc prompt/response.</li></ul>
+<p><strong>So với AWS</strong>: Apigee ≈ API Gateway của AWS cộng thêm tính năng quản lý sản phẩm API/developer portal/monetization; API Gateway của Google nhẹ hơn.</p>
+</div>
+</details>
+<details class="topic" data-track="Tương tác lập trình: Cloud Shell, SDK, emulator">
+<summary><span class="t-title">Tương tác lập trình: Cloud Shell, SDK, emulator</span></summary>
+<div class="body">
+<h3>Công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Cloud Shell (Terminal + Editor)</td><td>Shell trên trình duyệt, đã cài sẵn gcloud, kubectl, Terraform; xác thực sẵn theo người dùng console; home directory lưu bền</td></tr>
+<tr><td>Cloud Code</td><td>Plugin IDE (VS Code, JetBrains) để phát triển, debug ứng dụng Kubernetes/Cloud Run, tích hợp Gemini Code Assist</td></tr>
+<tr><td><code>gcloud</code></td><td>CLI chính cho hầu hết dịch vụ</td></tr>
+<tr><td><code>gcloud storage</code></td><td>CLI khuyến nghị cho Cloud Storage (nhanh hơn, hỗ trợ tính năng mới)</td></tr>
+<tr><td><code>gsutil</code></td><td>CLI cũ cho Cloud Storage, được duy trì tối thiểu, không hỗ trợ tính năng mới như soft delete; exam guide vẫn nhắc tên</td></tr>
+<tr><td><code>bq</code></td><td>CLI cho BigQuery (query, load, tạo dataset)</td></tr>
+<tr><td><code>kubectl</code></td><td>Quản lý Kubernetes/GKE</td></tr></tbody></table></div>
+<h3>Cloud emulators</h3>
+<ul><li>Emulator chạy cục bộ cho Pub/Sub, Firestore (và Datastore), Bigtable, Spanner: test nhanh, không tốn tiền, không cần mạng.</li>
+<li>Emulator không mô phỏng đầy đủ IAM, quota, hiệu năng → vẫn cần integration test trên môi trường thật.</li></ul>
+<pre><code class="language-bash">gcloud emulators pubsub start --project=local-test &amp;
+$(gcloud beta emulators pubsub env-init)   # đặt PUBSUB_EMULATOR_HOST cho client library
+gcloud storage cp ./report.csv gs://analytics-landing/2026/11/
+bq query --use_legacy_sql=false 'SELECT COUNT(*) FROM sales.orders WHERE order_date = CURRENT_DATE()'</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Infrastructure as Code: Terraform, Infrastructure Manager, Config Connector">
+<summary><span class="t-title">Infrastructure as Code: Terraform, Infrastructure Manager, Config Connector</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Mô hình</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Terraform (Google provider)</td><td>Declarative HCL, state file</td><td>Chuẩn de facto cho Google Cloud và multicloud; module chuẩn (Cloud Foundation Toolkit) cho landing zone</td></tr>
+<tr><td>Infrastructure Manager</td><td>Dịch vụ managed chạy Terraform (lưu state, chạy plan/apply, audit)</td><td>Muốn Terraform mà không tự vận hành runner/state; thay thế Deployment Manager</td></tr>
+<tr><td>Config Connector</td><td>Quản resource Google Cloud bằng manifest Kubernetes (CRD)</td><td>Team quen GitOps/Kubernetes, muốn quản hạ tầng cùng cơ chế với ứng dụng (Config Sync)</td></tr>
+<tr><td>Cloud Deployment Manager</td><td>YAML + Jinja/Python</td><td>Đã hết hỗ trợ (01/04/2026); chỉ migrate đi</td></tr></tbody></table></div>
+<h3>Thực hành Terraform</h3>
+<ul><li>Remote state trong Cloud Storage bucket có versioning, khóa state; tách state theo môi trường/thành phần để giảm blast radius.</li>
+<li>Pipeline: <code>plan</code> trong PR → review → <code>apply</code> bằng service account riêng (impersonation hoặc Workload Identity Federation), không chạy apply từ laptop.</li>
+<li>Policy-as-code kiểm plan (ví dụ cấm bucket public, bắt buộc label) trước khi apply.</li>
+<li>Phát hiện drift: chạy plan định kỳ; không sửa tay trong console.</li></ul>
+<pre><code class="language-yaml"># Cloud Build: plan trên PR, apply khi merge vào main
+steps:
+- name: hashicorp/terraform:1.9
+  entrypoint: sh
+  args: ["-c", "terraform init &amp;&amp; terraform plan -out=tfplan"]
+- name: hashicorp/terraform:1.9
+  entrypoint: sh
+  args: ["-c", "if [ \"$BRANCH_NAME\" = main ]; then terraform apply -auto-approve tfplan; fi"]
+serviceAccount: projects/infra-prj/serviceAccounts/tf-deployer@infra-prj.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Google API: client library, xác thực &amp; best practice">
+<summary><span class="t-title">Google API: client library, xác thực &amp; best practice</span></summary>
+<div class="body">
+<h3>Client library &amp; ADC</h3>
+<ul><li>Ưu tiên <strong>Cloud Client Libraries</strong> (idiomatic theo ngôn ngữ, gRPC, retry mặc định hợp lý) hơn gọi REST thủ công.</li>
+<li><strong>Application Default Credentials (ADC)</strong>: code không chứa credential; library tự tìm theo thứ tự: biến môi trường <code>GOOGLE_APPLICATION_CREDENTIALS</code> → credential người dùng từ <code>gcloud auth application-default login</code> → service account gắn với resource (metadata server). Cùng code chạy được trên laptop dev và production.</li>
+<li>Không nhúng API key/service account key vào code; API key chỉ cho API công khai hỗ trợ và nên giới hạn theo API/referrer/IP.</li></ul>
+<h3>Best practice khi gọi API</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Vấn đề</th><th scope="col">Thực hành</th></tr></thead><tbody><tr><td>Lỗi tạm thời (429, 503)</td><td>Retry với truncated exponential backoff + jitter; chỉ retry thao tác idempotent hoặc dùng request ID</td></tr>
+<tr><td>Quota/rate limit</td><td>Theo dõi quota trong Cloud Monitoring, xin tăng trước; batch request; phân tán tải</td></tr>
+<tr><td>Danh sách lớn</td><td>Pagination (page token), field mask để chỉ lấy trường cần</td></tr>
+<tr><td>Thao tác dài</td><td>Long-running operation: poll trạng thái thay vì chờ đồng bộ</td></tr>
+<tr><td>Truy cập riêng tư</td><td>Private Google Access / PSC endpoint cho Google API; VPC SC với restricted VIP</td></tr>
+<tr><td>Quan sát</td><td>Bật logging/tracing của client (OpenTelemetry), ghi request ID khi báo lỗi</td></tr></tbody></table></div>
+<h3>Tư vấn team dev/ops khi triển khai</h3>
+<ul><li>Chuẩn hóa: template repo, pipeline mẫu, module Terraform, quy ước label/đặt tên.</li>
+<li>Công cụ migration dữ liệu và hệ thống (DMS, Migrate to VMs, Storage Transfer) gắn vào runbook có test.</li>
+<li>Gemini Cloud Assist/Gemini Code Assist hỗ trợ sinh IaC, lệnh, giải thích lỗi; luôn review trước khi áp dụng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Công bố API cho hàng trăm đối tác, cần API key, quota theo đối tác, developer portal, analytics</td><td>Apigee</td><td>Quản lý sản phẩm API đầy đủ. Bẫy: API Gateway (thiếu portal/analytics/monetization).</td></tr>
+<tr><td>Một API nội bộ nhỏ trước Cloud Run functions, cần xác thực JWT, chi phí thấp</td><td>API Gateway</td><td>Nhẹ, serverless. Bẫy: Apigee (quá mức cần).</td></tr>
+<tr><td>API phải chạy runtime trong data center của khách hàng vì quy định</td><td>Apigee hybrid</td><td>Runtime on-prem, management plane trên Google Cloud. Bẫy: Apigee managed thuần.</td></tr>
+<tr><td>Code chạy trên laptop dev và Cloud Run, không muốn sửa phần xác thực</td><td>Application Default Credentials</td><td>Tự chọn credential theo môi trường. Bẫy: đóng gói key JSON vào image.</td></tr>
+<tr><td>Client nhận lỗi 429 khi gọi API liên tục</td><td>Exponential backoff + jitter, kiểm tra/xin tăng quota</td><td>Giảm áp lực, tránh retry storm. Bẫy: retry ngay lập tức vòng lặp.</td></tr>
+<tr><td>Test tích hợp Spanner/Bigtable trong CI không tốn tiền</td><td>Cloud emulator (Spanner/Bigtable)</td><td>Cục bộ, nhanh. Bẫy: instance thật dùng chung.</td></tr>
+<tr><td>Muốn Terraform nhưng không muốn tự quản state và runner</td><td>Infrastructure Manager</td><td>Terraform managed. Bẫy: Deployment Manager (hết hỗ trợ).</td></tr>
+<tr><td>Script mới thao tác Cloud Storage, cần soft delete và hiệu năng tốt</td><td><code>gcloud storage</code></td><td>CLI khuyến nghị. Bẫy: gsutil (legacy, không hỗ trợ tính năng mới).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-implementation-tooling" class="exam-tips"><h3 id="exam-tips-implementation-tooling">Tóm tắt</h3><div class="body">
+<ul><li>Apigee (đối tác, portal, analytics, monetization, hybrid) vs API Gateway (nhẹ, serverless backend).</li>
+<li>Cloud Shell, Cloud Code; gcloud, <code>gcloud storage</code> (khuyến nghị) thay gsutil (legacy), bq, kubectl.</li>
+<li>Emulator: Pub/Sub, Firestore/Datastore, Bigtable, Spanner — cho unit/integration test cục bộ.</li>
+<li>IaC: Terraform (+ remote state GCS), Infrastructure Manager (Terraform managed), Config Connector (KRM); Deployment Manager đã hết hỗ trợ.</li>
+<li>API: Cloud Client Libraries + ADC, exponential backoff + jitter, quota, pagination, long-running operation.</li></ul>
+</div></aside>

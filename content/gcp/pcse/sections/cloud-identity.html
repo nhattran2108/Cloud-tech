@@ -1,0 +1,119 @@
+<details class="topic" data-track="Cloud Identity và tài khoản super admin">
+<summary><span class="t-title">Cloud Identity và tài khoản super admin</span></summary>
+<div class="body">
+<h3>Identity trong Google Cloud đến từ đâu</h3>
+<p>Google Cloud không có kho user riêng như IAM user của AWS. Người dùng là <strong>Google account được quản lý</strong> trong Cloud Identity hoặc Google Workspace (cùng một directory), hoặc identity <strong>federated</strong> qua Workforce Identity Federation (không lưu user trong Google). Một Cloud Identity/Workspace account gắn với đúng một <strong>organization resource</strong>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại identity</th><th scope="col">Quản lý ở đâu</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Managed user (Cloud Identity Free/Premium, Workspace)</td><td>Admin console, đồng bộ từ AD/LDAP (GCDS) hoặc IdP (SCIM)</td><td>Mặc định cho nhân viên; cần group, 2SV, policy của Google</td></tr>
+<tr><td>Consumer account (gmail.com hoặc tài khoản không được quản lý trùng domain)</td><td>Người dùng tự quản</td><td>Tránh: không kiểm soát được; chặn bằng domain restricted sharing, chuyển tài khoản trùng domain vào quản lý</td></tr>
+<tr><td>Federated principal (workforce pool)</td><td>IdP ngoài (Entra ID, Okta, AD FS...)</td><td>Không muốn/không được đồng bộ user vào Google</td></tr>
+<tr><td>Service account, workload identity</td><td>IAM</td><td>Workload, không phải người (xem phần Service account)</td></tr></tbody></table></div>
+<h3>Super admin: quyền cao nhất, dùng ít nhất</h3>
+<ul><li>Super admin của Cloud Identity/Workspace có thể tự cấp mọi quyền trong organization (kể cả Organization Administrator) → là tài khoản rủi ro nhất.</li>
+<li>Tách tài khoản riêng cho việc quản trị (ví dụ <code>alice-admin@</code> bên cạnh <code>alice@</code>), không dùng cho công việc hằng ngày, không dùng email/duyệt web.</li>
+<li>Bắt buộc 2SV bằng <strong>security key</strong> (khóa vật lý); cất khóa của super admin ban đầu ở nơi an toàn.</li>
+<li>Có hơn một super admin để tránh mất quyền truy cập, nhưng giữ số lượng nhỏ.</li>
+<li>Tách vai trò: tạo group admin riêng, gán <code>roles/resourcemanager.organizationAdmin</code> cho group đó (không chứa super admin) → quản trị Google Cloud hằng ngày qua IAM, không cần super admin.</li>
+<li>Self-recovery cho super admin mặc định tắt với khách hàng mới — nên giữ tắt; nắm quy trình khôi phục chính thức.</li>
+<li>Giám sát: alert trên <code>SetIamPolicy</code> ở cấp organization, Admin audit log của Admin console.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Super admin (Admin console)         ──► chỉ dùng khi cần: khôi phục, cấu hình directory
+Org Admin group (IAM ở organization) ──► quản trị resource hierarchy, IAM, org policy
+Nhóm vận hành (IAM ở folder/project) ──► role hẹp theo nhiệm vụ</code></pre>
+<h3>Ghi nhớ khi thi</h3>
+<ul><li>Organization resource được tạo tự động khi tài khoản Cloud Identity/Workspace tạo project đầu tiên; ban đầu super admin và (theo mặc định) các principal có quyền tạo project/billing được cấp rộng → nên rà soát và thu hẹp.</li>
+<li>Domain restricted sharing (<code>constraints/iam.allowedPolicyMemberDomains</code>) chặn cấp IAM cho identity ngoài customer ID được phép (xem phần Organization Policy).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="GCDS và SSO với IdP bên thứ ba">
+<summary><span class="t-title">GCDS và SSO với IdP bên thứ ba</span></summary>
+<div class="body">
+<h3>Mô hình phổ biến: đồng bộ + SSO</h3>
+<div class="flow"><div class="node">Active Directory / LDAP (nguồn chuẩn của user, group)</div>
+<div class="arrow">↓ Google Cloud Directory Sync (GCDS): đồng bộ một chiều, chạy on-prem</div>
+<div class="node">Cloud Identity: user + group (không cần lưu mật khẩu khi dùng SSO)</div>
+<div class="arrow">↓ đăng nhập</div>
+<div class="node">SSO qua SAML 2.0 hoặc OIDC tới IdP (AD FS, Entra ID, Okta, Ping...) → IdP xác thực, Google nhận assertion</div></div>
+<ul><li><strong>GCDS</strong>: đồng bộ <em>một chiều</em> từ LDAP/AD lên Google (không ghi ngược về AD); chạy trên máy chủ của bạn; cấu hình quy tắc tìm kiếm LDAP, map OU, group, xóa/suspend user khi bị xóa trong AD.</li>
+<li>Với Entra ID/Okta: dùng <strong>provisioning tự động (SCIM)</strong> từ IdP vào Cloud Identity thay cho GCDS.</li>
+<li><strong>SSO profile</strong>: có thể tạo nhiều profile SAML/OIDC và gán theo OU hoặc group (ví dụ nhóm nhà thầu dùng IdP khác).</li>
+<li>Super admin đăng nhập Admin console bằng thông tin xác thực Google thay vì qua IdP bên thứ ba → có đường vào khi IdP lỗi; vì vậy càng phải bảo vệ bằng security key.</li></ul>
+<h3>SAML vs OAuth/OIDC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giao thức</th><th scope="col">Vai trò</th><th scope="col">Trong Google Cloud</th></tr></thead><tbody>
+<tr><td>SAML 2.0</td><td>Xác thực SSO (assertion XML)</td><td>Google là Service Provider, IdP ngoài là Identity Provider; cũng dùng cho provider của workforce/workload pool</td></tr>
+<tr><td>OIDC</td><td>Xác thực trên nền OAuth 2.0 (ID token JWT)</td><td>SSO profile OIDC, provider workforce/workload pool (GitHub, GitLab, Entra ID...)</td></tr>
+<tr><td>OAuth 2.0</td><td>Ủy quyền (access token, scope)</td><td>Ứng dụng gọi Google API thay mặt user; OAuth consent screen, OAuth client; quản lý app bên thứ ba được truy cập dữ liệu trong Admin console</td></tr></tbody></table></div>
+<p>So với AWS: GCDS/SCIM + SSO tương đương IAM Identity Center kết nối external IdP; khác ở chỗ Google cần user tồn tại trong Cloud Identity (trừ khi dùng Workforce Identity Federation).</p>
+</div>
+</details>
+<details class="topic" data-track="2-step verification, password và session">
+<summary><span class="t-title">2-step verification, password và session</span></summary>
+<div class="body">
+<h3>2-step verification (2SV)</h3>
+<ul><li>Cấu hình trong Admin console theo OU/group: cho phép user tự bật → <strong>enforce</strong> sau một khoảng thời gian enrollment cho user mới.</li>
+<li>Phương thức (mạnh → yếu): security key (FIDO), Google prompt, ứng dụng authenticator (TOTP), backup code, SMS/voice. Có thể giới hạn chỉ cho phép security key với nhóm đặc quyền.</li>
+<li>Advanced Protection Program cho tài khoản có rủi ro cao (admin, lãnh đạo).</li>
+<li>Khi dùng SSO với IdP ngoài, MFA thường do IdP thực thi; 2SV của Google áp dụng cho đăng nhập bằng mật khẩu Google (ví dụ super admin).</li></ul>
+<h3>Password policy</h3>
+<ul><li>Admin console: độ mạnh, độ dài tối thiểu/tối đa, không dùng lại mật khẩu cũ, hết hạn, bắt đổi mật khẩu ở lần đăng nhập tiếp theo.</li>
+<li>Khi đăng nhập qua SSO, password policy nằm ở IdP.</li></ul>
+<h3>Session management</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Tác dụng</th></tr></thead><tbody>
+<tr><td>Google session length (Admin console)</td><td>Thời lượng phiên web cho dịch vụ Google</td></tr>
+<tr><td>Google Cloud session control (reauthentication policy)</td><td>Bắt đăng nhập lại sau một tần suất cho Google Cloud console và gcloud — dùng cho nhóm đặc quyền</td></tr>
+<tr><td>Reset sign-in cookies / suspend user</td><td>Thu hồi phiên ngay khi tài khoản bị xâm phạm hoặc nhân viên nghỉ việc</td></tr>
+<tr><td>Context-aware access (Access Context Manager + Chrome Enterprise Premium)</td><td>Chặn truy cập theo thiết bị, IP, vị trí ngay cả khi đã đăng nhập</td></tr></tbody></table></div>
+<p>Thu hồi quyền khi nhân viên nghỉ: suspend/xóa user ở nguồn (AD/IdP) → GCDS/SCIM đồng bộ suspend; access token OAuth đã cấp có thời hạn ngắn; thu hồi app token, reset cookie nếu cần ngay lập tức. Service account key do user tạo không tự hết hiệu lực → cần rà soát riêng.</p>
+</div>
+</details>
+<details class="topic" data-track="Quản lý user lập trình và Workforce Identity Federation">
+<summary><span class="t-title">Quản lý user lập trình và Workforce Identity Federation</span></summary>
+<div class="body">
+<h3>Tự động hóa vòng đời user</h3>
+<ul><li><strong>Admin SDK Directory API</strong>: tạo/sửa/suspend user, quản lý OU, group membership bằng code (service account với domain-wide delegation hoặc admin role phù hợp).</li>
+<li><strong>Cloud Identity Groups API</strong>: tạo group, membership, group có hết hạn membership; group có label security dùng cho IAM.</li>
+<li>Joiner/mover/leaver: nguồn chuẩn ở HR/IdP → SCIM/GCDS → group trong Cloud Identity → IAM binding trên group (không binding trực tiếp từng user).</li></ul>
+<pre><code class="language-bash"># Tạo group và thêm thành viên bằng gcloud (Cloud Identity Groups API)
+gcloud identity groups create gcp-security-auditors@example.com \
+  --organization=example.com --display-name="Security auditors"
+gcloud identity groups memberships add \
+  --group-email=gcp-security-auditors@example.com --member-email=bob@example.com</code></pre>
+<h3>Workforce Identity Federation</h3>
+<ul><li>Cho nhân viên/đối tác đăng nhập Google Cloud bằng IdP ngoài (OIDC/SAML 2.0) <strong>không cần đồng bộ</strong> user vào Cloud Identity (sync-less).</li>
+<li><strong>Workforce identity pool</strong> ở cấp organization; <strong>provider</strong> mô tả quan hệ tin cậy với IdP; token exchange theo RFC 8693 qua Security Token Service → access token ngắn hạn.</li>
+<li>Attribute mapping bằng CEL: bắt buộc <code>google.subject</code>; tùy chọn <code>google.groups</code>, <code>google.display_name</code>...; custom <code>attribute.KEY</code> dùng trong IAM.</li>
+<li>Attribute condition giới hạn ai được đăng nhập; bắt buộc với IdP multi-tenant dùng chung một issuer URL.</li>
+<li>Người dùng truy cập qua console federated riêng; không phải mọi sản phẩm đều hỗ trợ → kiểm tra danh sách sản phẩm hỗ trợ.</li></ul>
+<pre><code class="language-text">principal://iam.googleapis.com/locations/global/workforcePools/POOL_ID/subject/SUBJECT
+principalSet://iam.googleapis.com/locations/global/workforcePools/POOL_ID/group/GROUP_ID
+principalSet://iam.googleapis.com/locations/global/workforcePools/POOL_ID/attribute.dept/security
+principalSet://iam.googleapis.com/locations/global/workforcePools/POOL_ID/*</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">GCDS/SCIM + SSO</th><th scope="col">Workforce Identity Federation</th></tr></thead><tbody>
+<tr><td>User có trong Cloud Identity</td><td>Có</td><td>Không</td></tr>
+<tr><td>Dùng Google Workspace, Google group thật</td><td>Có</td><td>Không (group lấy từ claim của IdP)</td></tr>
+<tr><td>Phạm vi sản phẩm</td><td>Toàn bộ</td><td>Chỉ sản phẩm hỗ trợ workforce federation</td></tr>
+<tr><td>Phù hợp</td><td>Doanh nghiệp chuẩn</td><td>Quy định không cho đồng bộ danh tính ra ngoài, đối tác, nhiều IdP</td></tr></tbody></table></div>
+<p>Phân biệt: <em>Workforce</em> = con người; <em>Workload</em> Identity Federation = ứng dụng/CI/CD (xem phần Service account).</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Doanh nghiệp dùng Active Directory on-prem, muốn user/group xuất hiện trong Google Cloud và đăng nhập bằng AD FS</td><td>GCDS đồng bộ user/group + SSO SAML tới AD FS</td><td>GCDS chỉ đồng bộ một chiều; không cần đồng bộ mật khẩu khi đã SSO.</td></tr>
+<tr><td>Quy định cấm lưu danh tính nhân viên ở Google, IdP là Entra ID, chỉ cần truy cập console và một số dịch vụ</td><td>Workforce Identity Federation</td><td>GCDS/SCIM sẽ tạo user trong Cloud Identity — vi phạm yêu cầu.</td></tr>
+<tr><td>Bảo vệ tài khoản super admin khỏi phishing</td><td>Tài khoản riêng, 2SV bắt buộc security key, không dùng hằng ngày, Org Admin cấp qua group</td><td>SMS/TOTP vẫn có thể bị phishing; super admin không đi qua SSO của IdP.</td></tr>
+<tr><td>Cần buộc admin đăng nhập lại mỗi vài giờ khi dùng console/gcloud</td><td>Google Cloud session control (reauthentication) cho group admin</td><td>Password expiration không giải quyết thời lượng phiên.</td></tr>
+<tr><td>Nhân viên nghỉ việc, cần thu hồi quyền ngay trên mọi dịch vụ</td><td>Suspend ở IdP/nguồn (đồng bộ suspend), reset sign-in cookies, rà soát SA key người đó tạo</td><td>Chỉ xóa IAM binding là chưa đủ nếu quyền đến từ group hay key.</td></tr>
+<tr><td>Muốn tự động thêm user vào group theo phòng ban từ hệ thống HR</td><td>Cloud Identity Groups API / Admin SDK Directory API (hoặc SCIM từ IdP)</td><td>Gán IAM cho từng user là anti-pattern; quản lý qua group.</td></tr>
+<tr><td>Ngăn cấp IAM cho tài khoản gmail.com hay domain lạ</td><td>Domain restricted sharing (<code>iam.allowedPolicyMemberDomains</code>)</td><td>VPC Service Controls không kiểm soát việc cấp IAM binding.</td></tr>
+<tr><td>Một nhóm nhà thầu dùng IdP khác với nhân viên</td><td>Tạo thêm SSO profile và gán cho OU/group của nhà thầu</td><td>Không cần tách thêm Cloud Identity account/organization.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-identity" class="exam-tips"><h3 id="exam-tips-cloud-identity">Tóm tắt</h3><div class="body">
+<ul><li>User là managed account trong Cloud Identity/Workspace; không có "IAM user" như AWS. Quản quyền qua group.</li>
+<li>Super admin: tài khoản riêng, security key, ít dùng; quản trị Google Cloud hằng ngày qua group có Organization Administrator.</li>
+<li>GCDS = đồng bộ một chiều AD/LDAP → Google; SCIM cho Entra ID/Okta; SSO bằng SAML/OIDC qua SSO profile gán theo OU/group.</li>
+<li>2SV enforce theo OU/group, ưu tiên security key; Google Cloud session control buộc reauth định kỳ.</li>
+<li>Workforce Identity Federation: con người, sync-less, pool ở cấp organization, principal://…/workforcePools/…</li>
+<li>Thu hồi: suspend ở nguồn, reset cookie, rà soát key và token; domain restricted sharing chặn identity ngoài.</li></ul>
+</div></aside>

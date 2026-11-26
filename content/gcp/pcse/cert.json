@@ -1,0 +1,32 @@
+{
+  "code": "PCSE",
+  "name": "Professional Cloud Security Engineer",
+  "level": "Professional",
+  "heading": "Sổ tay Google Cloud Professional Cloud Security Engineer",
+  "guide": "https://services.google.com/fh/files/misc/professional_cloud_security_engineer_exam_guide_english.pdf",
+  "domains": [
+    { "id": "access", "label": "Configuring access", "weight": 25 },
+    { "id": "boundary", "label": "Securing communications & boundary protection", "weight": 22 },
+    { "id": "data", "label": "Ensuring data protection", "weight": 23 },
+    { "id": "operations", "label": "Managing operations", "weight": 19 },
+    { "id": "compliance", "label": "Supporting compliance requirements", "weight": 11 }
+  ],
+  "sections": [
+    { "hash": "cloud-identity", "name": "Cloud Identity, SSO & Workforce Identity Federation", "domain": "access", "desc": "Super admin, GCDS, SAML/OIDC SSO, 2SV, session policy, user lifecycle, Workforce IdF" },
+    { "hash": "service-accounts", "name": "Service account & Workload Identity Federation", "domain": "access", "desc": "Default SA, key, impersonation, short-lived credential, Workload IdF, GKE" },
+    { "hash": "iam-authorization", "name": "IAM: role, condition, deny & PAM", "domain": "access", "desc": "Role, IAM conditions, deny/PAB policy, Access Context Manager, Policy Intelligence, PAM" },
+    { "hash": "resource-hierarchy", "name": "Resource hierarchy & Organization Policy", "domain": "access", "desc": "Org/folder/project, kế thừa, managed/custom constraint, dry run, tags" },
+    { "hash": "network-firewall", "name": "Cloud NGFW, Secure Web Proxy & Cloud DNS", "domain": "boundary", "desc": "Firewall policy, tier Essentials/Standard/Enterprise, IPS, TLS inspection, SWP, DNS" },
+    { "hash": "edge-protection", "name": "Cloud Armor, IAP & Load Balancing", "domain": "boundary", "desc": "WAF, DDoS, rate limit, IAP web/TCP, CAS, hạn chế API và API key" },
+    { "hash": "vpc-connectivity", "name": "Thiết kế VPC & kết nối riêng", "domain": "boundary", "desc": "Shared VPC, peering, N-tier, PGA, PSC, Cloud NAT, HA VPN, Interconnect" },
+    { "hash": "vpc-service-controls", "name": "VPC Service Controls", "domain": "boundary", "desc": "Service perimeter, access level, ingress/egress rule, dry run, bridge, restricted VIP" },
+    { "hash": "sensitive-data", "name": "Sensitive Data Protection & truy cập dữ liệu", "domain": "data", "desc": "SDP discovery/inspect/de-identify, BigQuery, Cloud Storage, Cloud SQL" },
+    { "hash": "secrets-metadata", "name": "Secret Manager & bảo vệ compute", "domain": "data", "desc": "Secret Manager, metadata server, OS Login, Shielded VM, startup script an toàn" },
+    { "hash": "cloud-kms", "name": "Cloud KMS, CMEK, EKM & Confidential Computing", "domain": "data", "desc": "Default/CMEK/CSEK, Autokey, Cloud HSM, EKM, rotation, import, in transit/in use" },
+    { "hash": "ai-security", "name": "Bảo mật AI workload", "domain": "data", "desc": "Agent Platform (ex-Vertex AI), Model Armor, Agent Identity, IaaS vs PaaS training" },
+    { "hash": "supply-chain", "name": "Supply chain & hardening tự động", "domain": "operations", "desc": "Artifact Analysis, Binary Authorization, Cloud Build, image hardening, VM Manager" },
+    { "hash": "logging-monitoring", "name": "Cloud Audit Logs, log sink & network log", "domain": "operations", "desc": "Audit log types, aggregated sink, log bucket, VPC Flow Logs, Packet Mirroring, Cloud IDS" },
+    { "hash": "security-command-center", "name": "Security Command Center & posture", "domain": "operations", "desc": "Tier, SHA custom module, threat detection, security posture, drift, ứng phó sự cố" },
+    { "hash": "compliance", "name": "Compliance, Assured Workloads & Access Transparency", "domain": "compliance", "desc": "Shared responsibility, Assured Workloads, Access Approval, KAJ, data residency" }
+  ]
+}

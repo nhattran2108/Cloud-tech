@@ -1,0 +1,139 @@
+<details class="topic" data-track="AWS IAM Identity Center">
+<summary><span class="t-title">AWS IAM Identity Center</span></summary>
+<div class="body">
+<h3>Mô hình</h3>
+<pre class="flow-diagram"><code class="language-text">Identity source (chọn MỘT)
+├── Identity Center directory (user/group tạo trực tiếp)
+├── Active Directory: AWS Managed Microsoft AD hoặc AD tự quản qua AD Connector
+└── External IdP (Entra ID, Okta...): SAML 2.0 cho đăng nhập + SCIM để tự provision user/group
+        ↓
+Permission set (AWS managed / customer managed policy theo tên / inline / permissions boundary,
+                session duration)
+        ↓ gán cho user/group × account
+IAM role AWSReservedSSO_&lt;PermissionSet&gt;_&lt;id&gt; được tạo trong từng account đích</code></pre>
+<ul><li>Organization instance (khuyến nghị, quản lý từ management account hoặc delegated admin) vs account instance (chỉ cho một số ứng dụng AWS trong một account).</li>
+<li>Customer managed policy trong permission set được tham chiếu theo tên và path — policy phải tồn tại sẵn trong mỗi account đích, nếu không provisioning thất bại.</li>
+<li>Sửa permission set xong phải re-provision cho các account đang gán.</li>
+<li>Attributes for access control: map thuộc tính user (department, cost center) thành session tag → ABAC (xem section iam-advanced).</li>
+<li>Trusted identity propagation: danh tính người dùng thật được truyền tới dịch vụ (ví dụ Q Business, Redshift, Athena với Lake Formation, S3 Access Grants) để phân quyền và audit theo user.</li>
+<li>MFA: cấu hình ở Identity Center khi dùng Identity Center directory/AD; khi dùng external IdP thì MFA thường thực hiện ở IdP.</li></ul>
+<h3>Troubleshooting</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân thường gặp</th></tr></thead><tbody>
+<tr><td>User mới ở IdP không thấy trong Identity Center</td><td>SCIM chưa bật/token SCIM hết hạn; user chưa được gán vào app ở IdP</td></tr>
+<tr><td>Đăng nhập được nhưng không thấy account</td><td>Chưa gán permission set cho user/group với account đó</td></tr>
+<tr><td>Permission set lỗi provisioning</td><td>Customer managed policy/boundary không tồn tại trong account đích; SCP chặn tạo role</td></tr>
+<tr><td>Thay đổi quyền không có hiệu lực</td><td>Chưa re-provision; session cũ còn hạn</td></tr>
+<tr><td>Theo dõi ai đăng nhập</td><td>CloudTrail của Identity Center (sign-in, federation) và trong account đích sự kiện AssumeRoleWithSAML của role AWSReservedSSO</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Federation SAML, OIDC và AWS STS">
+<summary><span class="t-title">Federation SAML, OIDC và AWS STS</span></summary>
+<div class="body">
+<h3>STS API</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">API</th><th scope="col">Ai gọi</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>AssumeRole</td><td>IAM principal (cùng/khác account)</td><td>Thời lượng tối đa theo MaxSessionDuration của role (1–12 giờ); role chaining tối đa 1 giờ</td></tr>
+<tr><td>AssumeRoleWithSAML</td><td>Ứng dụng/console sau khi IdP SAML xác thực</td><td>Cần IAM SAML identity provider + role trust với điều kiện SAML:aud</td></tr>
+<tr><td>AssumeRoleWithWebIdentity</td><td>Workload có OIDC token (EKS IRSA, GitHub Actions, IdP OIDC)</td><td>Cần IAM OIDC identity provider; điều kiện trên aud, sub</td></tr>
+<tr><td>GetSessionToken</td><td>IAM user</td><td>Lấy credential tạm có MFA cho CLI (khi policy yêu cầu aws:MultiFactorAuthPresent)</td></tr>
+<tr><td>GetFederationToken</td><td>IAM user (proxy/broker app)</td><td>Bắt buộc truyền session policy; legacy</td></tr>
+<tr><td>AssumeRoot</td><td>Management account / delegated admin</td><td>Phiên đặc quyền ngắn trên member account (xem section org-governance)</td></tr></tbody></table></div>
+<h3>OIDC cho CI/CD (không lưu access key)</h3>
+<pre><code class="language-json">{
+  "Effect": "Allow",
+  "Principal": { "Federated": "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com" },
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": {
+    "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
+    "StringLike": { "token.actions.githubusercontent.com:sub": "repo:my-org/my-repo:ref:refs/heads/main" }
+  }
+}</code></pre>
+<p>Bẫy: thiếu điều kiện <code>sub</code> → mọi repository trên nền tảng đó đều assume được role.</p>
+<h3>SAML trực tiếp vào IAM vs Identity Center</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">IAM SAML federation</th><th scope="col">IAM Identity Center</th></tr></thead><tbody>
+<tr><td>Cấu hình</td><td>IdP + role trong từng account</td><td>Một lần, gán permission set cho nhiều account</td></tr>
+<tr><td>Quy mô org</td><td>Khó quản lý</td><td>Thiết kế cho multi-account</td></tr>
+<tr><td>Dùng khi</td><td>Account đơn lẻ, yêu cầu đặc thù</td><td>Mặc định cho workforce</td></tr></tbody></table></div>
+<h3>Lỗi SAML hay gặp</h3>
+<ul><li>Attribute Role phải chứa cặp "ARN role, ARN SAML provider"; sai ARN hoặc role trust không tin provider → AccessDenied.</li>
+<li>Assertion hết hạn/lệch giờ hệ thống IdP; audience sai.</li>
+<li>Session duration yêu cầu vượt MaxSessionDuration của role.</li></ul>
+<h3>Credential tạm cho truy cập dữ liệu</h3>
+<ul><li><strong>S3 presigned URL</strong>: mang quyền của người ký; tối đa 7 ngày khi ký bằng credential dài hạn của IAM user (SigV4); ký bằng credential tạm thì hết hạn cùng session. Thu hồi = thu hồi quyền/credential của người ký. Có thể ép bằng điều kiện <code>s3:signatureAge</code>, aws:SourceIp trong bucket policy.</li>
+<li><strong>CloudFront signed URL/cookie</strong> cho nội dung phân phối qua CDN.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Amazon Cognito và phân quyền ứng dụng">
+<summary><span class="t-title">Amazon Cognito và phân quyền ứng dụng</span></summary>
+<div class="body">
+<h3>User pool vs identity pool</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">User pool</th><th scope="col">Identity pool</th></tr></thead><tbody>
+<tr><td>Chức năng</td><td>Authentication: đăng ký, đăng nhập, MFA, federation (social, SAML, OIDC)</td><td>Authorization tới AWS: đổi token lấy credential AWS tạm</td></tr>
+<tr><td>Output</td><td>JWT: ID token, access token, refresh token</td><td>Credential STS của IAM role</td></tr>
+<tr><td>Bảo mật</td><td>MFA (SMS, TOTP, email), threat protection (adaptive authentication, phát hiện credential bị lộ), WAF gắn được vào user pool</td><td>Role authenticated vs unauthenticated (guest), role mapping theo claim, principal tags cho ABAC</td></tr>
+<tr><td>Dùng khi</td><td>App/API cần đăng nhập người dùng cuối</td><td>App mobile/web gọi trực tiếp S3/DynamoDB</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Effect": "Allow",
+  "Action": ["s3:GetObject", "s3:PutObject"],
+  "Resource": "arn:aws:s3:::user-data/${cognito-identity.amazonaws.com:sub}/*"
+}</code></pre>
+<p>Policy variable theo identity ID giới hạn mỗi người dùng vào prefix riêng.</p>
+<h3>Phân quyền API</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Authorizer (API Gateway)</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>IAM (SigV4)</td><td>Client là AWS principal (service, cross-account)</td></tr>
+<tr><td>Cognito user pool authorizer / JWT authorizer (HTTP API)</td><td>Người dùng đăng nhập Cognito hoặc OIDC, kiểm tra token + scope</td></tr>
+<tr><td>Lambda authorizer</td><td>Logic tùy biến, token bên thứ ba, gọi Verified Permissions</td></tr>
+<tr><td>Resource policy (REST)</td><td>Giới hạn theo account, IP, VPC endpoint (private API)</td></tr>
+<tr><td>Mutual TLS</td><td>Client xác thực bằng certificate (custom domain)</td></tr></tbody></table></div>
+<h3>Amazon Verified Permissions</h3>
+<ul><li>Dịch vụ phân quyền chi tiết <em>trong ứng dụng</em> bằng ngôn ngữ Cedar: policy store, schema (entity, action), policy và policy template.</li>
+<li>API IsAuthorized / IsAuthorizedWithToken (identity source Cognito hoặc OIDC) trả Allow/Deny; quyết định được log để audit.</li>
+<li>Thay vì hard-code logic quyền trong code; hỗ trợ RBAC và ABAC ở mức ứng dụng (ví dụ "bác sĩ chỉ xem hồ sơ bệnh nhân mình phụ trách").</li>
+<li>Khác IAM: IAM quản lý quyền tới tài nguyên AWS; Verified Permissions quản lý quyền tới tài nguyên nghiệp vụ của ứng dụng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Workload ngoài AWS, Directory Service và MFA">
+<summary><span class="t-title">Workload ngoài AWS, Directory Service và MFA</span></summary>
+<div class="body">
+<h3>IAM Roles Anywhere</h3>
+<div class="flow"><div class="node">Trust anchor: AWS Private CA hoặc bundle CA bên ngoài</div>
+<div class="arrow">↓</div>
+<div class="node">Workload on-prem / cloud khác có X.509 certificate + private key</div>
+<div class="arrow">↓ credential helper ký request CreateSession</div>
+<div class="node">Profile (danh sách role, session policy, thời lượng) → credential STS tạm</div></div>
+<ul><li>Trust policy của role: principal <code>rolesanywhere.amazonaws.com</code>, actions sts:AssumeRole, sts:TagSession, sts:SetSourceIdentity; thêm điều kiện aws:SourceArn = ARN trust anchor và điều kiện trên thuộc tính certificate (aws:PrincipalTag/x509Subject/CN).</li>
+<li>Thay thế access key dài hạn cho server on-prem; thu hồi bằng CRL import vào Roles Anywhere hoặc tắt trust anchor/profile.</li></ul>
+<h3>AWS Directory Service</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>AWS Managed Microsoft AD</td><td>AD thật do AWS vận hành, multi-AZ, trust với AD on-prem, MFA qua RADIUS</td><td>Ứng dụng cần AD trên AWS (FSx for Windows, RDS SQL Server Windows auth), cần trust</td></tr>
+<tr><td>AD Connector</td><td>Proxy chuyển yêu cầu xác thực về AD on-prem, không lưu dữ liệu thư mục</td><td>Dùng tài khoản AD hiện có cho Identity Center, WorkSpaces; cần kết nối ổn định tới on-prem</td></tr>
+<tr><td>Simple AD</td><td>Tương thích AD cơ bản (Samba)</td><td>Nhu cầu nhỏ, không cần trust/MFA nâng cao</td></tr></tbody></table></div>
+<p>Troubleshooting: AD Connector lỗi thường do SG/NACL/DNS/route tới domain controller, service account thiếu quyền.</p>
+<h3>MFA</h3>
+<ul><li>Loại: FIDO2 security key/passkey (chống phishing tốt nhất), virtual authenticator (TOTP), hardware TOTP token. IAM user và root có thể đăng ký nhiều thiết bị MFA.</li>
+<li>Root user: AWS bắt buộc MFA; với member account cân nhắc xóa hẳn root credentials (centralized root access).</li>
+<li>Ép MFA cho API: điều kiện aws:MultiFactorAuthPresent; CLI phải lấy credential qua GetSessionToken/AssumeRole kèm SerialNumber + TokenCode.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>2.000 nhân viên dùng Entra ID/Okta cần SSO vào 80 account, tự động thêm/bớt user</td><td>IAM Identity Center với external IdP (SAML) + SCIM, gán permission set theo group</td><td>Bẫy: IAM SAML provider trong từng account; tạo IAM user.</td></tr>
+<tr><td>Permission set tham chiếu customer managed policy, provisioning lỗi ở vài account</td><td>Tạo policy cùng tên/path trong các account đó (StackSets)</td><td>Identity Center không tự tạo customer managed policy.</td></tr>
+<tr><td>GitHub Actions deploy vào AWS không lưu secret</td><td>IAM OIDC provider + role trust với điều kiện aud và sub (repo/branch)</td><td>Thiếu điều kiện sub là lỗ hổng nghiêm trọng.</td></tr>
+<tr><td>Server on-prem cần gọi S3, không muốn access key dài hạn, đã có PKI nội bộ</td><td>IAM Roles Anywhere với trust anchor là CA nội bộ</td><td>Bẫy: IAM user + rotate key bằng Lambda.</td></tr>
+<tr><td>App mobile cho người dùng tải ảnh lên S3 vào thư mục riêng</td><td>Cognito user pool + identity pool, policy dùng biến cognito-identity sub</td><td>User pool một mình không cấp credential AWS.</td></tr>
+<tr><td>Ứng dụng cần phân quyền chi tiết theo quan hệ nghiệp vụ, tách khỏi code, có audit</td><td>Amazon Verified Permissions (Cedar)</td><td>IAM không dùng cho đối tượng nghiệp vụ của ứng dụng.</td></tr>
+<tr><td>Phát hiện đăng nhập bằng credential bị lộ và chặn đăng nhập rủi ro cao vào user pool</td><td>Cognito threat protection (adaptive authentication, compromised credentials)</td><td>GuardDuty không giám sát đăng nhập Cognito user pool.</td></tr>
+<tr><td>Dùng tài khoản AD on-prem cho Identity Center, không đồng bộ thư mục lên AWS</td><td>AD Connector làm identity source</td><td>Managed Microsoft AD là thư mục riêng (cần trust).</td></tr>
+<tr><td>Chia sẻ file S3 tạm thời 3 ngày cho đối tác không có tài khoản AWS</td><td>Presigned URL ký bằng credential có thời hạn phù hợp</td><td>URL ký bằng role session hết hạn sớm khi session hết.</td></tr>
+<tr><td>AssumeRoleWithSAML trả AccessDenied cho một nhóm mới</td><td>Kiểm tra attribute Role (ARN role + ARN provider) và trust policy của role</td><td>Không phải SCP nếu nhóm khác cùng account vẫn vào được.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-federation" class="exam-tips"><h3 id="exam-tips-federation">Tóm tắt</h3><div class="body">
+<ul><li>Workforce: IAM Identity Center + external IdP (SAML + SCIM) + permission set; re-provision khi sửa; customer managed policy phải có sẵn trong account.</li>
+<li>STS: AssumeRole / WithSAML / WithWebIdentity / GetSessionToken (MFA) / AssumeRoot; role chaining tối đa 1 giờ.</li>
+<li>OIDC cho CI/CD với điều kiện aud + sub; Roles Anywhere cho workload có certificate ngoài AWS.</li>
+<li>Cognito: user pool xác thực (JWT, MFA, threat protection), identity pool cấp credential AWS. Verified Permissions = Cedar cho phân quyền trong ứng dụng.</li>
+<li>Directory Service: Managed Microsoft AD (AD thật, trust) vs AD Connector (proxy) vs Simple AD.</li></ul>
+</div></aside>

@@ -1,0 +1,76 @@
+<details class="topic" data-track="Nền tảng HA: zone, region, SLA ghép">
+<summary><span class="t-title">Nền tảng HA: zone, region, SLA ghép</span></summary>
+<div class="body">
+<ul><li><strong>Availability zone</strong>: datacenter độc lập điện, làm mát, mạng trong một region (region hỗ trợ AZ có ít nhất 3 zone).</li>
+<li>Tài nguyên <strong>zonal</strong> (ghim vào zone: VM, managed disk, public IP zonal) vs <strong>zone-redundant</strong> (nền tảng tự trải zone: ZRS storage, Standard Load Balancer, App Gateway v2, SQL zone-redundant, AKS node pool nhiều zone).</li>
+<li>Region không có AZ → dùng availability set (fault/update domain) hoặc multi-region.</li></ul>
+<h3>Tính SLA ghép</h3>
+<p>Các thành phần nối tiếp: SLA tổng = tích SLA. Thêm thành phần song song (redundant): xác suất lỗi = tích xác suất lỗi.</p>
+<pre class="flow-diagram"><code class="language-text">Nối tiếp: App Service 99,95% × Azure SQL 99,99% = 0,9995 × 0,9999 ≈ 99,94%
+Song song hai region (mỗi region 99,94%):
+   1 − (1 − 0,9994)² = 1 − 0,00000036 ≈ 99,99996% (chưa tính thành phần định tuyến toàn cầu)
+Cộng Front Door 99,99% nối tiếp: ≈ 99,99% × 99,99996% ≈ 99,99%</code></pre>
+<p>Ý nghĩa thi: muốn SLA tổng cao hơn SLA một region → thêm redundancy (zone, region) chứ không chỉ tăng SKU. Số SLA cụ thể có thể thay đổi; luôn kiểm tra trang SLA cho dịch vụ.</p>
+</div>
+</details>
+<details class="topic" data-track="HA cho compute">
+<summary><span class="t-title">HA cho compute</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cấu hình VM</th><th scope="col">SLA kết nối VM (tham khảo)</th><th scope="col">Bảo vệ khỏi</th></tr></thead><tbody><tr><td>Single VM dùng Premium SSD/Premium SSD v2/Ultra cho mọi disk</td><td>99,9%</td><td>Chỉ lỗi phần cứng có live/auto recovery</td></tr>
+<tr><td>Availability set (≥ 2 VM)</td><td>99,95%</td><td>Lỗi rack (fault domain, tối đa 3) và bảo trì (update domain, đến 20)</td></tr>
+<tr><td>VM trải ≥ 2 availability zone</td><td>99,99%</td><td>Mất cả một datacenter/zone</td></tr></tbody></table></div>
+<ul><li><strong>Virtual Machine Scale Sets</strong>: chế độ <strong>Flexible</strong> (khuyến nghị, trộn VM size, trải zone + fault domain, tương thích availability set) vs Uniform (VM giống nhau, quy mô rất lớn). Autoscale, automatic instance repair, rolling upgrade.</li>
+<li>App Service: Premium v3/v4 hoặc Isolated v2 với <strong>zone redundancy</strong> (tối thiểu vài instance trải zone); multi-region cần Front Door.</li>
+<li>AKS: node pool trải zone, control plane tier Standard/Premium (uptime SLA), PodDisruptionBudget, topology spread; multi-region bằng hai cluster + Front Door.</li>
+<li>Container Apps, Functions (Flex Consumption/Premium): bật zone redundancy ở environment/plan.</li>
+<li>Stateful trên VM: cluster ứng dụng (SQL AG, Linux Pacemaker) + Load Balancer zone-redundant; shared disk ZRS cho cluster cần disk dùng chung.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="HA cho dữ liệu quan hệ">
+<summary><span class="t-title">HA cho dữ liệu quan hệ</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Phạm vi</th><th scope="col">RTO / RPO</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Zone redundancy (SQL DB GP/BC/Hyperscale, MI)</td><td>Trong region</td><td>Thường &lt; 30 giây / 0</td><td>Trong suốt với app; BC zone-redundant có SLA cao nhất (99,995%)</td></tr>
+<tr><td>Active geo-replication (SQL DB)</td><td>Cross-region hoặc cùng region</td><td>Thường &lt; 60 giây / ≥ 0 (async)</td><td>Tối đa 4 secondary đọc được; failover từng DB; đổi connection string sau failover</td></tr>
+<tr><td>Failover group (SQL DB và MI)</td><td>Cross-region, một secondary</td><td>Thường &lt; 60 giây (customer-managed) / ≥ 0</td><td>Failover nhóm DB cùng lúc; listener read-write và read-only <strong>không đổi</strong>; policy customer-managed (khuyến nghị) hoặc Microsoft-managed</td></tr>
+<tr><td>Geo-restore</td><td>Bất kỳ region</td><td>Phút–giờ / phút–giờ</td><td>Rẻ nhất, cần backup GRS</td></tr>
+<tr><td>License-free standby replica</td><td>Geo-secondary chỉ để DR</td><td>—</td><td>Không trả license SQL cho replica không phục vụ đọc/ghi</td></tr></tbody></table></div>
+<ul><li><strong>SQL Server trên VM</strong>: Always On availability group (replica ở các zone/region khác, listener qua Load Balancer hoặc DNN), Failover Cluster Instance (Azure shared disk, Premium file share, Storage Spaces Direct).</li>
+<li><strong>SQL MI</strong>: không có active geo-replication; dùng failover group. <strong>Managed Instance link</strong> nối SQL Server on-prem/VM ↔ MI qua distributed AG (DR hybrid, migration online).</li>
+<li><strong>PostgreSQL/MySQL Flexible Server</strong>: HA zone-redundant (standby đồng bộ ở zone khác, failover tự động) hoặc same-zone HA; read replica cross-region (async) cho DR/scale đọc; virtual endpoint để không đổi connection string khi promote.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="HA cho dữ liệu bán cấu trúc &amp; phi cấu trúc">
+<summary><span class="t-title">HA cho dữ liệu bán cấu trúc &amp; phi cấu trúc</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Thiết kế HA</th><th scope="col">Chú ý</th></tr></thead><tbody><tr><td>Blob/Files/Queue/Table</td><td>ZRS (zone), GZRS/RA-GZRS (zone + region)</td><td>RA- để đọc secondary khi primary lỗi (app dùng endpoint <code>-secondary</code>, retry policy chuyển đọc); failover account do khách hàng kích hoạt</td></tr>
+<tr><td>Cosmos DB</td><td>Zone redundancy trong region; nhiều region; multi-region writes</td><td>SLA: single region 99,99% (cao hơn khi bật AZ), multi-region writes 99,999% cho đọc và ghi; bật <strong>service-managed failover</strong> cho tài khoản một write region</td></tr>
+<tr><td>Azure Managed Redis</td><td>Zone redundant mặc định; active geo-replication</td><td>Cache nên chịu được mất dữ liệu; không là nguồn sự thật</td></tr>
+<tr><td>Managed Disks</td><td>ZRS disk (Premium/Standard SSD) hoặc VM zonal + replication ứng dụng</td><td>ZRS disk có thể gắn lại VM ở zone khác</td></tr>
+<tr><td>Azure Files premium</td><td>ZRS</td><td>Không có GRS cho premium</td></tr>
+<tr><td>Azure NetApp Files</td><td>Cross-zone/cross-region replication</td><td>Async; cho SAP/Oracle</td></tr></tbody></table></div>
+<h3>Định tuyến khi lỗi</h3>
+<div class="flow"><div class="node">Front Door (global, HTTP) hoặc Traffic Manager (DNS, mọi giao thức)</div><div class="arrow">↓ health probe, priority/latency routing</div><div class="node">Region A: App Gateway/Load Balancer zone-redundant → compute trải zone</div><div class="arrow">↓ replication dữ liệu</div><div class="node">Region B: standby hoặc active</div></div>
+<p><strong>So với AWS/GCP</strong>: availability set không có tương đương trực tiếp (gần với EC2 spread placement group); failover group ≈ Aurora Global Database endpoint ≈ Cloud SQL cross-region replica + DNS; GZRS ≈ S3 Cross-Region Replication ≈ dual-region bucket.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Ứng dụng VM cần SLA 99,99% trong một region, chi phí thấp nhất</td><td>≥ 2 VM trải availability zone (VMSS Flexible) + Standard Load Balancer zone-redundant</td><td>Availability set chỉ 99,95%; multi-region đắt hơn mức cần.</td></tr>
+<tr><td>Region được chọn không có availability zone, cần chống lỗi rack và bảo trì</td><td>Availability set (hoặc VMSS Flexible với fault domain)</td><td>Zone không tồn tại; single VM chỉ 99,9%.</td></tr>
+<tr><td>Nhiều DB Azure SQL phải failover cùng nhau sang region khác, app không đổi connection string</td><td>Failover group</td><td>Active geo-replication failover từng DB và đổi endpoint; geo-restore RTO cao.</td></tr>
+<tr><td>Cần 3 bản sao đọc ở 3 region cho báo cáo toàn cầu từ một Azure SQL Database</td><td>Active geo-replication (tối đa 4 secondary)</td><td>Failover group chỉ một secondary.</td></tr>
+<tr><td>Azure SQL MI cần DR cross-region</td><td>Failover group cho MI</td><td>MI không hỗ trợ active geo-replication.</td></tr>
+<tr><td>PostgreSQL Flexible cần failover tự động khi mất zone, RPO 0</td><td>Zone-redundant HA (standby đồng bộ)</td><td>Read replica async, phải promote thủ công.</td></tr>
+<tr><td>Ứng dụng đọc blob phải tiếp tục đọc được khi region primary sự cố, không chờ failover</td><td>RA-GZRS (hoặc RA-GRS) + app đọc endpoint secondary khi lỗi</td><td>GRS/GZRS không đọc secondary trước failover.</td></tr>
+<tr><td>Ứng dụng toàn cầu cần ghi độ trễ thấp ở nhiều châu lục và SLA 99,999%</td><td>Cosmos DB multi-region writes</td><td>Azure SQL chỉ một primary ghi; Cosmos single-write region không đạt SLA ghi 99,999%.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-high-availability" class="exam-tips"><h3 id="exam-tips-high-availability">Tóm tắt</h3><div class="body">
+<ul><li>VM: single (Premium) 99,9% → availability set 99,95% → zone 99,99%; VMSS Flexible là lựa chọn mặc định.</li>
+<li>SLA nối tiếp nhân nhau; thêm redundancy song song để vượt SLA một thành phần.</li>
+<li>Azure SQL: zone redundancy (RPO 0), active geo-replication (4 secondary, từng DB), failover group (nhóm DB, listener cố định, có cho MI), geo-restore (rẻ, chậm).</li>
+<li>PostgreSQL/MySQL: zone-redundant HA đồng bộ; read replica async cho DR.</li>
+<li>Storage: ZRS/GZRS, RA- để đọc secondary; Cosmos DB multi-region writes 99,999%.</li>
+<li>Định tuyến: Front Door (HTTP global), Traffic Manager (DNS).</li></ul>
+</div></aside>

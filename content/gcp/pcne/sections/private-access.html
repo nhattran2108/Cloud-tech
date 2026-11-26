@@ -1,0 +1,151 @@
+<details class="topic" data-track="Private Google Access (VM &amp; on-prem)">
+<summary><span class="t-title">Private Google Access (VM &amp; on-prem)</span></summary>
+<div class="body">
+<h3>Private Google Access cho VM</h3>
+<ul>
+<li>Bật <strong>theo subnet</strong>; áp cho interface VM <strong>không có external IP</strong> (VM có external IP tự đi Google APIs qua IP public).</li>
+<li>Cần route tới Google: default route tới default internet gateway, hoặc custom route cho dải VIP; firewall egress cho phép.</li>
+<li>Traffic tới Google APIs đi trên mạng Google, không qua Cloud NAT (kể cả khi có Cloud NAT).</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Domain/VIP</th><th scope="col">IPv4</th><th scope="col">IPv6</th><th scope="col">Phạm vi</th></tr></thead><tbody>
+<tr><td>Default domains</td><td>Dải public Google</td><td>Dải public Google</td><td>Rộng nhất, không đổi DNS</td></tr>
+<tr><td><code>private.googleapis.com</code></td><td>199.36.153.8/30</td><td>2600:2d00:0002:2000::/56</td><td>Hầu hết Google APIs (kể cả <code>*.run.app</code>, <code>*.cloudfunctions.net</code>…)</td></tr>
+<tr><td><code>restricted.googleapis.com</code></td><td>199.36.153.4/30</td><td>2600:2d00:0002:1000::/56</td><td>Chỉ dịch vụ hỗ trợ VPC Service Controls</td></tr>
+</tbody></table></div>
+<ul>
+<li>DNS: private zone <code>googleapis.com</code> → A record VIP, CNAME <code>*.googleapis.com</code> → domain đã chọn; domain khác (<code>gcr.io</code>, <code>pkg.dev</code>, <code>run.app</code>…) cần zone riêng.</li>
+<li>Không trộn IP của hai VIP; VIP chỉ hỗ trợ HTTP(S) trên TCP (không ICMP).</li>
+</ul>
+<h3>Private Google Access cho on-prem</h3>
+<pre class="flow-diagram"><code class="language-text">On-prem host ──DNS──► *.googleapis.com CNAME restricted.googleapis.com → 199.36.153.4/30
+     │
+     └── Interconnect / HA VPN ──► Cloud Router (custom advertise 199.36.153.4/30)
+                                   VPC có route 199.36.153.4/30 → default internet gateway
+                                   → Google APIs (trong perimeter VPC-SC)</code></pre>
+<pre><code class="language-bash">gcloud compute networks subnets update app-usc1 --region=us-central1 \
+    --enable-private-ip-google-access
+gcloud compute routers update-bgp-peer cr-usc1 --region=us-central1 \
+    --peer-name=onprem-1 --advertisement-mode=CUSTOM \
+    --set-advertisement-groups=ALL_SUBNETS \
+    --set-advertisement-ranges=199.36.153.4/30</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Private Service Connect">
+<summary><span class="t-title">Private Service Connect</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Phía</th><th scope="col">Mô tả</th></tr></thead><tbody>
+<tr><td>PSC endpoint cho Google APIs</td><td>Consumer</td><td>Forwarding rule global với IP nội bộ do bạn chọn, trỏ tới bundle <code>all-apis</code> hoặc <code>vpc-sc</code>; DNS dạng <code>SERVICE-ENDPOINT.p.googleapis.com</code>.</td></tr>
+<tr><td>PSC endpoint cho published service</td><td>Consumer</td><td>Forwarding rule regional (IP trong subnet consumer) trỏ tới <strong>service attachment</strong>; L4.</td></tr>
+<tr><td>PSC backend</td><td>Consumer</td><td>PSC NEG sau load balancer của consumer → dùng domain/cert riêng, Cloud Armor, failover cross-region, kiểm soát tập trung.</td></tr>
+<tr><td>PSC interface</td><td>Producer → consumer</td><td>Producer gắn interface vào <em>network attachment</em> của consumer để chủ động kết nối ngược vào mạng consumer.</td></tr>
+<tr><td>Service attachment</td><td>Producer</td><td>Publish service phía sau internal LB (passthrough NLB, ALB, proxy NLB); có NAT subnet (purpose <code>PRIVATE_SERVICE_CONNECT</code>), consumer accept list.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Connection preference: <code>ACCEPT_AUTOMATIC</code> (mọi project) hoặc <code>ACCEPT_MANUAL</code> với accept/reject list theo project/network.</li>
+<li>NAT ở producer → <strong>không cần dải IP không trùng</strong>; consumer chỉ thấy một IP, không thấy cả VPC producer.</li>
+<li>Endpoint truy cập được từ on-prem (qua Interconnect/VPN) và qua NCC (PSC propagation).</li>
+<li>Producer có thể bật PROXY protocol để biết IP/ID kết nối của consumer.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Consumer VPC 10.0.0.0/16                       Producer VPC 10.0.0.0/16 (trùng cũng được)
+VM → 10.0.5.20 (PSC endpoint) ═══ PSC ═══► service attachment → NAT subnet 192.168.100.0/24
+                                                           → internal LB → backend</code></pre>
+<pre><code class="language-bash"># Producer
+gcloud compute service-attachments create orders-sa --region=us-central1 \
+    --producer-forwarding-rule=orders-ilb-fr \
+    --nat-subnets=psc-nat-usc1 \
+    --connection-preference=ACCEPT_MANUAL \
+    --consumer-accept-list=consumer-prj=10
+# Consumer
+gcloud compute addresses create orders-ep-ip --region=us-central1 \
+    --subnet=app-usc1 --addresses=10.0.5.20
+gcloud compute forwarding-rules create orders-ep --region=us-central1 \
+    --network=consumer-vpc --address=orders-ep-ip \
+    --target-service-attachment=projects/producer-prj/regions/us-central1/serviceAttachments/orders-sa
+# Endpoint cho Google APIs
+gcloud compute addresses create psc-apis-ip --global \
+    --purpose=PRIVATE_SERVICE_CONNECT --addresses=10.255.255.10 --network=consumer-vpc
+gcloud compute forwarding-rules create pscapis --global \
+    --network=consumer-vpc --address=psc-apis-ip \
+    --target-google-apis-bundle=vpc-sc</code></pre>
+<p><strong>So với AWS:</strong> PSC endpoint ~ interface VPC endpoint; service attachment ~ endpoint service (NLB); PSC cho Google APIs ~ interface endpoint cho dịch vụ AWS.</p>
+</div>
+</details>
+<details class="topic" data-track="Private services access &amp; truy cập managed service">
+<summary><span class="t-title">Private services access &amp; truy cập managed service</span></summary>
+<div class="body">
+<ul>
+<li>Cấp <strong>allocated range</strong> trong VPC → tạo <em>private connection</em> với <code>servicenetworking.googleapis.com</code> → thực chất là <strong>VPC Network Peering</strong> tới VPC của Google; producer tạo subnet từ allocated range.</li>
+<li>Dùng cho Cloud SQL, Memorystore, AlloyDB, Filestore, Vertex AI… (nhiều dịch vụ nay cũng có tùy chọn PSC).</li>
+<li>Kế thừa giới hạn peering: không transitive (VPC peer khác không dùng được), on-prem cần <code>--export-custom-routes</code> trên peering <code>servicenetworking-googleapis-com</code> và Cloud Router quảng bá allocated range. Default route export bị bỏ qua.</li>
+<li>Giải pháp cho VPC khác: Shared VPC, NCC producer VPC spoke, hoặc chuyển sang PSC.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute addresses create google-managed-services --global \
+    --purpose=VPC_PEERING --prefix-length=16 --network=prod-vpc
+gcloud services vpc-peerings connect --service=servicenetworking.googleapis.com \
+    --ranges=google-managed-services --network=prod-vpc
+gcloud compute networks peerings update servicenetworking-googleapis-com \
+    --network=prod-vpc --export-custom-routes</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Private services access</th><th scope="col">Private Service Connect</th></tr></thead><tbody>
+<tr><td>Cơ chế</td><td>VPC peering với VPC producer</td><td>Endpoint/NAT, không peering</td></tr>
+<tr><td>Yêu cầu IP</td><td>Allocated range không trùng</td><td>Một IP trong subnet consumer</td></tr>
+<tr><td>Phạm vi phơi bày</td><td>Cả dải producer</td><td>Chỉ service</td></tr>
+<tr><td>Transitive / on-prem</td><td>Cần export custom routes; không qua peering khác</td><td>Endpoint tới được từ on-prem, NCC propagation</td></tr>
+</tbody></table></div>
+<h3>Serverless tới VPC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td><strong>Direct VPC egress</strong> (khuyến nghị cho Cloud Run)</td><td>Không cần connector; instance Cloud Run lấy IP trực tiếp trong subnet; firewall áp theo tag/IP.</td></tr>
+<tr><td>Serverless VPC Access connector</td><td>Cần subnet /28 riêng; 2–10 instance (f1-micro, e2-micro, e2-standard-4); scale out nhưng không tự scale in; hỗ trợ Cloud Run, Cloud Run functions, App Engine standard; không IPv6.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Egress setting: chỉ dải private đi qua VPC, hoặc mọi traffic qua VPC (để ra Internet bằng Cloud NAT với IP tĩnh).</li>
+<li>Connector đặt ở service project nhắm Shared VPC: phải tự tạo firewall rule.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="VPC Service Controls">
+<summary><span class="t-title">VPC Service Controls</span></summary>
+<div class="body">
+<ul>
+<li>Chống <strong>data exfiltration</strong> qua Google APIs (Cloud Storage, BigQuery…): đặt project vào <strong>service perimeter</strong>, chỉ định dịch vụ bị hạn chế.</li>
+<li>Bổ sung cho IAM (context-based), không thay IAM; không chặn API bên thứ ba trên Internet.</li>
+<li><strong>Access level</strong> (Access Context Manager): cho phép theo IP, identity, device, geolocation.</li>
+<li><strong>Ingress/egress rules</strong>: cho phép có kiểm soát giữa trong và ngoài perimeter (khuyến nghị hơn <strong>perimeter bridge</strong>).</li>
+<li><strong>Dry-run mode</strong>: ghi log vi phạm mà không chặn → thử trước khi enforce.</li>
+<li><strong>VPC accessible services</strong>: giới hạn những API mà mạng trong perimeter được gọi.</li>
+<li>On-prem: VPC nhận kết nối hybrid (landing zone) phải nằm trong perimeter; dùng <code>restricted.googleapis.com</code> hoặc PSC endpoint bundle <code>vpc-sc</code>.</li>
+<li>Log vi phạm nằm trong Cloud Audit Logs (policy denied) — dùng để troubleshoot lỗi “Request is prohibited by organization's policy”.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Perimeter "data-prod": projects data-prj, analytics-prj; restricted: storage, bigquery
+ ├── VM trong perimeter → bucket trong perimeter          : cho phép
+ ├── VM trong perimeter → bucket ngoài perimeter          : chặn (trừ egress rule)
+ ├── Laptop Internet → bucket (không access level)       : chặn
+ └── On-prem qua Interconnect → restricted VIP → bucket  : cho phép nếu VPC landing zone trong perimeter</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>VM không external IP cần đọc Cloud Storage</td><td>Bật Private Google Access trên subnet</td><td>Cloud NAT không cần cho Google APIs. Bẫy: gán external IP.</td></tr>
+<tr><td>On-prem gọi BigQuery riêng tư và phải chặn copy dữ liệu ra project ngoài</td><td>restricted.googleapis.com qua Interconnect + VPC Service Controls perimeter</td><td>private.googleapis.com không ràng buộc perimeter.</td></tr>
+<tr><td>Cần nhiều IP nội bộ riêng cho Google APIs theo region/mục đích, route từ on-prem</td><td>PSC endpoint cho Google APIs</td><td>VIP PGA là dải cố định dùng chung.</td></tr>
+<tr><td>SaaS provider phục vụ khách hàng có CIDR trùng nhau</td><td>Service attachment (PSC) + endpoint phía khách</td><td>Peering/private services access cần dải không trùng.</td></tr>
+<tr><td>Cloud SQL private IP truy cập được từ VPC gốc nhưng không từ VPC peer khác</td><td>Dùng PSC cho Cloud SQL, Shared VPC, hoặc NCC producer spoke</td><td>Private services access là peering, không transitive.</td></tr>
+<tr><td>Cloud Run cần gọi Memorystore trong VPC, ít thành phần nhất</td><td>Direct VPC egress</td><td>Connector thêm VM phải quản lý và không scale in.</td></tr>
+<tr><td>Cloud Run phải ra Internet bằng IP tĩnh để đối tác allowlist</td><td>Direct VPC egress (all traffic) + Cloud NAT IP thủ công</td><td>Cloud Run mặc định đi IP động của Google.</td></tr>
+<tr><td>Bật VPC-SC mà sợ làm gãy pipeline hiện tại</td><td>Dry-run mode, xem log vi phạm, thêm ingress/egress rule rồi mới enforce</td><td>Bẫy: enforce ngay hoặc dùng perimeter bridge rộng.</td></tr>
+<tr><td>Producer cần kết nối vào mạng consumer (managed service egress)</td><td>PSC interface + network attachment</td><td>PSC endpoint chỉ cho consumer khởi tạo.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-private-access" class="exam-tips"><h3 id="exam-tips-private-access">Tóm tắt</h3><div class="body">
+<ul>
+<li>PGA: bật theo subnet, VM không external IP; private 199.36.153.8/30, restricted 199.36.153.4/30 (VPC-SC).</li>
+<li>On-prem: Cloud Router quảng bá VIP + DNS CNAME *.googleapis.com.</li>
+<li>PSC: endpoint (Google APIs global / published service regional), backend (sau LB), interface (producer → consumer); service attachment + NAT subnet + accept list.</li>
+<li>PSC chịu được CIDR trùng; private services access (peering servicenetworking) thì không, và không transitive.</li>
+<li>PSA tới on-prem: export custom routes trên peering + quảng bá allocated range.</li>
+<li>Serverless: Direct VPC egress (khuyến nghị) hoặc connector /28 (2–10 instance).</li>
+<li>VPC-SC: perimeter, access level, ingress/egress rule, dry-run; bổ sung IAM.</li>
+</ul>
+</div></aside>

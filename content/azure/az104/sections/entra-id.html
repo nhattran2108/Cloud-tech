@@ -1,0 +1,144 @@
+<details class="topic" data-track="Tenant, user và loại tài khoản">
+<summary><span class="t-title">Tenant, user và loại tài khoản</span></summary>
+<div class="body">
+<h3>Khái niệm nền</h3>
+<ul><li><strong>Microsoft Entra ID</strong> (tên cũ Azure Active Directory) là dịch vụ identity cloud. Mỗi <strong>tenant</strong> (directory) có domain mặc định <code>&lt;tên&gt;.onmicrosoft.com</code>; có thể thêm custom domain sau khi xác minh bằng bản ghi TXT/MX.</li>
+<li>Một <strong>subscription</strong> Azure tin cậy đúng <strong>một</strong> tenant; một tenant có thể có nhiều subscription. Entra role (quản trị directory) khác Azure RBAC role (quản trị resource) — xem section RBAC.</li>
+<li>Thuộc tính quan trọng của user: <code>userPrincipalName</code> (UPN, dạng email), display name, job title, department, <strong>usage location</strong> (bắt buộc trước khi gán license), manager, account enabled.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại user</th><th scope="col">Nguồn</th><th scope="col">Quản lý ở đâu</th></tr></thead><tbody><tr><td>Cloud-only (member)</td><td>Tạo trực tiếp trong Entra ID</td><td>Portal Entra/Azure, Graph, PowerShell</td></tr>
+<tr><td>Synchronized (hybrid)</td><td>Đồng bộ từ AD DS on-premises bằng Microsoft Entra Connect Sync hoặc Connect cloud sync</td><td>Sửa thuộc tính ở AD on-prem; đa số thuộc tính chỉ đọc trong cloud</td></tr>
+<tr><td>Guest (B2B)</td><td>Mời từ tổ chức khác hoặc tài khoản cá nhân</td><td>Entra ID của bạn chỉ lưu object guest; xác thực tại home tenant/IdP của họ</td></tr></tbody></table></div>
+<h3>Tạo và quản lý user</h3>
+<ul><li>Tạo từng user trong portal (<strong>Users &gt; New user &gt; Create new user</strong>) hoặc <strong>Bulk operations</strong> với file CSV mẫu (bulk create, bulk invite, bulk delete, download users).</li>
+<li>User bị xóa vào trạng thái <strong>soft-deleted 30 ngày</strong>, có thể <strong>Restore</strong> trong <em>Deleted users</em>; sau 30 ngày bị xóa vĩnh viễn.</li>
+<li>Block sign-in: đặt <code>accountEnabled = false</code> (không xóa user, giữ license/group).</li>
+<li>Reset password do admin: Helpdesk/Password Administrator/User Administrator tùy đối tượng.</li></ul>
+<pre><code class="language-bash"># Azure CLI (dùng Microsoft Graph phía sau)
+az ad user create --display-name "An Nguyen" \
+  --user-principal-name an.nguyen@contoso.com \
+  --password "&lt;mật-khẩu-tạm&gt;" --force-change-password-next-sign-in true
+az ad user list --filter "startswith(displayName,'An')" -o table
+az ad user update --id an.nguyen@contoso.com --account-enabled false
+
+# Microsoft Graph PowerShell (AzureAD/MSOnline module đã ngừng — dùng Microsoft.Graph)
+Connect-MgGraph -Scopes "User.ReadWrite.All"
+Update-MgUser -UserId an.nguyen@contoso.com -UsageLocation "VN" -Department "Finance"</code></pre>
+<h3>Entra role hay gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Được làm</th></tr></thead><tbody><tr><td>Global Administrator</td><td>Mọi thứ trong directory; có thể <em>elevate access</em> để thành User Access Administrator ở root scope Azure</td></tr>
+<tr><td>User Administrator</td><td>Tạo/sửa user, group, reset password cho user thường, quản lý license</td></tr>
+<tr><td>Groups Administrator</td><td>Tạo/quản lý group và cài đặt group</td></tr>
+<tr><td>License Administrator</td><td>Gán/gỡ license, sửa usage location</td></tr>
+<tr><td>Helpdesk Administrator</td><td>Reset password cho non-admin và Helpdesk admin khác</td></tr>
+<tr><td>Guest Inviter</td><td>Mời guest khi cài đặt mời bị giới hạn</td></tr></tbody></table></div>
+<h3>Administrative units</h3>
+<ul><li>Container logic để <strong>giới hạn phạm vi quản trị</strong>: ví dụ gán User Administrator chỉ trên AU "Hanoi-Office" → chỉ quản lý user/group trong AU đó.</li>
+<li>Membership AU có thể assigned hoặc dynamic (dynamic cần P1). Khác với management group (dành cho subscription Azure).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Group: loại, membership và thuộc tính">
+<summary><span class="t-title">Group: loại, membership và thuộc tính</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Group type</th><th scope="col">Dùng cho</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td><strong>Security</strong></td><td>Cấp quyền (Azure RBAC, app, license), có thể chứa user, device, service principal, group khác</td><td>Loại dùng nhiều nhất trong AZ-104</td></tr>
+<tr><td><strong>Microsoft 365</strong></td><td>Cộng tác: mailbox, calendar, SharePoint, Teams</td><td>Chỉ chứa user; có thể cho guest</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Membership type</th><th scope="col">Cách hoạt động</th><th scope="col">License</th></tr></thead><tbody><tr><td>Assigned</td><td>Owner/admin thêm/bớt thủ công</td><td>Free</td></tr>
+<tr><td>Dynamic user</td><td>Rule dựa trên thuộc tính user, tự thêm/bớt</td><td>Microsoft Entra ID P1 (hoặc gói chứa P1)</td></tr>
+<tr><td>Dynamic device</td><td>Rule dựa trên thuộc tính device</td><td>P1; chỉ dùng cho security group</td></tr></tbody></table></div>
+<ul><li>Membership type được chọn khi tạo; có thể đổi assigned ↔ dynamic nhưng khi đổi sang dynamic thì thành viên thủ công bị thay bằng kết quả rule.</li>
+<li>Không thể thêm thành viên thủ công vào dynamic group; một group không thể vừa chứa user vừa device theo rule.</li>
+<li>Group <strong>owner</strong> quản lý membership mà không cần role admin.</li>
+<li>Group có thể được gán Entra role nếu bật <em>Microsoft Entra roles can be assigned to the group</em> lúc tạo (role-assignable group, không dynamic được).</li></ul>
+<h3>Dynamic membership rule</h3>
+<pre><code class="language-text">(user.department -eq "Sales") -and (user.country -eq "Vietnam")
+(user.jobTitle -contains "Engineer") -or (user.userType -eq "Guest")
+(device.deviceOSType -eq "Windows") -and (device.deviceOwnership -eq "Company")
+user.memberOf -any (group.objectId -in ['&lt;group-id&gt;'])   # rule lồng group (giới hạn)</code></pre>
+<ul><li>Thay đổi thuộc tính → group được tính lại sau một khoảng thời gian (không tức thì); dùng <em>Validate rules</em> để thử với user cụ thể.</li>
+<li>Thiết lập expiration và naming policy cho Microsoft 365 group (cần P1).</li></ul>
+<pre><code class="language-bash">az ad group create --display-name "SG-Finance" --mail-nickname sg-finance
+az ad group member add --group "SG-Finance" --member-id $(az ad user show --id an.nguyen@contoso.com --query id -o tsv)
+az ad group member list --group "SG-Finance" -o table</code></pre>
+</div>
+</details>
+<details class="topic" data-track="License trong Microsoft Entra ID">
+<summary><span class="t-title">License trong Microsoft Entra ID</span></summary>
+<div class="body">
+<h3>Các edition</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Edition</th><th scope="col">Tính năng tiêu biểu</th></tr></thead><tbody><tr><td>Free</td><td>User/group, SSO cơ bản, B2B, đổi password cloud, security defaults</td></tr>
+<tr><td>P1</td><td>Conditional Access, dynamic group, group-based licensing, SSPR có writeback, self-service group management nâng cao, Application Proxy</td></tr>
+<tr><td>P2</td><td>P1 + Microsoft Entra ID Protection (risk-based), Privileged Identity Management (PIM), access reviews</td></tr></tbody></table></div>
+<p>Microsoft 365 E3/E5, Business Premium, EMS bao gồm P1/P2. Microsoft Entra Suite và các SKU Entra mới bổ sung tính năng ngoài phạm vi AZ-104.</p>
+<h3>Gán license</h3>
+<ul><li><strong>Usage location</strong> phải được đặt trước — một số dịch vụ không khả dụng ở mọi quốc gia. Thiếu usage location → gán license lỗi (với group-based licensing thì user kế thừa usage location của tenant nếu để trống, nhưng nên đặt rõ).</li>
+<li><strong>Direct assignment</strong>: gán từng user trong <em>Users &gt; Licenses</em> hoặc trung tâm Microsoft 365 admin.</li>
+<li><strong>Group-based licensing</strong>: gán license cho security group (assigned hoặc dynamic); user vào group tự nhận license, rời group tự mất. Có thể tắt từng service plan trong license.</li>
+<li>Lỗi thường gặp với group-based licensing: <em>không đủ license</em>, <em>conflicting service plans</em>, <em>thiếu usage location</em>, <em>dependent license</em> → xem trạng thái lỗi trên group và <strong>Reprocess</strong>.</li>
+<li>User có cả license trực tiếp và qua group: gỡ khỏi group không gỡ license trực tiếp.</li></ul>
+<div class="flow"><div class="node">Dynamic group: department = Sales</div><div class="arrow">↓</div><div class="node">Gán Microsoft 365 E3 cho group</div><div class="arrow">↓</div><div class="node">User mới phòng Sales tự có license và vào group</div></div>
+</div>
+</details>
+<details class="topic" data-track="External user: B2B collaboration">
+<summary><span class="t-title">External user: B2B collaboration</span></summary>
+<div class="body">
+<h3>Mời guest</h3>
+<ul><li><strong>Users &gt; New user &gt; Invite external user</strong>: nhập email; Entra tạo object với <code>userType = Guest</code>, trạng thái invitation <em>PendingAcceptance</em> cho tới khi người đó redeem.</li>
+<li>Guest đăng nhập bằng identity của họ (tenant Entra khác, Microsoft account, Google, email one-time passcode, SAML/WS-Fed IdP). Bạn không quản lý password của guest.</li>
+<li>Có thể cấp quyền Azure RBAC, app, group cho guest như user thường. Bulk invite qua CSV.</li>
+<li>Có thể chuyển external user thành internal member (convert to internal user) khi cần.</li></ul>
+<pre><code class="language-bash"># Graph PowerShell (dấu ` để xuống dòng)
+New-MgInvitation -InvitedUserEmailAddress "lan@partner.com" `
+  -InviteRedirectUrl "https://myapplications.microsoft.com" -SendInvitationMessage:$true</code></pre>
+<h3>Kiểm soát ai được mời và mời ai</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cài đặt</th><th scope="col">Vị trí</th><th scope="col">Tác dụng</th></tr></thead><tbody><tr><td>Guest user access restrictions</td><td>External Identities &gt; External collaboration settings</td><td>Guest thấy được bao nhiêu thông tin directory (mặc định hạn chế)</td></tr>
+<tr><td>Guest invite restrictions</td><td>External collaboration settings</td><td>Ai được mời: mọi người (kể cả guest), member + admin, chỉ admin/Guest Inviter, hoặc không ai</td></tr>
+<tr><td>Collaboration restrictions</td><td>External collaboration settings</td><td><strong>Allow list</strong> hoặc <strong>deny list</strong> domain được mời</td></tr>
+<tr><td>Cross-tenant access settings</td><td>External Identities</td><td>Inbound/outbound B2B collaboration và B2B direct connect theo từng tổ chức; tin cậy MFA/device claim của tenant đối tác</td></tr></tbody></table></div>
+<ul><li><strong>B2B collaboration</strong>: guest object nằm trong tenant bạn. <strong>B2B direct connect</strong>: không tạo guest, dùng cho Teams shared channels.</li>
+<li><strong>Microsoft Entra External ID</strong> là nền tảng chung cho khách hàng (CIAM) và đối tác; tính phí theo MAU.</li>
+<li>Rà soát guest định kỳ bằng <strong>access reviews</strong> (cần P2/ID Governance).</li></ul>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Microsoft Entra ID tenant</td><td>IAM Identity Center + IdP</td><td>Cloud Identity / Google Workspace</td></tr>
+<tr><td>Guest B2B</td><td>Cross-account role / Identity Center external IdP</td><td>Thêm principal ngoài domain vào IAM (nếu Org Policy cho phép)</td></tr>
+<tr><td>Dynamic group</td><td>Không có tương đương trực tiếp (ABAC tag)</td><td>Dynamic group của Cloud Identity Premium</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Self-service password reset (SSPR)">
+<summary><span class="t-title">Self-service password reset (SSPR)</span></summary>
+<div class="body">
+<h3>License</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Entra ID Free</th><th scope="col">M365 Business Standard</th><th scope="col">M365 Business Premium / Entra ID P1-P2</th></tr></thead><tbody><tr><td>Cloud user đổi password (biết password cũ)</td><td>Có</td><td>Có</td><td>Có</td></tr>
+<tr><td>Cloud user reset password (quên)</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Hybrid user reset + <strong>writeback</strong> về AD on-prem</td><td>Không</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<h3>Cấu hình (Protection &gt; Password reset)</h3>
+<ol><li><strong>Properties</strong>: bật SSPR cho <em>None</em>, <em>Selected</em> (chọn <strong>một</strong> group) hoặc <em>All</em>. Pilot thường chọn Selected.</li>
+<li><strong>Authentication methods</strong>: số phương thức cần (1 hoặc 2) và phương thức cho phép: Microsoft Authenticator notification/code, email, mobile phone (SMS/call), office phone, security questions.</li>
+<li><strong>Registration</strong>: bắt user đăng ký khi sign-in; số ngày yêu cầu xác nhận lại thông tin (mặc định 180).</li>
+<li><strong>Notifications</strong>: báo user khi reset; báo mọi admin khi admin khác reset.</li>
+<li><strong>Customization</strong>: link helpdesk tùy chỉnh.</li>
+<li><strong>On-premises integration</strong>: password writeback qua Entra Connect Sync hoặc cloud sync (cần P1).</li></ol>
+<ul><li>Tài khoản <strong>admin</strong> luôn áp chính sách mạnh riêng (two-gate, không dùng security questions), bất kể cấu hình SSPR cho user.</li>
+<li>Phương thức xác thực của SSPR và MFA nay được quản lý tập trung trong <strong>Authentication methods policy</strong> (thay cho chính sách legacy riêng); registration hợp nhất (combined registration) tại <code>aka.ms/mysecurityinfo</code>.</li>
+<li>Báo cáo: <em>Usage &amp; insights</em> và audit log (category Self-service Password Management).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Gán license cho user mới báo lỗi dù còn license</td><td>Đặt <strong>usage location</strong> cho user</td><td>Thêm license hay đổi role không giải quyết thiếu usage location</td></tr>
+<tr><td>Mọi nhân viên phòng Marketing (thuộc tính department) phải tự động vào group và nhận license</td><td>Dynamic user security group + group-based licensing (P1)</td><td>Assigned group phải thêm tay; Microsoft 365 group không dùng cho dynamic device và không cần thiết</td></tr>
+<tr><td>Group dùng để gom các máy Windows của công ty</td><td>Security group, membership Dynamic device</td><td>Microsoft 365 group không chứa device</td></tr>
+<tr><td>Chỉ cho mời guest từ domain partner.com</td><td>Collaboration restrictions: allow list chứa partner.com</td><td>Conditional Access không chặn được việc gửi lời mời; deny list chỉ chặn domain liệt kê</td></tr>
+<tr><td>Chỉ admin và người được chỉ định mới được mời guest</td><td>Guest invite restrictions = only admins and users in Guest Inviter role; gán Guest Inviter</td><td>Gán User Administrator là quá rộng</td></tr>
+<tr><td>Thử SSPR cho 50 user trước khi mở rộng</td><td>SSPR = Selected, chọn group chứa 50 user</td><td>Chọn All ảnh hưởng toàn tenant; Selected chỉ chọn được một group</td></tr>
+<tr><td>User đồng bộ từ AD reset password trên cloud phải dùng được ở on-prem</td><td>Bật password writeback (Entra Connect / cloud sync) — cần P1</td><td>Entra ID Free không hỗ trợ writeback; reset trên AD rồi sync là ngược chiều</td></tr>
+<tr><td>Xóa nhầm user 10 ngày trước</td><td>Restore trong Deleted users</td><td>Tạo lại user mới mất object ID, group, license; soft delete giữ 30 ngày</td></tr>
+<tr><td>Trưởng chi nhánh chỉ được reset password và quản lý user của chi nhánh mình</td><td>Administrative unit + gán role ở scope AU</td><td>Management group/RG không dùng cho đối tượng directory; role tenant-wide quá rộng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-entra-id" class="exam-tips"><h3 id="exam-tips-entra-id">Tóm tắt</h3><div class="body">
+<ul><li>Entra ID = directory; subscription tin cậy một tenant; Entra role ≠ Azure RBAC role.</li>
+<li>Security group cho quyền/license; Microsoft 365 group cho cộng tác; dynamic group cần P1.</li>
+<li>Usage location bắt buộc trước khi gán license; group-based licensing cần P1, có trạng thái lỗi và Reprocess.</li>
+<li>Guest B2B: userType Guest, kiểm soát bằng external collaboration settings (invite restrictions, allow/deny list) và cross-tenant access.</li>
+<li>SSPR: None/Selected (một group)/All; reset cho cloud user cần Business Standard trở lên hoặc P1; writeback cần P1.</li>
+<li>User xóa được khôi phục trong 30 ngày; administrative unit giới hạn phạm vi admin.</li></ul>
+</div></aside>

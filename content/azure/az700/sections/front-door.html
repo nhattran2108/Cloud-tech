@@ -1,0 +1,156 @@
+<details class="topic">
+<summary><span class="t-title">Tính năng, use case &amp; chọn tier</span></summary>
+<div class="body">
+<ul>
+<li>Azure Front Door là CDN + load balancer L7 toàn cầu trên mạng edge của Microsoft (hơn 100 metro): anycast, split TCP, TLS tại edge, caching, rules engine, WAF, DDoS L3/L4 tích hợp.</li>
+<li>Dùng khi: web/API Internet-facing có người dùng toàn cầu, cần failover đa region trong vài giây, tăng tốc nội dung động, cache tĩnh, WAF tại edge, origin ở bất kỳ đâu (Azure, on-prem, cloud khác).</li>
+<li>Không dùng khi: traffic không HTTP(S) (dùng cross-region LB/Traffic Manager), ứng dụng chỉ nội bộ (dùng Application Gateway private).</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Standard</th><th scope="col">Premium</th><th scope="col">Classic</th></tr></thead><tbody>
+<tr><td>Static + dynamic delivery, caching, compression, rules engine (regex, server variable)</td><td>Có</td><td>Có</td><td>Có (không regex/server variable)</td></tr>
+<tr><td>WAF custom rule, geo-filter, rate limit</td><td>Có</td><td>Có</td><td>Có</td></tr>
+<tr><td>WAF managed rule set (DRS) &amp; bot protection</td><td>Không</td><td><strong>Có</strong></td><td>Hạn chế</td></tr>
+<tr><td>Private Link tới origin</td><td>Không</td><td><strong>Có</strong></td><td>Không</td></tr>
+<tr><td>mTLS client, báo cáo bảo mật (WAF report)</td><td>Không</td><td>Có</td><td>Không</td></tr>
+<tr><td>Trạng thái</td><td colspan="2">Khuyến nghị cho mọi triển khai mới</td><td>Không tạo mới từ 31/3/2025; <strong>retire 31/3/2027</strong></td></tr>
+</tbody></table></div>
+<ul>
+<li>Azure CDN Standard from Microsoft (classic) retire 30/9/2027 → migrate sang Front Door Standard/Premium.</li>
+<li>Standard → Premium: nâng cấp tại chỗ; Premium → Standard: không có công cụ hạ, phải tạo lại profile.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Cấu hình: endpoint, route, origin group &amp; origin</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Profile (Standard/Premium)
+ └─ Endpoint  contoso-abc123.z01.azurefd.net  (+ custom domain www.contoso.com)
+     └─ Route: domains, patterns (/*, /api/*), protocols, HTTPS redirect, forwarding protocol, caching, rule sets
+         └─ Origin group: health probe (path, HTTP/HTTPS, HEAD/GET, interval) + load balancing
+             (sample size, successful samples required, latency sensitivity ms)
+             ├─ Origin A  app-eus.azurewebsites.net   priority 1 weight 50
+             ├─ Origin B  app-weu.azurewebsites.net   priority 1 weight 50
+             └─ Origin C  agw-dr.contoso.com           priority 2 (chỉ dùng khi priority 1 đều lỗi)</code></pre>
+<ul>
+<li><strong>Origin</strong>: host name, <strong>origin host header</strong> (thường bằng host name của origin – App Service cần đúng), HTTP/HTTPS port, priority (1–5), weight (1–1.000), bật/tắt, tùy chọn Private Link.</li>
+<li><strong>Chọn origin</strong>: loại origin unhealthy → chọn nhóm priority thấp nhất → trong khoảng latency sensitivity so với origin nhanh nhất → chia theo weight.</li>
+<li><strong>Route</strong> khớp theo domain + path pattern (khớp cụ thể nhất); một domain/path chỉ thuộc một route.</li>
+<li><strong>Custom domain</strong>: xác thực bằng TXT <code>_dnsauth</code>, rồi CNAME tới endpoint (hoặc alias apex trong Azure DNS); domain trong Azure DNS có thể prevalidated.</li>
+<li>Session affinity (cookie) cấu hình ở origin group.</li>
+</ul>
+<pre><code class="language-bash">az afd profile create -g rg-web -n afd-contoso --sku Premium_AzureFrontDoor
+az afd endpoint create -g rg-web --profile-name afd-contoso -n contoso --enabled-state Enabled
+az afd origin-group create -g rg-web --profile-name afd-contoso -n og-web \
+  --probe-request-type HEAD --probe-protocol Https --probe-path /health \
+  --probe-interval-in-seconds 30 --sample-size 4 --successful-samples-required 3 \
+  --additional-latency-in-milliseconds 50
+az afd origin create -g rg-web --profile-name afd-contoso --origin-group-name og-web \
+  -n app-eus --host-name app-eus.azurewebsites.net --origin-host-header app-eus.azurewebsites.net \
+  --priority 1 --weight 50 --https-port 443 --enabled-state Enabled
+az afd route create -g rg-web --profile-name afd-contoso --endpoint-name contoso -n rt-web \
+  --origin-group og-web --patterns-to-match "/*" --supported-protocols Http Https \
+  --https-redirect Enabled --forwarding-protocol HttpsOnly --link-to-default-domain Enabled</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">TLS termination &amp; end-to-end TLS</span></summary>
+<div class="body">
+<ul>
+<li>Client ↔ Front Door: TLS kết thúc tại edge. Custom domain dùng <strong>Azure-managed certificate</strong> (miễn phí, tự xoay vòng) hoặc <strong>BYOC</strong> từ Key Vault (Front Door cần quyền đọc – managed identity / app registration). Tối thiểu TLS 1.2 (hỗ trợ TLS 1.3); cấu hình cipher suite tùy chọn.</li>
+<li>Front Door ↔ origin: <em>forwarding protocol</em> HTTP only, HTTPS only, hoặc Match incoming. End-to-end TLS = HTTPS only.</li>
+<li>Origin certificate phải từ CA tin cậy, <strong>không chấp nhận self-signed</strong>; bật <em>certificate subject name validation</em> để bắt buộc CN/SAN khớp origin host header.</li>
+<li>Redirect HTTP → HTTPS trên route (HTTPS redirect) hoặc bằng rule.</li>
+<li>Bảo vệ origin public: chỉ cho phép service tag <code>AzureFrontDoor.Backend</code> và kiểm tra header <code>X-Azure-FDID</code> bằng ID profile (ví dụ trên Access Restrictions của App Service hoặc WAF/App Gateway).</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Client ═TLS 1.2/1.3 (cert managed/BYOC)═▶ Edge PoP ══ Microsoft WAN ══TLS (CA công khai, kiểm tra CN)══▶ Origin
+                                               split TCP: bắt tay gần client, kết nối giữ sẵn tới origin</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Caching &amp; traffic acceleration</span></summary>
+<div class="body">
+<h3>Caching</h3>
+<ul>
+<li>Bật caching trên route (hoặc override bằng rule). Thời gian cache tôn trọng <code>Cache-Control</code> của origin; có thể override/ép thời gian bằng rule action <em>Route configuration override</em>.</li>
+<li><strong>Query string caching behavior</strong>: Ignore query string, Use query string, Ignore specified query strings, Include specified query strings.</li>
+<li><strong>Compression</strong>: gzip, Brotli cho MIME type được cấu hình (file trong khoảng kích thước hỗ trợ).</li>
+<li><strong>Purge</strong>: theo path, wildcard (<code>/images/*</code>) hoặc toàn domain khi nội dung đổi.</li>
+<li>Không cache response có <code>Set-Cookie</code>/<code>private</code>/<code>no-store</code>; nội dung động (API) để caching tắt.</li>
+</ul>
+<pre><code class="language-bash">az afd route update -g rg-web --profile-name afd-contoso --endpoint-name contoso -n rt-web \
+  --enable-caching true --query-string-caching-behavior IgnoreQueryString \
+  --enable-compression true --content-types-to-compress text/html application/javascript text/css
+az afd endpoint purge -g rg-web --profile-name afd-contoso --endpoint-name contoso \
+  --content-paths "/images/*" --domains www.contoso.com</code></pre>
+<h3>Traffic acceleration</h3>
+<ul>
+<li><strong>Anycast</strong>: client tới PoP gần nhất theo BGP; <strong>split TCP</strong>: bắt tay TCP/TLS ngắn ở edge, kết nối dài hạn tới origin qua backbone Microsoft → giảm RTT cho cả nội dung động.</li>
+<li>Health probe phân tán từ nhiều PoP; failover origin khi probe thất bại (nhanh hơn DNS-based). Dùng HEAD probe để giảm tải origin; probe quá dày có thể tạo tải lớn.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Rules engine: rule set, URL rewrite &amp; redirect</span></summary>
+<div class="body">
+<ul>
+<li><strong>Rule set</strong> gắn với route; mỗi rule gồm <strong>conditions</strong> (request URL/path/file extension, header, query string, cookies, request method, remote address/geo, device type, HTTP version, socket address…) và <strong>actions</strong>. Thứ tự rule quan trọng; tùy chọn <em>stop evaluating remaining rules</em>.</li>
+<li>Action:
+<ul>
+<li><strong>URL redirect</strong>: 301/302/307/308, đổi protocol/host/path/query/fragment (ví dụ <code>contoso.com</code> → <code>https://www.contoso.com</code>).</li>
+<li><strong>URL rewrite</strong>: đổi path gửi tới origin mà client không thấy (source pattern → destination, preserve unmatched path).</li>
+<li><strong>Modify request/response header</strong>: thêm HSTS, xóa header lộ thông tin.</li>
+<li><strong>Route configuration override</strong>: chọn origin group khác (ví dụ <code>/api/*</code> theo header), override caching.</li>
+</ul></li>
+<li>Rules dùng server variable và regex (Standard/Premium).</li>
+</ul>
+<pre><code class="language-bash">az afd rule-set create -g rg-web --profile-name afd-contoso -n rsWeb
+az afd rule create -g rg-web --profile-name afd-contoso --rule-set-name rsWeb -n legacyRewrite \
+  --order 1 --match-variable UrlPath --operator BeginsWith --match-values "/old/" \
+  --action-name UrlRewrite --source-pattern "/old/" --destination "/new/" --preserve-unmatched-path true
+az afd rule create -g rg-web --profile-name afd-contoso --rule-set-name rsWeb -n toHttps \
+  --order 2 --match-variable RequestScheme --operator Equal --match-values HTTP \
+  --action-name UrlRedirect --redirect-protocol Https --redirect-type Moved</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Bảo vệ origin bằng Private Link (Premium)</span></summary>
+<div class="body">
+<div class="flow flow-h"><div class="node">Origin: bật "Enable private link service", chọn region &amp; target sub-resource</div><div class="arrow">→</div><div class="node">Front Door tạo private endpoint (do Microsoft quản lý) tới origin</div><div class="arrow">→</div><div class="node">Chủ origin <strong>Approve</strong> private endpoint connection</div><div class="arrow">→</div><div class="node">Tắt public network access trên origin</div></div>
+<ul>
+<li>Origin hỗ trợ: App Service/Functions, Storage (blob, static website), Internal Load Balancer qua <strong>Private Link service</strong>, Application Gateway v2 (private link), API Management, Container Apps…</li>
+<li>Chọn region Private Link gần origin; có thể nhiều origin private trong cùng origin group.</li>
+<li>Kết nối ở trạng thái Pending cho tới khi được approve → Front Door trả lỗi tới origin.</li>
+<li>Chỉ <strong>Premium</strong> hỗ trợ; Standard/Classic phải bảo vệ bằng service tag + <code>X-Azure-FDID</code>.</li>
+</ul>
+<pre><code class="language-bash">az afd origin create -g rg-web --profile-name afd-contoso --origin-group-name og-web \
+  -n app-private --host-name app-eus.azurewebsites.net --origin-host-header app-eus.azurewebsites.net \
+  --enable-private-link true --private-link-resource /subscriptions/&lt;sub&gt;/resourceGroups/rg-app/providers/Microsoft.Web/sites/app-eus \
+  --private-link-location eastus --private-link-request-message "AFD" --private-link-sub-resource-type sites
+az network private-endpoint-connection approve --id &lt;connection-id&gt; --description "Approved AFD"</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Origin App Service không được lộ public, chỉ qua Front Door</td><td>Front Door Premium + Private Link origin, approve, tắt public access</td><td>Standard không hỗ trợ Private Link; Traffic Manager không ẩn origin.</td></tr>
+<tr><td>Cần WAF managed rule set (DRS) và bot protection tại edge</td><td>Front Door Premium</td><td>Standard chỉ custom rule.</td></tr>
+<tr><td>Web toàn cầu, failover region trong vài giây, cache ảnh</td><td>Front Door (origin group priority + caching)</td><td>Traffic Manager phụ thuộc TTL DNS và không cache.</td></tr>
+<tr><td>Ảnh cập nhật nhưng người dùng thấy bản cũ</td><td>Purge <code>/images/*</code></td><td>Restart origin không xóa cache edge.</td></tr>
+<tr><td>Cache phải bỏ qua tham số tracking <code>utm_*</code> nhưng giữ <code>id</code></td><td>Query string behavior: Ignore specified query strings (hoặc Include <code>id</code>)</td><td>Ignore query string sẽ trả sai nội dung theo id.</td></tr>
+<tr><td>Origin dùng cert self-signed, end-to-end TLS lỗi</td><td>Dùng cert từ CA công khai trên origin</td><td>Front Door không tin self-signed; tắt kiểm tra tên không đủ.</td></tr>
+<tr><td>Chặn truy cập trực tiếp App Service khi dùng Front Door Standard</td><td>Access restriction: service tag AzureFrontDoor.Backend + header X-Azure-FDID</td><td>Chỉ service tag cho phép Front Door của tenant khác.</td></tr>
+<tr><td>Đổi <code>/old/*</code> thành <code>/new/*</code> mà URL trình duyệt không đổi</td><td>Rule action URL rewrite</td><td>URL redirect làm trình duyệt đổi URL.</td></tr>
+<tr><td>Đang chạy Front Door (classic) năm 2026</td><td>Migrate sang Standard/Premium trước 31/3/2027</td><td>Classic không tạo mới và sắp retire.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-front-door" class="exam-tips"><h3 id="exam-tips-front-door">Tóm tắt</h3><div class="body">
+<ul>
+<li>Profile → endpoint → route (domain + path) → origin group (probe, load balancing) → origin (priority, weight, host header).</li>
+<li>Premium = Standard + DRS/bot WAF + Private Link origin + mTLS. Classic retire 31/3/2027.</li>
+<li>TLS: managed cert hoặc BYOC Key Vault; origin cert CA công khai; forwarding HTTPS only cho end-to-end.</li>
+<li>Caching: 4 kiểu query string, compression, purge. Acceleration: anycast + split TCP.</li>
+<li>Rules engine: redirect vs rewrite, header, route override. Bảo vệ origin: Private Link (Premium) hoặc AzureFrontDoor.Backend + X-Azure-FDID.</li>
+</ul>
+</div></aside>

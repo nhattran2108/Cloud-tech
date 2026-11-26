@@ -1,0 +1,164 @@
+<details class="topic" data-track="VPC-native cluster &amp; quy hoạch Pod/Service range">
+<summary><span class="t-title">VPC-native cluster &amp; quy hoạch Pod/Service range</span></summary>
+<div class="body">
+<h3>VPC-native (alias IP)</h3>
+<ul>
+<li>Mặc định cho cluster mới; Pod IP định tuyến được trong VPC và qua VPC peering (không cần custom static route như routes-based cluster cũ).</li>
+<li>Node lấy IP từ <strong>primary range</strong> của subnet; Pod từ <strong>secondary range</strong>; Service (ClusterIP) từ secondary range hoặc dải GKE-managed.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dải</th><th scope="col">Nguồn</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Node</td><td>Subnet primary range</td><td>Expand được, không thu hẹp.</td></tr>
+<tr><td>Pod</td><td>Secondary range</td><td>Mặc định mỗi node nhận /24 (256 IP) cho tối đa 110 Pod. Giảm max Pods per node → per-node range nhỏ hơn → nhiều node hơn.</td></tr>
+<tr><td>Service</td><td>Autopilot 1.27+ / Standard 1.29+ mặc định GKE-managed 34.118.224.0/20</td><td>Override bằng <code>--services-ipv4-cidr</code> hoặc secondary range; dải Service do user quản lý không đổi được sau khi tạo cluster.</td></tr>
+<tr><td>Thêm Pod range</td><td>Discontiguous multi-Pod CIDR</td><td>Gắn thêm secondary range cho node pool mới khi Pod range cạn.</td></tr>
+</tbody></table></div>
+<h3>Ước lượng dung lượng</h3>
+<ul>
+<li>Ví dụ 900 node × /24 → cần khoảng /14 cho Pod range. Pod range nhỏ hơn /21 dễ cạn khi cluster tăng.</li>
+<li>Công thức nhanh: số node tối đa ≈ (kích thước Pod range) / (kích thước per-node range); đồng thời bị giới hạn bởi số IP trong primary range cho node.</li>
+<li>Thiếu RFC 1918: dùng non-RFC 1918 (100.64.0.0/10, 240.0.0.0/4) hoặc PUPI cho Pod; dùng IP masquerade khi đi ra đích không nhận được dải đó.</li>
+</ul>
+<h3>IPv6 dual-stack</h3>
+<ul>
+<li>Cần GKE Dataplane V2 và custom mode VPC; node nhận /96, Pod /112.</li>
+<li>Không hỗ trợ Private Google Access qua IPv6.</li>
+</ul>
+<pre><code class="language-bash">gcloud container clusters create prod-gke \
+    --location=us-central1 \
+    --network=prod-vpc --subnetwork=gke-usc1 \
+    --enable-ip-alias \
+    --cluster-secondary-range-name=pods \
+    --services-secondary-range-name=svcs \
+    --default-max-pods-per-node=64 \
+    --enable-dataplane-v2 \
+    --enable-private-nodes</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Control plane endpoint, private node &amp; Shared VPC">
+<summary><span class="t-title">Control plane endpoint, private node &amp; Shared VPC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách truy cập control plane</th><th scope="col">Kiểm soát</th><th scope="col">Khi nào dùng</th></tr></thead><tbody>
+<tr><td><strong>DNS-based endpoint</strong> (khuyến nghị)</td><td>IAM + có thể đưa vào VPC Service Controls (<code>container.googleapis.com</code>)</td><td>Truy cập từ on-prem/cloud khác không cần bastion; chỉ cần tới được Google APIs.</td></tr>
+<tr><td>IP-based: external + internal endpoint</td><td>Authorized networks (tối đa 100 CIDR)</td><td>Client có IP public cố định.</td></tr>
+<tr><td>IP-based: chỉ internal endpoint</td><td>Authorized networks; tắt external endpoint trước</td><td>An toàn nhất trong nhóm IP-based; truy cập từ xa cần bastion/VPN.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Node luôn dùng internal endpoint; control plane → node luôn qua IP nội bộ.</li>
+<li>IP-based endpoint không tích hợp trực tiếp VPC Service Controls — đây là điểm phân biệt với DNS-based endpoint.</li>
+<li><strong>Private nodes</strong>: node chỉ có IP nội bộ; workload cần Cloud NAT để ra Internet. Có thể đặt ở cấp cluster, node pool (Standard) hoặc workload (Autopilot); cấp cụ thể hơn ghi đè.</li>
+<li>Thuật ngữ cũ “private cluster” = private nodes + hạn chế endpoint; đề có thể vẫn dùng.</li>
+</ul>
+<h3>GKE trên Shared VPC</h3>
+<ul>
+<li>Network Admin ở host project tạo subnet <em>và</em> secondary range trước (GKE không tự quản lý được range trong host project).</li>
+<li>Service account GKE của service project (<code>service-PROJECT_NUMBER@container-engine-robot.iam.gserviceaccount.com</code>) và Google APIs service account cần <code>compute.networkUser</code> trên subnet; GKE service account cần thêm <code>container.hostServiceAgentUser</code> trên host project.</li>
+<li>Firewall rule cho LB/health check được tạo ở host project → cần quyền security admin hoặc tạo trước.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Dataplane V2, network policy &amp; IP masquerade">
+<summary><span class="t-title">Dataplane V2, network policy &amp; IP masquerade</span></summary>
+<div class="body">
+<h3>GKE Dataplane V2</h3>
+<ul>
+<li>Dựa trên eBPF/Cilium, thay kube-proxy; NetworkPolicy <strong>luôn bật</strong> sẵn, có network policy logging.</li>
+<li>Mặc định cho Autopilot mới; với cluster có sẵn <strong>không bật được</strong> — phải tạo cluster mới.</li>
+<li>Cluster không dùng Dataplane V2 có thể bật network policy enforcement (Calico) riêng.</li>
+</ul>
+<pre><code class="language-yaml">apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-to-api
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels:
+      app: api
+  policyTypes: ["Ingress"]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: frontend
+    ports:
+    - protocol: TCP
+      port: 8080</code></pre>
+<h3>IP masquerade (SNAT Pod → IP node)</h3>
+<ul>
+<li><code>ip-masq-agent</code> (DaemonSet) dùng ConfigMap: <code>nonMasqueradeCIDRs</code> (đích giữ nguyên IP Pod; đặt giá trị sẽ thay danh sách mặc định), <code>masqLinkLocal</code>.</li>
+<li>Mặc định không masquerade tới: RFC 1918, 100.64.0.0/10, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 240.0.0.0/4 → đích khác (Internet) bị SNAT thành IP node.</li>
+<li>Standard: agent tự triển khai khi Pod range không nằm trong 10.0.0.0/8, hoặc khi bật network policy mà không dùng Dataplane V2 (và không có <code>--disable-default-snat</code>). Autopilot luôn có, cấu hình qua <code>EgressNATPolicy</code>.</li>
+<li>Use case: on-prem chỉ allowlist IP node, hoặc Pod dùng non-RFC 1918/PUPI mà đích không route được → thêm đích đó vào danh sách masquerade (bỏ khỏi nonMasqueradeCIDRs).</li>
+<li>Nếu giữ IP Pod khi ra Internet: cấu hình Cloud NAT cho cả secondary range của Pod.</li>
+</ul>
+<pre><code class="language-yaml">apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ip-masq-agent
+  namespace: kube-system
+data:
+  config: |
+    nonMasqueradeCIDRs:
+      - 10.0.0.0/8
+      - 100.64.0.0/10
+    masqLinkLocal: false</code></pre>
+</div>
+</details>
+<details class="topic" data-track="DNS trong GKE &amp; load balancing cho GKE">
+<summary><span class="t-title">DNS trong GKE &amp; load balancing cho GKE</span></summary>
+<div class="body">
+<h3>DNS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td>kube-dns</td><td>Mặc định truyền thống cho Standard, chạy trong cluster.</td></tr>
+<tr><td>Cloud DNS for GKE — cluster scope</td><td>Tên Service chỉ phân giải trong cluster; mặc định cho Autopilot mới.</td></tr>
+<tr><td>Cloud DNS — additive VPC scope</td><td>Thêm vào cluster scope: headless Service phân giải được từ VPC; domain riêng không kết thúc bằng <code>.local</code>; chỉ bật lúc tạo với Autopilot.</td></tr>
+<tr><td>Cloud DNS — VPC scope</td><td>Tên cluster phân giải toàn VPC và từ on-prem (qua inbound server policy); chỉ Standard.</td></tr>
+<tr><td>NodeLocal DNSCache</td><td>Cache DNS trên mỗi node, giảm latency và tải kube-dns; Autopilot bật sẵn; bật trên Standard sẽ tạo lại node.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Scope Cloud DNS không đổi được sau khi đặt; chuyển kube-dns → Cloud DNS cần tạo lại node (upgrade node pool hoặc node pool mới).</li>
+<li><strong>ExternalDNS</strong> (external-dns operator): đồng bộ hostname từ Service/Ingress/Gateway sang zone Cloud DNS (public hoặc private).</li>
+</ul>
+<pre><code class="language-bash">gcloud container clusters update prod-gke --location=us-central1 \
+    --cluster-dns=clouddns --cluster-dns-scope=cluster
+gcloud container clusters update prod-gke --location=us-central1 \
+    --update-addons=NodeLocalDNS=ENABLED</code></pre>
+<h3>Load balancing cho GKE (tóm tắt)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng Kubernetes</th><th scope="col">LB được tạo</th></tr></thead><tbody>
+<tr><td>Service <code>type: LoadBalancer</code></td><td>External passthrough NLB; thêm annotation <code>networking.gke.io/load-balancer-type: "Internal"</code> → internal passthrough NLB</td></tr>
+<tr><td>Ingress (class <code>gce</code> / <code>gce-internal</code>)</td><td>External / internal Application LB</td></tr>
+<tr><td>Gateway API (GatewayClass <code>gke-l7-global-external-managed</code>, <code>gke-l7-regional-external-managed</code>, <code>gke-l7-rilb</code>…)</td><td>Global external / regional external / regional internal Application LB; hỗ trợ multi-cluster, chia traffic theo trọng số</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Container-native load balancing</strong>: LB nhắm thẳng tới Pod qua NEG <code>GCE_VM_IP_PORT</code> → bỏ một hop iptables, health check chính xác tới Pod.</li>
+<li>Node pool: thêm/sửa node pool để đổi max Pods per node, Pod range bổ sung, private node, network tag cho firewall.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cluster không scale thêm node được, lỗi hết IP Pod</td><td>Thêm Pod range bổ sung (multi-Pod CIDR) cho node pool mới, hoặc giảm max Pods per node</td><td>Không đổi được Pod range chính. Bẫy: expand primary range (chỉ cấp IP node).</td></tr>
+<tr><td>Dev cần kubectl từ on-prem, không bastion, kiểm soát bằng IAM và VPC-SC</td><td>DNS-based endpoint</td><td>IP-based endpoint không tích hợp trực tiếp VPC-SC và cần authorized networks.</td></tr>
+<tr><td>Cần NetworkPolicy có logging trên cluster mới, ít thành phần phải quản lý</td><td>Tạo cluster với GKE Dataplane V2</td><td>Không bật được trên cluster cũ. Bẫy: cài Calico thủ công.</td></tr>
+<tr><td>Đối tác on-prem chỉ chấp nhận traffic từ IP node, Pod dùng 100.64.0.0/14</td><td>ip-masq-agent: bỏ dải đích của đối tác khỏi nonMasqueradeCIDRs (SNAT sang IP node)</td><td>Mặc định traffic tới RFC 1918 giữ IP Pod.</td></tr>
+<tr><td>VM ngoài cluster trong VPC phải phân giải headless Service của GKE</td><td>Cloud DNS for GKE với VPC scope (hoặc additive VPC scope)</td><td>Cluster scope chỉ trong cluster; kube-dns không phục vụ VPC.</td></tr>
+<tr><td>Tạo cluster trong service project trên Shared VPC thất bại vì thiếu range</td><td>Host project tạo secondary range + cấp networkUser cho service account GKE</td><td>GKE không tự tạo range trong host project.</td></tr>
+<tr><td>LB HTTP cho GKE cần health check chính xác tới Pod và giảm hop</td><td>Container-native LB với NEG (Ingress/Gateway)</td><td>Instance group backend phải qua NodePort/iptables.</td></tr>
+<tr><td>Private nodes cần kéo image từ registry ngoài Internet</td><td>Cloud NAT cho subnet (và Pod range nếu không SNAT)</td><td>Private Google Access chỉ cho Google APIs (Artifact Registry), không cho Internet.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-gke-networking" class="exam-tips"><h3 id="exam-tips-gke-networking">Tóm tắt</h3><div class="body">
+<ul>
+<li>VPC-native: node = primary range, Pod/Service = secondary range; Service mặc định GKE-managed 34.118.224.0/20 (bản mới).</li>
+<li>110 Pod/node → /24 mỗi node; thiếu IP Pod → multi-Pod CIDR hoặc giảm max Pods.</li>
+<li>Control plane: DNS-based endpoint (IAM + VPC-SC) &gt; IP-based + authorized networks (≤ 100 CIDR).</li>
+<li>Private nodes cần Cloud NAT ra Internet; Shared VPC: host tạo range, cấp networkUser.</li>
+<li>Dataplane V2 (eBPF): NetworkPolicy luôn bật, chỉ bật khi tạo cluster.</li>
+<li>ip-masq-agent: nonMasqueradeCIDRs quyết định giữ IP Pod hay SNAT IP node.</li>
+<li>Cloud DNS for GKE: cluster / additive VPC / VPC scope; NodeLocal DNSCache giảm latency.</li>
+<li>Service LB → passthrough NLB; Ingress/Gateway → Application LB; NEG cho container-native LB.</li>
+</ul>
+</div></aside>

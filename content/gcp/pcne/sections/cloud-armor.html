@@ -1,0 +1,122 @@
+<details class="topic" data-track="Loại security policy &amp; nơi gắn">
+<summary><span class="t-title">Loại security policy &amp; nơi gắn</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại policy</th><th scope="col"><code>--type</code></th><th scope="col">Gắn vào</th><th scope="col">Action</th></tr></thead><tbody>
+<tr><td>Backend security policy</td><td><code>CLOUD_ARMOR</code> (mặc định)</td><td>Backend service của global/classic/regional external ALB, regional internal ALB, proxy NLB</td><td>allow, deny, redirect (reCAPTCHA, 302), throttle, rate-based ban</td></tr>
+<tr><td>Edge security policy</td><td><code>CLOUD_ARMOR_EDGE</code></td><td>Backend service có Cloud CDN, backend bucket (global/classic ALB)</td><td>allow, deny — đánh giá <strong>trước cache</strong> (và trước IAP)</td></tr>
+<tr><td>Network edge security policy</td><td><code>CLOUD_ARMOR_NETWORK</code></td><td>Regional external passthrough NLB, protocol forwarding, VM có external IP</td><td>allow, deny; lọc theo byte offset; cần advanced network DDoS protection</td></tr>
+<tr><td>Regional backend security policy</td><td>—</td><td>Regional external/internal ALB</td><td>allow, deny, throttle, rate-based ban</td></tr>
+</tbody></table></div>
+<ul>
+<li>Rule đánh giá theo priority tăng dần (0 → 2.147.483.646, không trùng nhau); <strong>default rule</strong> priority 2.147.483.647 luôn tồn tại, không xóa được, chỉ đổi action allow/deny (deny cho mô hình allowlist).</li>
+<li>Deny trả 403/404/502; vượt rate limit trả 429 (cấu hình được).</li>
+<li><strong>Preview mode</strong>: rule chỉ ghi log/metric, không thực thi → thử WAF trước khi enforce.</li>
+<li>Thân request: chỉ kiểm tra 64 KB đầu tiên.</li>
+<li>Edge vs backend: edge chặn sớm, tiết kiệm cache/egress; backend chạy trên cache miss và hỗ trợ WAF/rate limit/bot.</li>
+<li><strong>So với AWS:</strong> Cloud Armor ~ AWS WAF + Shield Advanced (Enterprise); gắn vào backend service thay vì vào ALB/CloudFront distribution.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Client → GFE
+  ├─ L3/L4 DDoS always-on (global/classic ALB, external proxy NLB)
+  ├─ Edge security policy (IP/geo) ─ deny → 403
+  ├─ Cloud CDN cache hit → trả ngay
+  └─ cache miss → Backend security policy: WAF (CRS), rate limit, bot, threat intel
+        → backend service (MIG / NEG / bucket)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="WAF rules, rate limiting &amp; bot management">
+<summary><span class="t-title">WAF rules, rate limiting &amp; bot management</span></summary>
+<div class="body">
+<h3>Preconfigured WAF rules</h3>
+<ul>
+<li>Dựa trên OWASP ModSecurity Core Rule Set (CRS 4.x, 3.3, 3.0); dùng biểu thức <code>evaluatePreconfiguredWaf()</code> với các nhóm như <code>sqli-v33-stable</code>, <code>xss-v33-stable</code>, <code>lfi-v33-stable</code>, <code>rfi-v33-stable</code>, <code>rce-v33-stable</code>…</li>
+<li>Sensitivity level 1–4 (càng cao càng chặt, càng dễ false positive); loại bỏ signature gây nhiễu (opt-out) thay vì tắt cả rule.</li>
+<li>Custom rule dùng CEL: <code>origin.region_code</code>, <code>inIpRange(origin.ip, ...)</code>, <code>request.headers</code>, <code>request.path</code>…; named IP lists (ví dụ IP của CDN bên thứ ba), đồng bộ hằng ngày.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute security-policies create web-waf --type=CLOUD_ARMOR
+gcloud compute security-policies rules create 1000 --security-policy=web-waf \
+    --expression="evaluatePreconfiguredWaf('sqli-v33-stable', {'sensitivity': 1})" \
+    --action=deny-403 --preview
+gcloud compute security-policies rules create 1100 --security-policy=web-waf \
+    --expression="evaluatePreconfiguredWaf('xss-v33-stable', {'sensitivity': 1})" \
+    --action=deny-403
+gcloud compute security-policies rules create 500 --security-policy=web-waf \
+    --expression="origin.region_code == 'XX'" --action=deny-403
+gcloud compute backend-services update web-bs --global --security-policy=web-waf</code></pre>
+<h3>Rate limiting</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Hành vi</th><th scope="col">Use case</th></tr></thead><tbody>
+<tr><td><code>throttle</code></td><td>Giới hạn số request trên mỗi key (IP, header, cookie, path…) trong khoảng thời gian; vượt → exceed action (deny 429…)</td><td>Bảo vệ API khỏi client gọi quá nhiều</td></tr>
+<tr><td><code>rate_based_ban</code></td><td>Vượt ngưỡng → <strong>cấm</strong> client trong <code>ban-duration-sec</code></td><td>Chống brute force đăng nhập, credential stuffing</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">gcloud compute security-policies rules create 2000 --security-policy=web-waf \
+    --expression="request.path.matches('/login')" \
+    --action=rate-based-ban --rate-limit-threshold-count=100 \
+    --rate-limit-threshold-interval-sec=60 --ban-duration-sec=600 \
+    --conform-action=allow --exceed-action=deny-429 --enforce-on-key=IP</code></pre>
+<h3>Bot management</h3>
+<ul>
+<li>Tích hợp <strong>reCAPTCHA</strong>: redirect tới challenge (<code>GOOGLE_RECAPTCHA</code>), đánh giá token (session/action token) trong rule, redirect 302, chèn header tùy chỉnh cho backend.</li>
+<li>Chỉ có trên backend security policy.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="DDoS, Adaptive Protection &amp; Cloud Armor Enterprise">
+<summary><span class="t-title">DDoS, Adaptive Protection &amp; Cloud Armor Enterprise</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Standard</th><th scope="col">Enterprise</th></tr></thead><tbody>
+<tr><td>L3/L4 DDoS always-on (global/classic ALB, external proxy NLB)</td><td>Có</td><td>Có</td></tr>
+<tr><td>WAF, custom rule, rate limiting, bot management</td><td>Có (tính theo policy/rule/request)</td><td>Có</td></tr>
+<tr><td><strong>Adaptive Protection</strong> (ML phát hiện L7 DDoS, đề xuất/tự áp rule)</td><td>Không (cần Enterprise)</td><td>Có</td></tr>
+<tr><td><strong>Google Threat Intelligence</strong> (<code>evaluateThreatIntelligence()</code>: Tor exit, IP độc hại, VPN provider…)</td><td>Không</td><td>Có</td></tr>
+<tr><td><strong>Advanced network DDoS protection</strong> (passthrough NLB, protocol forwarding, VM IP public)</td><td>Không</td><td>Có</td></tr>
+<tr><td>DDoS telemetry, hỗ trợ ứng phó tấn công</td><td>Không</td><td>Có</td></tr>
+</tbody></table></div>
+<ul>
+<li>Adaptive Protection bật theo policy; khi phát hiện tấn công tạo alert kèm signature và rule đề xuất (có thể auto-deploy).</li>
+<li>Advanced network DDoS protection bật theo region (network edge security service) → sau đó mới dùng được network edge security policy.</li>
+<li>Threat Intelligence áp cho global external, classic và regional external ALB.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute security-policies update web-waf --enable-layer7-ddos-defense
+gcloud compute security-policies rules create 300 --security-policy=web-waf \
+    --expression="evaluateThreatIntelligence('iplist-tor-exit-nodes')" \
+    --action=deny-403</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Giám sát &amp; vận hành Cloud Armor">
+<summary><span class="t-title">Giám sát &amp; vận hành Cloud Armor</span></summary>
+<div class="body">
+<ul>
+<li>Bật request logging trên backend service → log LB chứa <code>enforcedSecurityPolicy</code> (tên policy, priority, outcome) và <code>previewSecurityPolicy</code> cho rule preview.</li>
+<li>Metric Cloud Monitoring: số request allowed/denied/previewed theo policy và rule → dashboard, alert.</li>
+<li>Quy trình triển khai WAF an toàn: rule ở preview → xem log false positive → loại signature/giảm sensitivity → bỏ preview.</li>
+<li>Allowlist: default rule deny + rule allow cho IP/geo hợp lệ (ví dụ chỉ cho Cloudflare/đối tác qua named IP list).</li>
+<li>Kết hợp IAP sau Cloud Armor: edge policy đánh giá trước IAP.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Chặn SQL injection và XSS cho web sau global external ALB</td><td>Backend security policy với preconfigured WAF sqli/xss</td><td>Firewall VPC không thấy L7. Bẫy: Cloud NGFW cho traffic qua LB.</td></tr>
+<tr><td>Bật WAF mà không làm hỏng traffic hợp lệ</td><td>Tạo rule ở preview mode, phân tích log, tinh chỉnh rồi enforce</td><td>Enforce ngay có thể chặn nhầm.</td></tr>
+<tr><td>Brute force trang /login từ nhiều IP</td><td>Rate-based ban theo IP trên path /login</td><td>Throttle chỉ giới hạn, không cấm trong thời gian dài.</td></tr>
+<tr><td>Chặn IP theo quốc gia trước khi tra cache CDN</td><td>Edge security policy</td><td>Backend policy chỉ chạy khi cache miss.</td></tr>
+<tr><td>Bảo vệ game UDP sau external passthrough NLB khỏi DDoS</td><td>Cloud Armor Enterprise: advanced network DDoS protection + network edge security policy</td><td>Backend security policy không áp cho passthrough NLB.</td></tr>
+<tr><td>Tự động phát hiện và đề xuất rule cho tấn công L7 DDoS</td><td>Adaptive Protection (Enterprise)</td><td>Rate limiting tĩnh không thích ứng.</td></tr>
+<tr><td>Chặn request từ Tor exit node và IP độc hại đã biết</td><td>Google Threat Intelligence trong rule (Enterprise)</td><td>Tự duy trì danh sách IP khó cập nhật.</td></tr>
+<tr><td>Chỉ cho phép traffic từ IP của CDN bên thứ ba vào LB</td><td>Default rule deny + allow named IP list của provider</td><td>Named IP list tự đồng bộ hằng ngày.</td></tr>
+<tr><td>Phân biệt bot với người dùng thật trên form đăng ký</td><td>Bot management với reCAPTCHA (redirect/challenge, token)</td><td>Chỉ có trên backend security policy.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-armor" class="exam-tips"><h3 id="exam-tips-cloud-armor">Tóm tắt</h3><div class="body">
+<ul>
+<li>Policy: backend (ALB, proxy NLB), edge (trước CDN cache, backend bucket), network edge (passthrough NLB, VM IP public), regional.</li>
+<li>Default rule priority 2.147.483.647; deny 403/404/502; preview mode để thử.</li>
+<li>WAF: CRS (sqli, xss, lfi, rfi, rce…), sensitivity 1–4, loại signature nhiễu.</li>
+<li>Rate limiting: throttle vs rate_based_ban; key IP/header/cookie/path; 429.</li>
+<li>Bot: reCAPTCHA redirect/token (backend policy).</li>
+<li>Enterprise: Adaptive Protection, Threat Intelligence, advanced network DDoS, telemetry.</li>
+<li>Log: enforcedSecurityPolicy/previewSecurityPolicy trong log LB.</li>
+</ul>
+</div></aside>

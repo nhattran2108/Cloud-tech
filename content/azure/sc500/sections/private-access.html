@@ -1,0 +1,78 @@
+<details class="topic" data-track="Service endpoint vs private endpoint">
+<summary><span class="t-title">Service endpoint vs private endpoint</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Service endpoint</th><th scope="col">Private endpoint (Private Link)</th></tr></thead><tbody>
+<tr><td>Cơ chế</td><td>Subnet đi tới public endpoint của dịch vụ qua backbone, dịch vụ thấy identity subnet</td><td>NIC với IP private trong VNet ánh xạ tới <em>một</em> resource cụ thể</td></tr>
+<tr><td>Endpoint dịch vụ</td><td>Vẫn là IP public (firewall dịch vụ cho subnet vào)</td><td>IP private; có thể tắt public network access</td></tr>
+<tr><td>Truy cập từ on-prem</td><td>Không (chỉ từ subnet trong Azure)</td><td>Có, qua VPN/ExpressRoute + DNS</td></tr>
+<tr><td>Chống exfiltration</td><td>Hạn chế (cần service endpoint policy cho Storage)</td><td>Tốt — chỉ resource được map</td></tr>
+<tr><td>Chi phí</td><td>Miễn phí</td><td>Tính phí theo giờ + GB</td></tr></tbody></table></div>
+<p>Quy tắc chọn: yêu cầu "không đi qua Internet/IP public", "truy cập từ on-prem" hoặc "tắt public access" → private endpoint. Yêu cầu đơn giản, miễn phí, chỉ trong Azure → service endpoint.</p>
+</div>
+</details>
+<details class="topic" data-track="Cấu hình private endpoint và DNS">
+<summary><span class="t-title">Cấu hình private endpoint và DNS</span></summary>
+<div class="body">
+<ul><li>Mỗi private endpoint gắn với một <strong>target sub-resource</strong> (group ID): <code>blob</code>, <code>file</code>, <code>vault</code>, <code>sqlServer</code>, <code>sites</code>, <code>registry</code>…</li>
+<li>DNS là phần hay sai: tạo <strong>private DNS zone</strong> (ví dụ <code>privatelink.blob.core.windows.net</code>) liên kết với VNet; public FQDN CNAME → privatelink → A record IP private.</li>
+<li>On-prem: conditional forwarder tới <strong>Azure DNS Private Resolver</strong> inbound endpoint (hoặc DNS forwarder VM) — không trỏ trực tiếp tới 168.63.129.16 từ on-prem.</li>
+<li>Hub-spoke: tập trung private DNS zone ở hub, dùng Azure Policy DeployIfNotExists tự tạo DNS zone group khi tạo private endpoint.</li>
+<li><strong>Network policies</strong> cho private endpoint (NSG, UDR) cần bật trên subnet (<code>privateEndpointNetworkPolicies</code>) nếu muốn NSG/UDR áp dụng.</li>
+<li>Sau khi tạo private endpoint, đặt <code>publicNetworkAccess = Disabled</code> trên resource.</li></ul>
+<pre><code class="language-bash">az network private-endpoint create -g rg-net -n pe-st-blob --vnet-name vnet-hub --subnet snet-pe \
+  --private-connection-resource-id &lt;storage-account-resource-id&gt; --group-id blob --connection-name pec-st-blob
+az network private-dns zone create -g rg-net -n privatelink.blob.core.windows.net
+az network private-dns link vnet create -g rg-net -z privatelink.blob.core.windows.net -n link-hub \
+  -v vnet-hub --registration-enabled false
+az network private-endpoint dns-zone-group create -g rg-net --endpoint-name pe-st-blob -n default \
+  --private-dns-zone privatelink.blob.core.windows.net --zone-name blob</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Private Link service">
+<summary><span class="t-title">Private Link service</span></summary>
+<div class="body">
+<ul><li>Cho phép <strong>bạn</strong> (provider) công bố dịch vụ chạy sau <strong>Standard Load Balancer</strong> để khách hàng/đơn vị khác truy cập qua private endpoint trong VNet của họ — không cần peering, không lộ IP chồng lấn.</li>
+<li>Thành phần: frontend IP của Standard LB, <strong>NAT IP</strong> từ subnet của provider (traffic tới backend có IP nguồn là NAT IP), tắt <code>privateLinkServiceNetworkPolicies</code> trên subnet NAT.</li>
+<li><strong>Visibility</strong> (subscription nào thấy service) và <strong>auto-approval</strong>; các kết nối khác cần provider approve/reject.</li>
+<li>Muốn biết IP nguồn thật của consumer → bật TCP Proxy Protocol v2.</li>
+<li>Consumer chỉ thấy alias, không truy cập được gì khác trong VNet của provider.</li></ul>
+<div class="flow flow-h"><div class="node">Consumer VNet: private endpoint</div><div class="arrow">→</div><div class="node">Private Link service (NAT IP)</div><div class="arrow">→</div><div class="node">Standard LB frontend</div><div class="arrow">→</div><div class="node">Backend VM/AKS</div></div>
+<p>So với AWS/GCP: Private Link service ≈ AWS PrivateLink endpoint service / GCP Private Service Connect published service.</p>
+</div>
+</details>
+<details class="topic" data-track="Microsoft Entra Private Access">
+<summary><span class="t-title">Microsoft Entra Private Access</span></summary>
+<div class="body">
+<ul><li>Thành phần ZTNA của <strong>Global Secure Access</strong> (Security Service Edge của Microsoft, cùng với Entra Internet Access). Thay VPN truyền thống cho truy cập ứng dụng private (TCP/UDP, RDP, SMB, web nội bộ) ở on-prem hoặc cloud.</li>
+<li>Thành phần: <strong>Global Secure Access client</strong> trên thiết bị (Windows, macOS, iOS, Android), <strong>private network connector</strong> (agent outbound-only, cùng loại connector với Application Proxy) đặt gần ứng dụng, <strong>traffic forwarding profile</strong> Private Access.</li>
+<li><strong>Quick Access</strong>: cấu hình nhanh dải IP/FQDN thay VPN; <strong>Global Secure Access app (per-app access)</strong>: mỗi ứng dụng là enterprise app riêng → gán user/group và Conditional Access riêng (MFA, compliant device) cho từng app.</li>
+<li>Private DNS: phân giải tên nội bộ qua connector.</li>
+<li>Không cần mở inbound port; connector đi outbound HTTPS tới dịch vụ.</li>
+<li>License: Microsoft Entra Suite hoặc Entra Private Access standalone (kèm Entra ID P1).</li></ul>
+<div class="flow"><div class="node">User + GSA client (đã qua Conditional Access)</div><div class="arrow">↓</div><div class="node">Global Secure Access edge (Microsoft)</div><div class="arrow">↓ outbound tunnel</div><div class="node">Private network connector (on-prem/Azure VNet)</div><div class="arrow">↓</div><div class="node">Ứng dụng private (10.x.x.x:3389, fileserver:445)</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody>
+<tr><td>Người dùng truy cập ứng dụng nội bộ theo từng app, có CA, không VPN</td><td>Entra Private Access (per-app)</td></tr>
+<tr><td>Chỉ web app nội bộ HTTP(S), publish qua URL</td><td>Microsoft Entra application proxy cũng đáp ứng</td></tr>
+<tr><td>Kết nối site-to-site toàn mạng</td><td>VPN Gateway / Virtual WAN</td></tr>
+<tr><td>Admin RDP/SSH vào VM Azure qua portal</td><td>Azure Bastion</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Server on-prem qua ExpressRoute phải truy cập Key Vault bằng IP private, tắt public access</td><td>Private endpoint + private DNS zone + DNS Private Resolver/forwarder cho on-prem</td><td>Service endpoint không dùng được từ on-prem.</td></tr>
+<tr><td>Tạo private endpoint xong, VM vẫn phân giải ra IP public</td><td>Liên kết private DNS zone privatelink.* với VNet (DNS zone group)</td><td>Thêm NSG không sửa được phân giải DNS.</td></tr>
+<tr><td>Giới hạn subnet chỉ ghi vào storage account của công ty (chống exfiltration), chi phí thấp</td><td>Service endpoint + service endpoint policy</td><td>NSG service tag Storage cho phép mọi storage account.</td></tr>
+<tr><td>Cung cấp API nội bộ chạy sau Standard LB cho tenant khác, dải IP chồng lấn</td><td>Private Link service, consumer tạo private endpoint</td><td>VNet peering không hỗ trợ dải địa chỉ chồng lấn.</td></tr>
+<tr><td>Thay VPN cho nhân viên làm việc từ xa, mỗi ứng dụng có chính sách MFA riêng</td><td>Entra Private Access với Global Secure Access app per-app + Conditional Access</td><td>P2S VPN cấp truy cập mức mạng, không theo từng app.</td></tr>
+<tr><td>Cần NSG áp lên traffic tới private endpoint</td><td>Bật network policies cho private endpoint trên subnet</td><td>Mặc định NSG không áp dụng cho private endpoint.</td></tr>
+<tr><td>Provider muốn thấy IP nguồn thật của consumer qua Private Link service</td><td>Bật TCP Proxy Protocol v2</td><td>Backend chỉ thấy NAT IP nếu không bật.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Service endpoint: miễn phí, chỉ từ subnet Azure, dịch vụ vẫn public. Private endpoint: IP private, on-prem được, tắt public.</li>
+<li>DNS: privatelink zone + link VNet + zone group; on-prem qua DNS Private Resolver.</li>
+<li>Network policies cho private endpoint phải bật mới có NSG/UDR.</li>
+<li>Private Link service: sau Standard LB, NAT IP, approval/visibility, Proxy Protocol v2.</li>
+<li>Entra Private Access: GSA client + private network connector, Quick Access vs per-app, CA từng app.</li></ul></aside>

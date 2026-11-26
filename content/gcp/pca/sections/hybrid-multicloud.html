@@ -1,0 +1,88 @@
+<details class="topic" data-track="Chọn kết nối hybrid: Interconnect vs VPN">
+<summary><span class="t-title">Chọn kết nối hybrid: Interconnect vs VPN</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn</th><th scope="col">Băng thông</th><th scope="col">Đường đi</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>HA VPN</td><td>Mỗi tunnel khoảng 1–3 Gbps (giới hạn 250.000 gói/giây); thêm tunnel để tăng</td><td>Internet, mã hóa IPsec</td><td>Bắt đầu nhanh, băng thông vừa, dự phòng cho Interconnect, mã hóa bắt buộc</td></tr>
+<tr><td>Dedicated Interconnect</td><td>Link 10, 100 hoặc 400 Gbps; 1–8 link mỗi connection</td><td>Kết nối vật lý tại colocation facility của Google</td><td>Băng thông lớn, latency ổn định, có hiện diện tại colo hỗ trợ</td></tr>
+<tr><td>Partner Interconnect</td><td>Nhỏ hơn, linh hoạt theo VLAN attachment của nhà cung cấp</td><td>Qua service provider</td><td>Không có mặt ở colo của Google, cần băng thông vừa phải</td></tr>
+<tr><td>Cross-Cloud Interconnect</td><td>10 / 100 Gbps (400 Gbps với một số nhà cung cấp)</td><td>Link vật lý giữa Google và AWS, Azure, OCI, Alibaba Cloud</td><td>Multicloud băng thông cao, không phải tự thuê colo và router</td></tr></tbody></table></div>
+<h3>Topology đạt SLA của Dedicated Interconnect</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">SLA</th><th scope="col">Yêu cầu tối thiểu</th></tr></thead><tbody><tr><td>99,9% (non-critical production)</td><td>2 connection trong <strong>cùng metro</strong>, ở hai <strong>edge availability domain</strong> khác nhau</td></tr>
+<tr><td>99,99% (critical production)</td><td>4 connection: 2 ở metro này + 2 ở metro khác (mỗi metro hai edge availability domain), Cloud Router ở hai region, global dynamic routing</td></tr></tbody></table></div>
+<ul><li>Một connection đơn lẻ không có SLA.</li>
+<li>Interconnect <strong>không mã hóa</strong> mặc định: dùng MACsec (mã hóa L2 trên link) hoặc HA VPN over Cloud Interconnect (IPsec, traffic vẫn không đi Internet), hoặc mã hóa ở tầng ứng dụng (TLS).</li>
+<li>HA VPN: hai interface, mỗi interface một tunnel tới peer → SLA 99,99%; chỉ hỗ trợ BGP (dynamic routing). Classic VPN: một interface, SLA 99,9%, chỉ static routing, không nên dùng cho thiết kế mới.</li></ul>
+<p><strong>So với AWS</strong>: Dedicated Interconnect ≈ Direct Connect dedicated; Partner ≈ hosted connection; HA VPN ≈ Site-to-Site VPN hai tunnel; Interconnect không mã hóa mặc định giống DX.</p>
+</div>
+</details>
+<details class="topic" data-track="Cloud Router, dynamic routing &amp; DNS hybrid">
+<summary><span class="t-title">Cloud Router, dynamic routing &amp; DNS hybrid</span></summary>
+<div class="body">
+<h3>Cloud Router</h3>
+<ul><li>Dịch vụ BGP managed, trao đổi route giữa VPC và on-prem qua VLAN attachment hoặc tunnel HA VPN (Cloud Router không nằm trên đường dữ liệu).</li>
+<li><strong>Dynamic routing mode</strong> của VPC: <em>regional</em> (route học từ on-prem chỉ dùng cho subnet cùng region với Cloud Router) hoặc <em>global</em> (mọi region trong VPC dùng được). Workload ở nhiều region mà chỉ có Interconnect ở một region → bật global.</li>
+<li>Custom route advertisement: quảng bá thêm dải (ví dụ dải Private Google Access cho on-prem, dải của VPC peered).</li>
+<li>Điều khiển đường ưu tiên bằng MED/AS path prepend; BFD để phát hiện lỗi nhanh.</li></ul>
+<h3>DNS hybrid với Cloud DNS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hướng</th><th scope="col">Cấu hình</th></tr></thead><tbody><tr><td>Google Cloud → on-prem (VM phân giải <code>corp.example.com</code>)</td><td>Forwarding zone trỏ tới DNS server on-prem (đi qua Interconnect/VPN)</td></tr>
+<tr><td>On-prem → Google Cloud (máy on-prem phân giải private zone)</td><td>Inbound server policy: tạo địa chỉ IP DNS nội bộ trong VPC để DNS on-prem forward tới</td></tr>
+<tr><td>Nhiều VPC dùng chung zone</td><td>DNS peering hoặc gắn private zone vào nhiều VPC; với Shared VPC đặt zone ở host project</td></tr>
+<tr><td>Google API qua đường riêng</td><td>Private zone cho <code>googleapis.com</code> trỏ CNAME về <code>private/restricted.googleapis.com</code></td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">On-prem DC ═══ Dedicated Interconnect (2 metro × 2 EAD) ═══ VLAN attachments
+     │ BGP                                                    │
+     └──────────────── Cloud Router (region A, region B) ─────┘
+                         VPC (dynamic routing: global)
+DNS: on-prem ──forward──→ inbound server policy IP ; VPC ──forwarding zone──→ DNS on-prem
+Backup path: HA VPN (route ưu tiên thấp hơn qua MED)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Multicloud &amp; Google Cloud-to-Google Cloud">
+<summary><span class="t-title">Multicloud &amp; Google Cloud-to-Google Cloud</span></summary>
+<div class="body">
+<h3>Kết nối mạng multicloud</h3>
+<ul><li><strong>Cross-Cloud Interconnect</strong>: Google cấp link vật lý tới cloud khác; kết hợp NCC (hybrid spoke) để route giữa VPC và mạng cloud khác.</li>
+<li>Partner Cross-Cloud Interconnect (với AWS, OCI) cho kết nối managed qua đối tác.</li>
+<li>HA VPN tới VPN gateway của cloud khác khi băng thông nhỏ hoặc cần nhanh.</li>
+<li><strong>Cross-Cloud Network</strong> là khung kiến trúc của Google: NCC làm hub, Cross-Cloud Interconnect, PSC để tiêu thụ dịch vụ xuyên cloud, NCC gateway spoke để chèn kiểm tra bảo mật SSE.</li></ul>
+<h3>Google Cloud-to-Google Cloud</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Hai VPC cùng tổ chức, không trùng IP, ít VPC</td><td>VPC Network Peering</td></tr>
+<tr><td>Nhiều VPC (kể cả khác tổ chức sau sáp nhập) cần any-to-any</td><td>NCC với VPC spoke (spoke có thể ở project/tổ chức khác)</td></tr>
+<tr><td>Chỉ chia sẻ một dịch vụ, IP trùng</td><td>Private Service Connect</td></tr>
+<tr><td>Cần mã hóa IPsec giữa hai VPC hoặc dải IP trùng cần NAT</td><td>HA VPN giữa hai VPC (VPN-to-VPN)</td></tr></tbody></table></div>
+<h3>Ứng dụng và dữ liệu multicloud</h3>
+<ul><li>GKE Multi-Cloud / attached cluster: đăng ký cluster EKS/AKS vào fleet để quản lý cấu hình và policy chung.</li>
+<li>BigQuery Omni / BigLake: truy vấn dữ liệu nằm ở S3/Azure Storage mà không chuyển dữ liệu.</li>
+<li>Workload Identity Federation: workload ở AWS/Azure gọi Google API bằng credential gốc của cloud đó, không cần service account key.</li>
+<li>Apigee hybrid: API management có runtime ở môi trường của khách hàng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Hạ tầng Google tại chỗ: Google Distributed Cloud">
+<summary><span class="t-title">Hạ tầng Google tại chỗ: Google Distributed Cloud</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Phần cứng</th><th scope="col">Kết nối Google Cloud</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Google Distributed Cloud software-only</td><td>Của khách hàng (bare metal hoặc VMware)</td><td>Có (quản lý qua fleet)</td><td>Chạy GKE nhất quán trên hạ tầng sẵn có on-prem (Altostrat, KnightMotives)</td></tr>
+<tr><td>Google Distributed Cloud connected</td><td>Google cung cấp, lắp đặt, vận hành</td><td>Có</td><td>Edge (nhà máy, cửa hàng) cần xử lý cục bộ latency thấp</td></tr>
+<tr><td>Google Distributed Cloud air-gapped</td><td>Google cung cấp</td><td>Không (ngắt hoàn toàn với Google Cloud và Internet)</td><td>Chính phủ, quốc phòng, chủ quyền dữ liệu nghiêm ngặt</td></tr></tbody></table></div>
+<ul><li>Trên GDC có thể chạy dịch vụ AI (Agent Platform on GDC) cho dữ liệu không được rời site.</li>
+<li>Edge xử lý dữ liệu cục bộ, gửi kết quả tổng hợp lên cloud → giảm băng thông, chịu được mất kết nối.</li></ul>
+<p><strong>So với AWS</strong>: software-only ≈ EKS Anywhere; connected ≈ Outposts; air-gapped tương tự các khu vực tách biệt dành cho chính phủ.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Cần 99,99% cho kết nối on-prem, có mặt ở colocation của Google tại hai thành phố</td><td>4 Dedicated Interconnect: 2 metro × 2 edge availability domain, Cloud Router hai region</td><td>Đúng topology SLA. Bẫy: 2 connection cùng metro (chỉ 99,9%).</td></tr>
+<tr><td>Cần kết nối ngay trong tuần này, 500 Mbps, mã hóa</td><td>HA VPN (2 tunnel)</td><td>Triển khai nhanh, IPsec. Bẫy: chờ Dedicated Interconnect (cấp phát mất nhiều tuần).</td></tr>
+<tr><td>Quy định yêu cầu mã hóa traffic trên Interconnect</td><td>MACsec hoặc HA VPN over Cloud Interconnect</td><td>Interconnect không mã hóa mặc định. Bẫy: cho rằng private link là đã mã hóa.</td></tr>
+<tr><td>VM ở region B không tới được on-prem dù Interconnect ở region A hoạt động</td><td>Đổi dynamic routing mode của VPC sang global</td><td>Regional mode chỉ áp route cho region của Cloud Router. Bẫy: tạo static route thủ công.</td></tr>
+<tr><td>Máy on-prem cần phân giải tên trong Cloud DNS private zone</td><td>Inbound server policy + conditional forwarding từ DNS on-prem</td><td>Tạo IP DNS trong VPC. Bẫy: forwarding zone (đó là chiều ngược lại).</td></tr>
+<tr><td>Kết nối băng thông cao, ổn định giữa Google Cloud và AWS cho pipeline dữ liệu</td><td>Cross-Cloud Interconnect</td><td>Link vật lý managed. Bẫy: HA VPN qua Internet (giới hạn băng thông/tunnel).</td></tr>
+<tr><td>Nhà máy cần chạy AI inference cục bộ, Google lo phần cứng</td><td>Google Distributed Cloud connected</td><td>Managed tại edge. Bẫy: software-only (khách hàng tự lo phần cứng).</td></tr>
+<tr><td>Không có mặt ở colo Google, cần 2 Gbps ổn định</td><td>Partner Interconnect</td><td>Qua nhà cung cấp dịch vụ. Bẫy: Dedicated (cần router tại colo của Google).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-hybrid-multicloud" class="exam-tips"><h3 id="exam-tips-hybrid-multicloud">Tóm tắt</h3><div class="body">
+<ul><li>HA VPN (nhanh, IPsec, 99,99% với 2 interface, BGP) / Dedicated Interconnect (10/100/400 Gbps) / Partner Interconnect (qua provider) / Cross-Cloud Interconnect (tới cloud khác).</li>
+<li>Dedicated SLA: 99,9% = 2 connection cùng metro, khác edge availability domain; 99,99% = 4 connection ở 2 metro.</li>
+<li>Interconnect không mã hóa: MACsec hoặc HA VPN over Interconnect.</li>
+<li>Cloud Router + dynamic routing global khi workload ở nhiều region; DNS: forwarding zone (ra) và inbound server policy (vào).</li>
+<li>NCC làm hub cho hybrid/multicloud; Google Distributed Cloud: software-only, connected, air-gapped.</li></ul>
+</div></aside>

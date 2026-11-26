@@ -1,0 +1,93 @@
+<details class="topic" data-track="SDLC &amp; pipeline CI/CD trên Google Cloud">
+<summary><span class="t-title">SDLC &amp; pipeline CI/CD trên Google Cloud</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giai đoạn</th><th scope="col">Dịch vụ</th><th scope="col">Vai trò</th></tr></thead><tbody><tr><td>Source</td><td>GitHub/GitLab/Bitbucket (kết nối qua Developer Connect), Secure Source Manager (repo Git managed của Google)</td><td>Trunk-based, pull request, review bắt buộc</td></tr>
+<tr><td>Build &amp; test (CI)</td><td>Cloud Build (trigger theo push/PR, private pool trong VPC khi cần truy cập tài nguyên nội bộ)</td><td>Build image, unit test, scan, sinh provenance</td></tr>
+<tr><td>Artifact</td><td>Artifact Registry (container, Maven, npm, Python...; remote/virtual repo)</td><td>Lưu artifact bất biến, quét lỗ hổng bằng Artifact Analysis</td></tr>
+<tr><td>Deploy (CD)</td><td>Cloud Deploy (delivery pipeline qua các target dev → staging → prod; GKE, Cloud Run)</td><td>Promotion có approval, canary, rollback, audit</td></tr>
+<tr><td>Policy</td><td>Binary Authorization</td><td>Chỉ deploy artifact có attestation</td></tr>
+<tr><td>Hạ tầng</td><td>Terraform (qua Cloud Build hoặc Infrastructure Manager)</td><td>Plan trong PR, apply sau khi duyệt</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">PR ─→ Cloud Build: lint, unit test, build image, scan ─→ Artifact Registry (digest)
+merge ─→ Cloud Build tạo release Cloud Deploy
+      ─→ target dev (tự động) ─→ staging (integration + load test) ─→ approval ─→ prod (canary 10% → 50% → 100%)
+Binary Authorization kiểm attestation ở mỗi cluster/service; rollback = promote lại release trước</code></pre>
+<h3>Nguyên tắc</h3>
+<ul><li>Build một lần, promote cùng artifact qua mọi môi trường; khác biệt môi trường nằm ở cấu hình (Skaffold profile, Kustomize overlay, biến).</li>
+<li>Môi trường dựng bằng IaC giống nhau (dev/staging gần prod) → giảm "chạy được ở staging, lỗi ở prod".</li>
+<li>GitOps cho Kubernetes: Config Sync đồng bộ cluster từ repo; thay đổi qua PR.</li>
+<li>Đo DORA metrics để đánh giá cải tiến quy trình.</li></ul>
+<p><strong>So với AWS</strong>: Cloud Build ≈ CodeBuild; Cloud Deploy ≈ CodePipeline + CodeDeploy; Artifact Registry ≈ ECR + CodeArtifact.</p>
+</div>
+</details>
+<details class="topic" data-track="Chiến lược release &amp; quản lý thay đổi">
+<summary><span class="t-title">Chiến lược release &amp; quản lý thay đổi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách làm trên Google Cloud</th><th scope="col">Ưu / nhược</th></tr></thead><tbody><tr><td>Rolling update</td><td>MIG rolling update; Kubernetes Deployment (maxSurge/maxUnavailable)</td><td>Không tốn thêm nhiều tài nguyên; rollback chậm hơn, hai phiên bản chạy song song</td></tr>
+<tr><td>Canary</td><td>Cloud Run traffic split theo %; Cloud Deploy canary cho GKE/Cloud Run; MIG canary version; Gateway API weight</td><td>Giảm blast radius, đo bằng metric thật; cần observability tốt</td></tr>
+<tr><td>Blue/green</td><td>Hai môi trường/backend, đổi LB backend hoặc 100% traffic sang revision mới</td><td>Rollback tức thì; tốn gấp đôi tài nguyên trong lúc chuyển; khó với thay đổi schema</td></tr>
+<tr><td>Feature flag / dark launch</td><td>Bật tính năng theo nhóm người dùng trong ứng dụng</td><td>Tách deploy khỏi release; cần dọn flag</td></tr>
+<tr><td>A/B testing</td><td>Chia traffic theo header/cookie để đo hành vi</td><td>Mục tiêu nghiệp vụ, không phải giảm rủi ro</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Cloud Run: deploy revision mới không nhận traffic, test qua tag URL, rồi canary
+gcloud run deploy api --image=REGION-docker.pkg.dev/prj/repo/api@sha256:... \
+  --no-traffic --tag=candidate
+gcloud run services update-traffic api --to-tags=candidate=10
+gcloud run services update-traffic api --to-latest   # hoặc --to-revisions=PREV=100 để rollback</code></pre>
+<h3>Thay đổi database</h3>
+<ul><li>Migration schema tương thích ngược (expand → migrate → contract) để phiên bản cũ và mới cùng chạy được trong canary.</li>
+<li>Backup/PITR trước thay đổi lớn; Cloud SQL Enterprise Plus giảm downtime khi bảo trì.</li></ul>
+<h3>Change management</h3>
+<ul><li>Thay đổi nhỏ, thường xuyên, tự động kiểm thử thay vì cửa sổ thay đổi lớn hiếm hoi.</li>
+<li>Phê duyệt tự động theo policy cho thay đổi rủi ro thấp; approval người cho prod (Cloud Deploy approval).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm thử &amp; xác nhận phần mềm và hạ tầng">
+<summary><span class="t-title">Kiểm thử &amp; xác nhận phần mềm và hạ tầng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại test</th><th scope="col">Mục tiêu</th><th scope="col">Trên Google Cloud</th></tr></thead><tbody><tr><td>Unit</td><td>Logic từng hàm, nhanh</td><td>Chạy trong Cloud Build mỗi PR; dùng emulator (Pub/Sub, Firestore, Bigtable, Spanner) thay vì gọi dịch vụ thật</td></tr>
+<tr><td>Integration</td><td>Tương tác giữa service và dịch vụ cloud</td><td>Môi trường staging dựng bằng Terraform, project tạm thời rồi xóa</td></tr>
+<tr><td>Load / performance</td><td>Hành vi khi tải cao, tìm điểm nghẽn, xác nhận autoscaling và quota</td><td>Công cụ như Locust/JMeter chạy phân tán trên GKE; so sánh với SLO; kiểm tra quota trước khi chạy</td></tr>
+<tr><td>Security</td><td>Lỗ hổng code/dependency, cấu hình</td><td>Artifact Analysis, Web Security Scanner, SCC; penetration test theo chính sách sử dụng của Google Cloud</td></tr>
+<tr><td>Infrastructure</td><td>IaC đúng và tuân policy</td><td><code>terraform validate/plan</code>, policy-as-code kiểm plan trước khi apply, kiểm thử module</td></tr>
+<tr><td>Resilience</td><td>Hệ thống chịu lỗi như thiết kế</td><td>Chaos/game day (xem nhóm Observability &amp; SRE)</td></tr></tbody></table></div>
+<p>Pyramid: nhiều unit test, ít integration, ít end-to-end; test tự động là điều kiện để deploy thường xuyên.</p>
+</div>
+</details>
+<details class="topic" data-track="Troubleshooting, RCA &amp; service catalog">
+<summary><span class="t-title">Troubleshooting, RCA &amp; service catalog</span></summary>
+<div class="body">
+<h3>Quy trình xử lý sự cố</h3>
+<ol><li><strong>Mitigate trước</strong>: rollback release gần nhất, chuyển traffic, scale up; khôi phục dịch vụ quan trọng hơn tìm nguyên nhân ngay.</li>
+<li>Thu thập dữ liệu: metric (Cloud Monitoring), log (Log Analytics), trace (Cloud Trace), thay đổi gần đây (audit log, lịch sử Cloud Deploy), Personalized Service Health (sự cố phía Google).</li>
+<li>Gemini Cloud Assist investigations hỗ trợ đề xuất nguyên nhân từ log và lỗi.</li>
+<li><strong>Postmortem blameless</strong>: timeline, nguyên nhân gốc (5 Whys), tác động, action item có owner và hạn.</li></ol>
+<h3>Service catalog &amp; provisioning tự phục vụ</h3>
+<ul><li>Mục tiêu: team ứng dụng tự tạo môi trường chuẩn, đã tích hợp bảo mật, không phải chờ ticket.</li>
+<li>Cách làm: Terraform module chuẩn (landing zone, project factory) + pipeline; Infrastructure Manager chạy Terraform managed; App Hub và Application Design Center để mô tả, chia sẻ template ứng dụng và quản lý theo ứng dụng.</li>
+<li>Guardrail tự động: org policy, IAM qua group, budget mặc định cho project mới.</li>
+<li>Cloud Deployment Manager đã hết hỗ trợ (từ 01/04/2026): không chọn cho thiết kế mới, chuyển sang Terraform/Infrastructure Manager.</li></ul>
+<h3>Disaster recovery là quy trình</h3>
+<ul><li>DR plan có owner, runbook, lịch diễn tập; kết quả diễn tập cập nhật lại RTO/RPO thực tế.</li>
+<li>Tự động hóa khôi phục bằng IaC và pipeline để giảm phụ thuộc vào người cụ thể.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Promote cùng một release qua dev → staging → prod với approval, rollback dễ</td><td>Cloud Deploy delivery pipeline</td><td>Promotion và rollback có audit. Bẫy: build lại image riêng cho mỗi môi trường.</td></tr>
+<tr><td>Phiên bản mới của Cloud Run cần nhận 5% traffic trước</td><td>Traffic splitting giữa revision (hoặc canary của Cloud Deploy)</td><td>Native, rollback tức thì. Bẫy: tạo service mới và đổi DNS.</td></tr>
+<tr><td>Cần rollback tức thì khi có lỗi, chấp nhận chi phí gấp đôi trong lúc chuyển</td><td>Blue/green</td><td>Chuyển toàn bộ traffic qua lại. Bẫy: rolling update (rollback chậm).</td></tr>
+<tr><td>Unit test gọi Pub/Sub thật, chậm và tốn chi phí</td><td>Pub/Sub emulator trong pipeline</td><td>Nhanh, cô lập. Bẫy: project test dùng chung giữa các dev.</td></tr>
+<tr><td>Sự cố production sau release, khách hàng bị ảnh hưởng</td><td>Rollback trước, điều tra sau, viết postmortem blameless</td><td>Ưu tiên khôi phục. Bẫy: debug trực tiếp trên prod khi lỗi đang diễn ra.</td></tr>
+<tr><td>Team ứng dụng chờ hàng tuần để có project mới đạt chuẩn bảo mật</td><td>Project factory bằng Terraform + pipeline (self-service) với guardrail</td><td>Tự phục vụ mà vẫn tuân thủ. Bẫy: cấp quyền Project Creator ở org cho mọi người.</td></tr>
+<tr><td>Đề xuất dùng Deployment Manager cho IaC mới</td><td>Terraform / Infrastructure Manager</td><td>Deployment Manager đã hết hỗ trợ. Bẫy: chọn vì "native của Google".</td></tr>
+<tr><td>Cloud Build cần truy cập repo nội bộ và registry trong VPC không public</td><td>Cloud Build private pool kết nối VPC</td><td>Build chạy trong mạng riêng. Bẫy: mở repo ra Internet.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-sdlc-cicd" class="exam-tips"><h3 id="exam-tips-sdlc-cicd">Tóm tắt</h3><div class="body">
+<ul><li>CI/CD: Cloud Build → Artifact Registry (+ Artifact Analysis) → Cloud Deploy (approval, canary, rollback) → Binary Authorization.</li>
+<li>Build một lần, promote cùng artifact; IaC cho môi trường giống nhau; GitOps bằng Config Sync.</li>
+<li>Release: rolling, canary (Cloud Run traffic split), blue/green (rollback tức thì), feature flag; schema expand/contract.</li>
+<li>Test: unit (emulator), integration, load, security, IaC, resilience.</li>
+<li>Sự cố: mitigate trước, RCA sau, postmortem blameless; Deployment Manager đã hết hỗ trợ → Terraform/Infrastructure Manager.</li></ul>
+</div></aside>

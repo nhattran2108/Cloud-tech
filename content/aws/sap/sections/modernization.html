@@ -1,0 +1,154 @@
+<details class="topic" data-track="Chọn nền tảng compute khi hiện đại hóa">
+<summary><span class="t-title">Chọn nền tảng compute khi hiện đại hóa</span></summary>
+<div class="body">
+<h3>Bậc thang quản lý</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Bạn quản lý</th><th scope="col">Phù hợp khi</th></tr></thead><tbody><tr><td>EC2</td><td>OS, runtime, scaling, patch</td><td>Rehost, phần mềm cần OS đặc thù.</td></tr>
+<tr><td>Elastic Beanstalk</td><td>Code + cấu hình; AWS dựng EC2, ELB, ASG</td><td>Replatform ứng dụng web truyền thống (Java, .NET, Node.js, Python, PHP, Docker) nhanh, ít đổi code.</td></tr>
+<tr><td>ECS (EC2 hoặc Fargate)</td><td>Container, task definition</td><td>Container hóa, tích hợp sâu AWS, đơn giản hơn Kubernetes.</td></tr>
+<tr><td>ECS Express Mode</td><td>Chỉ container image; AWS tạo cluster, ALB, scaling, domain</td><td>Web app/API container muốn trải nghiệm tối giản; được AWS khuyến nghị thay App Runner cho khách hàng mới.</td></tr>
+<tr><td>EKS (EC2, Fargate, Auto Mode)</td><td>Kubernetes manifest, add-on</td><td>Đã dùng Kubernetes, cần ecosystem/portability, hybrid với EKS Anywhere.</td></tr>
+<tr><td>Lambda</td><td>Function code</td><td>Event-driven, tải không đều, tác vụ ngắn.</td></tr></tbody></table></div>
+<p>AWS App Runner không còn nhận khách hàng mới (maintenance từ 2026) và không có trong danh sách service của SAP-C03; tài liệu cũ hay nêu App Runner là lựa chọn "ít vận hành nhất" cho web container, nay thay bằng ECS Express Mode hoặc ECS trên Fargate. AWS Batch, Lightsail, Wavelength cũng không còn trong danh sách in-scope.</p>
+<h3>ECS vs EKS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">ECS</th><th scope="col">EKS</th></tr></thead><tbody><tr><td>Độ phức tạp</td><td>Thấp, khái niệm AWS-native</td><td>Cao hơn, cần kiến thức Kubernetes</td></tr>
+<tr><td>Phí control plane</td><td>Không</td><td>Phí theo cluster/giờ</td></tr>
+<tr><td>Portability</td><td>Gắn với AWS</td><td>Chuẩn Kubernetes, chạy đa môi trường</td></tr>
+<tr><td>Service-to-service</td><td>ECS Service Connect, VPC Lattice</td><td>Service mesh/ingress của Kubernetes, VPC Lattice</td></tr>
+<tr><td>IAM cho workload</td><td>Task role</td><td>EKS Pod Identity hoặc IRSA</td></tr>
+<tr><td>Hybrid</td><td>ECS Anywhere</td><td>EKS Anywhere, EKS Hybrid Nodes</td></tr></tbody></table></div>
+<h3>Fargate vs EC2 launch type</h3>
+<ul><li><strong>Fargate</strong>: không quản lý node, cô lập theo task, scale nhanh; không hỗ trợ GPU và một số tùy chỉnh mức host; Fargate Spot cho task chịu gián đoạn.</li>
+<li><strong>EC2</strong>: cần GPU, instance type đặc thù, daemon trên host, tối ưu chi phí ở utilization cao.</li>
+<li>Container registry: Amazon ECR với image scanning (Inspector), lifecycle policy, replication cross-Region/account, pull through cache, ký image (chi tiết: nhóm IaC, CI/CD &amp; DevSecOps).</li></ul>
+<h3>Ingress cho container</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>ALB</td><td>L7: route theo path/host/header, gRPC, xác thực OIDC/Cognito, WAF; target type IP trỏ thẳng tới task/pod</td><td>HTTP API, web app, nhiều service sau một endpoint.</td></tr>
+<tr><td>NLB</td><td>L4 TCP/UDP/TLS, IP tĩnh mỗi AZ, độ trễ thấp, làm endpoint service cho PrivateLink</td><td>Giao thức không phải HTTP, cần IP cố định, cung cấp service qua PrivateLink.</td></tr>
+<tr><td>AWS Load Balancer Controller (EKS)</td><td>Tạo ALB từ Kubernetes Ingress, NLB từ Service type LoadBalancer; IngressGroup gom nhiều Ingress vào một ALB để giảm số load balancer</td><td>Quản lý ingress bằng manifest Kubernetes; EKS Auto Mode có sẵn khả năng này.</td></tr>
+<tr><td>API Gateway (HTTP/REST) + VPC Link</td><td>Xác thực JWT/Cognito/Lambda authorizer, throttling, usage plan, API key; nối tới ALB/NLB/Cloud Map private</td><td>API công khai cần quản lý client, quota theo tenant.</td></tr>
+<tr><td>VPC Lattice / ECS Service Connect</td><td>Giao tiếp service-to-service (east-west), auth policy IAM</td><td>Lưu lượng nội bộ giữa microservice, xuyên VPC/account.</td></tr></tbody></table></div>
+<p>Tối ưu: dùng chung ALB cho nhiều service bằng rule thay vì mỗi service một load balancer; ALB cho HTTP thay vì NLB + proxy tự quản; cân nhắc chi phí xử lý (LCU) khi lưu lượng lớn.</p>
+</div>
+</details>
+<details class="topic" data-track="Tách monolith &amp; tích hợp microservice">
+<summary><span class="t-title">Tách monolith &amp; tích hợp microservice</span></summary>
+<div class="body">
+<h3>Strangler fig</h3>
+<pre class="flow-diagram"><code class="language-text">Client → Routing layer (ALB path/host rule hoặc API Gateway)
+            ├── /orders/*   → Order service mới (ECS / Lambda + DynamoDB)
+            ├── /payments/* → Payment service mới
+            └── /*          → Monolith cũ (EC2, giảm dần phạm vi)
+Mỗi lần tách: chuyển route sang service mới, giữ monolith cho phần còn lại,
+đến khi monolith có thể retire.</code></pre>
+<h3>Nguyên tắc tách</h3>
+<ul><li>Tách theo <strong>bounded context</strong> (domain-driven design), không theo tầng kỹ thuật.</li>
+<li><strong>Database per service</strong>: mỗi service sở hữu dữ liệu; đồng bộ qua event (outbox, CDC) thay vì join chung database.</li>
+<li><strong>Anti-corruption layer</strong>: lớp chuyển đổi giữa model mới và model cũ của monolith.</li>
+<li>Bắt đầu từ chức năng ít phụ thuộc, có lợi ích scale rõ, hoặc thay đổi thường xuyên.</li>
+<li>Giao tiếp: đồng bộ (REST/gRPC) cho truy vấn cần ngay; bất đồng bộ (SQS, SNS, EventBridge) cho tác vụ có thể trễ để giảm phụ thuộc thời gian chạy.</li></ul>
+<h3>Kết nối service với nhau</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>ECS Service Connect</td><td>Service discovery + proxy quản lý bởi ECS, metric, retry, TLS giữa service ECS.</td></tr>
+<tr><td>Amazon VPC Lattice</td><td>Service network xuyên VPC/account, auth policy bằng IAM, routing theo path/header, hỗ trợ ECS, EKS, Lambda, EC2.</td></tr>
+<tr><td>AWS Cloud Map</td><td>Registry service discovery (DNS/API).</td></tr>
+<tr><td>Internal ALB/NLB, API Gateway private</td><td>Cách truyền thống, quản lý thủ công hơn.</td></tr>
+<tr><td>AWS App Mesh</td><td>Ngừng hỗ trợ 30/09/2026 → chuyển sang Service Connect hoặc VPC Lattice.</td></tr></tbody></table></div>
+<h3>Chọn dịch vụ tích hợp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Dịch vụ</th></tr></thead><tbody><tr><td>Giảm coupling giữa producer và consumer, buffer</td><td>SQS</td></tr>
+<tr><td>Fan-out một sự kiện tới nhiều service</td><td>SNS (+ SQS)</td></tr>
+<tr><td>Routing theo nội dung, tích hợp SaaS, đa account</td><td>EventBridge</td></tr>
+<tr><td>Điều phối quy trình nhiều bước, bù trừ</td><td>Step Functions</td></tr>
+<tr><td>Ứng dụng cũ dùng JMS/AMQP/MQTT</td><td>Amazon MQ (bước đệm trước khi refactor)</td></tr>
+<tr><td>Đồng bộ dữ liệu SaaS (Salesforce...) vào AWS</td><td>Amazon AppFlow</td></tr>
+<tr><td>GraphQL gom nhiều backend</td><td>AWS AppSync</td></tr></tbody></table></div>
+<p>So sánh chi tiết các dịch vụ messaging: xem nhóm Serverless &amp; event-driven.</p>
+</div>
+</details>
+<details class="topic" data-track="Hiện đại hóa database">
+<summary><span class="t-title">Hiện đại hóa database</span></summary>
+<div class="body">
+<h3>Lộ trình phổ biến</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hiện trạng</th><th scope="col">Đích</th><th scope="col">Lợi ích / lưu ý</th></tr></thead><tbody><tr><td>Database tự quản trên EC2/on-prem</td><td>RDS / Aurora</td><td>Bỏ patch, backup, HA tự làm; mất quyền OS (cần quyền đặc biệt → RDS Custom hoặc giữ EC2).</td></tr>
+<tr><td>Oracle / SQL Server tốn license</td><td>Aurora PostgreSQL / MySQL</td><td>Giảm license; cần schema conversion. SQL Server → Babelfish giảm sửa code T-SQL.</td></tr>
+<tr><td>Bảng key-value lớn trong RDBMS, truy cập theo key</td><td>DynamoDB</td><td>Scale gần như vô hạn, serverless; phải thiết kế lại theo access pattern.</td></tr>
+<tr><td>Truy vấn full-text bằng LIKE trên RDBMS</td><td>OpenSearch Service (đồng bộ qua CDC/zero-ETL)</td><td>Search nhanh, giảm tải RDBMS.</td></tr>
+<tr><td>Session/cache trong database</td><td>ElastiCache (Valkey)</td><td>Giảm độ trễ, giải phóng database.</td></tr>
+<tr><td>MongoDB / Cassandra tự quản</td><td>DocumentDB / Keyspaces</td><td>Managed, kiểm tra mức tương thích API.</td></tr>
+<tr><td>Tải không đều, nhiều môi trường nhỏ</td><td>Aurora Serverless v2</td><td>Trả theo ACU, auto-pause cho dev.</td></tr></tbody></table></div>
+<h3>Self-managed trên EC2 vẫn hợp lý khi</h3>
+<ul><li>Engine/version/extension không được RDS hỗ trợ.</li>
+<li>Cần quyền OS hoặc cấu hình hệ thống đặc thù mà RDS Custom không đáp ứng (RDS Custom for Oracle đang sunset).</li>
+<li>Ràng buộc license/vendor chỉ hỗ trợ cài đặt tự quản.</li></ul>
+<p>Lựa chọn database theo mô hình dữ liệu: xem nhóm Chiến lược dữ liệu.</p>
+</div>
+</details>
+<details class="topic" data-track="Hiện đại hóa storage &amp; hybrid">
+<summary><span class="t-title">Hiện đại hóa storage &amp; hybrid</span></summary>
+<div class="body">
+<h3>Ánh xạ storage on-prem sang AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">On-prem</th><th scope="col">AWS (migrate hẳn)</th><th scope="col">AWS (hybrid, giữ truy cập cục bộ)</th></tr></thead><tbody><tr><td>NAS NFS cho Linux</td><td>EFS, FSx for OpenZFS, FSx for ONTAP</td><td>S3 File Gateway (lưu thành object S3)</td></tr>
+<tr><td>File share SMB tích hợp AD</td><td>FSx for Windows File Server, FSx for ONTAP</td><td>FSx for Windows + cache cục bộ (FSx File Gateway đã maintenance, AWS khuyến nghị truy cập trực tiếp FSx)</td></tr>
+<tr><td>NetApp đa giao thức</td><td>FSx for NetApp ONTAP (SnapMirror từ NetApp on-prem)</td><td>ONTAP on-prem + FSx ONTAP replication</td></tr>
+<tr><td>SAN block (iSCSI)</td><td>EBS (gắn EC2), FSx for ONTAP iSCSI</td><td>Volume Gateway: cached (dữ liệu chính ở AWS, cache cục bộ) hoặc stored (dữ liệu chính cục bộ, snapshot lên AWS)</td></tr>
+<tr><td>Thư viện tape backup</td><td>S3 Glacier qua phần mềm backup hỗ trợ S3</td><td>Tape Gateway (VTL, giữ phần mềm backup hiện tại)</td></tr>
+<tr><td>HPC scratch</td><td>FSx for Lustre liên kết S3</td><td>—</td></tr></tbody></table></div>
+<h3>Compute hybrid và edge</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>AWS Outposts (rack/server)</td><td>Cần service AWS chạy tại data center của mình (độ trễ tới hệ thống on-prem, xử lý dữ liệu cục bộ, data residency).</td></tr>
+<tr><td>ECS Anywhere / EKS Anywhere / EKS Hybrid Nodes</td><td>Chạy container trên hạ tầng của mình với control plane hoặc công cụ AWS.</td></tr>
+<tr><td>Local Zones</td><td>Compute gần đô thị cụ thể, không cần đặt phần cứng tại nhà.</td></tr>
+<tr><td>Systems Manager hybrid activation</td><td>Quản lý server on-prem cùng công cụ với EC2.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Mẫu serverless hóa &amp; công cụ hiện đại hóa">
+<summary><span class="t-title">Mẫu serverless hóa &amp; công cụ hiện đại hóa</span></summary>
+<div class="body">
+<h3>Thay thế thành phần cũ bằng managed/serverless</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần cũ</th><th scope="col">Thay thế</th></tr></thead><tbody><tr><td>Cron job trên server</td><td>EventBridge Scheduler → Lambda / ECS task / Step Functions</td></tr>
+<tr><td>Thư mục poll file mới</td><td>S3 event notification / EventBridge → Lambda</td></tr>
+<tr><td>Batch đêm xử lý hàng triệu bản ghi</td><td>Step Functions Distributed Map, AWS Batch, Glue</td></tr>
+<tr><td>Hàng đợi tự quản (RabbitMQ trên VM)</td><td>Amazon MQ (giữ giao thức) → SQS/SNS khi refactor</td></tr>
+<tr><td>Web server phục vụ file tĩnh</td><td>S3 + CloudFront</td></tr>
+<tr><td>API trên VM ít tải</td><td>API Gateway + Lambda</td></tr>
+<tr><td>Workflow engine tự viết</td><td>Step Functions</td></tr>
+<tr><td>Xác thực người dùng tự xây</td><td>Amazon Cognito</td></tr></tbody></table></div>
+<h3>Công cụ hỗ trợ hiện đại hóa</h3>
+<ul><li><strong>AWS Transform</strong>: agent AI hỗ trợ chuyển .NET Framework sang .NET đa nền tảng (chạy Linux), hiện đại hóa mainframe (IBM z/OS, Fujitsu GS21), container hóa từ source code để chạy trên ECS/EKS, migration VMware. AWS .NET Modernization Tools (Porting Assistant) và Mainframe Modernization managed runtime ở trạng thái maintenance.</li>
+<li><strong>Elastic Beanstalk</strong>: bước replatform trung gian trước khi container hóa.</li>
+<li><strong>AWS CDK</strong>: construct cấp cao (ví dụ ECS pattern) để dựng hạ tầng container và pipeline nhanh.</li></ul>
+<h3>Lộ trình hiện đại hóa theo bước</h3>
+<div class="flow"><div class="node">Rehost lên EC2 (thoát data center)</div>
+<div class="arrow">↓</div>
+<div class="node">Replatform: database → RDS/Aurora, file → EFS/FSx, session → ElastiCache</div>
+<div class="arrow">↓</div>
+<div class="node">Container hóa monolith (ECS/EKS) + CI/CD</div>
+<div class="arrow">↓</div>
+<div class="node">Strangler: tách service theo domain, event-driven, purpose-built database</div>
+<div class="arrow">↓</div>
+<div class="node">Serverless cho phần phù hợp, tối ưu chi phí liên tục</div></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Monolith Java trên VM, muốn tách dần không gián đoạn người dùng</td><td>Strangler fig: ALB/API Gateway route path sang service mới, giữ monolith cho phần còn lại</td><td>Tách từng phần, rollback dễ. Bẫy: viết lại toàn bộ một lần (big bang).</td></tr>
+<tr><td>Team quen Kubernetes, cần chạy cả on-prem và AWS cùng công cụ</td><td>EKS + EKS Anywhere / Hybrid Nodes</td><td>Chuẩn Kubernetes đa môi trường. Bẫy: ECS khi yêu cầu nhấn mạnh Kubernetes.</td></tr>
+<tr><td>Container web đơn giản, team nhỏ, không muốn quản lý cluster hay server</td><td>ECS trên Fargate (hoặc ECS Express Mode)</td><td>Ít vận hành nhất cho khách hàng mới. Bẫy: EKS trên EC2 tăng vận hành; App Runner không nhận khách hàng mới.</td></tr>
+<tr><td>Container cần GPU cho inference</td><td>ECS/EKS trên EC2 (GPU instance)</td><td>Fargate không có GPU. Bẫy: chọn Fargate vì "serverless".</td></tr>
+<tr><td>Microservice ở nhiều VPC/account cần gọi nhau, auth bằng IAM, CIDR có thể trùng</td><td>Amazon VPC Lattice</td><td>Service network cấp ứng dụng. Bẫy: App Mesh (ngừng 09/2026), TGW không giải quyết CIDR trùng.</td></tr>
+<tr><td>Ứng dụng dùng ActiveMQ, muốn lên AWS nhanh không sửa code</td><td>Amazon MQ</td><td>Tương thích giao thức. Bẫy: SQS buộc sửa code.</td></tr>
+<tr><td>Phần mềm backup on-prem ghi ra tape, muốn bỏ tape vật lý</td><td>Tape Gateway → S3/Glacier</td><td>Giữ quy trình backup. Bẫy: DataSync không thay VTL.</td></tr>
+<tr><td>File share Windows tích hợp AD, chuyển hẳn lên AWS</td><td>FSx for Windows File Server (join AD)</td><td>SMB native, ACL NTFS. Bẫy: EFS (NFS, Linux).</td></tr>
+<tr><td>SQL Server tốn license, muốn ít sửa code nhất</td><td>Aurora PostgreSQL với Babelfish</td><td>Hiểu T-SQL/TDS. Bẫy: RDS SQL Server vẫn trả license.</td></tr>
+<tr><td>Cron chạy trên một EC2 là single point of failure</td><td>EventBridge Scheduler + Lambda/ECS task</td><td>Managed, HA sẵn. Bẫy: thêm EC2 thứ hai chạy cron (chạy trùng).</td></tr>
+<tr><td>Ứng dụng .NET Framework trên Windows, muốn chạy Linux container giảm license</td><td>AWS Transform cho .NET (chuyển sang .NET đa nền tảng) rồi container hóa lên ECS/EKS</td><td>Giảm license Windows. Bẫy: rehost Windows EC2 giữ nguyên chi phí license.</td></tr>
+<tr><td>EKS có 30 service HTTP, mỗi Ingress tạo một ALB khiến chi phí cao</td><td>AWS Load Balancer Controller với IngressGroup gom nhiều Ingress vào một ALB (route theo host/path)</td><td>Một ALB nhiều rule. Bẫy: chuyển sang NLB (mất routing L7) hoặc tự chạy proxy trên node.</td></tr>
+<tr><td>API container công khai cần xác thực JWT, throttling và quota riêng cho từng khách hàng</td><td>API Gateway (usage plan, authorizer) + VPC Link tới ALB/NLB private</td><td>Quản lý client và quota ở tầng API. Bẫy: ALB không có usage plan/quota theo client.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-modernization" class="exam-tips"><h3 id="exam-tips-modernization">Tóm tắt</h3><div class="body">
+<ul><li>Compute: Beanstalk (replatform nhanh), ECS/Fargate (container ít vận hành), ECS Express Mode (thay App Runner cho khách hàng mới), EKS (Kubernetes, portability), Lambda (event-driven).</li>
+<li>Fargate không GPU; ECS vs EKS chọn theo kỹ năng Kubernetes và yêu cầu portability/hybrid.</li>
+<li>Tách monolith: strangler fig, bounded context, database per service, anti-corruption layer; service-to-service qua Service Connect hoặc VPC Lattice (App Mesh ngừng 09/2026).</li>
+<li>Database: lên RDS/Aurora, Babelfish cho SQL Server, purpose-built cho key-value/search/cache.</li>
+<li>Storage: FSx (Windows/ONTAP/Lustre/OpenZFS), EFS, Storage Gateway (S3 File, Volume cached/stored, Tape).</li>
+<li>Công cụ: AWS Transform cho .NET, mainframe, VMware, container hóa.</li>
+<li>Ingress: ALB (L7, target IP tới task/pod), NLB (L4, IP tĩnh, PrivateLink), Load Balancer Controller cho EKS (IngressGroup), API Gateway + VPC Link khi cần auth/quota theo client; App Runner không còn trong phạm vi.</li></ul>
+</div></aside>

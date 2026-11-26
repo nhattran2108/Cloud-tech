@@ -1,0 +1,32 @@
+{
+  "code": "PCDOE",
+  "name": "Professional Cloud DevOps Engineer",
+  "level": "Professional",
+  "heading": "Sổ tay Google Cloud Professional Cloud DevOps Engineer",
+  "guide": "https://services.google.com/fh/files/misc/112326_professional_cloud_devops_engineer_exam_guide_english.pdf",
+  "domains": [
+    { "id": "foundation", "label": "Foundational Infrastructure & Governance", "weight": 18 },
+    { "id": "cicd", "label": "CI/CD Pipelines & Continuous Testing", "weight": 30 },
+    { "id": "sre", "label": "Site Reliability Engineering Practices", "weight": 18 },
+    { "id": "observability", "label": "Observability & Troubleshooting", "weight": 22 },
+    { "id": "cost", "label": "Performance & Cost Optimization", "weight": 12 }
+  ],
+  "sections": [
+    { "hash": "org-iam", "name": "Resource hierarchy, IAM & Org Policy", "domain": "foundation", "desc": "Org/folder/project, IAM allow/deny, Org Policy, service account, data residency" },
+    { "hash": "shared-networking", "name": "Mạng dùng chung & vận hành đa project", "domain": "foundation", "desc": "Shared VPC, VPC Peering, NCC, PSC, metrics scope, aggregated sink" },
+    { "hash": "iac", "name": "IaC: Terraform, Infrastructure Manager & GitOps", "domain": "foundation", "desc": "Terraform state/module, Infra Manager, Config Connector, Config Sync, ADC, Helm" },
+    { "hash": "environments", "name": "Đa môi trường: GKE fleet, serverless & patching", "domain": "foundation", "desc": "Ephemeral env, fleet, Policy Controller, release channel, upgrade, Agent Sandbox" },
+    { "hash": "dev-environments", "name": "Cloud Workstations, AI hỗ trợ & MCP", "domain": "foundation", "desc": "Cloud Workstations, Cloud Shell, Gemini Code/Cloud Assist, Gemini CLI, Antigravity, MCP" },
+    { "hash": "cloud-build", "name": "Cloud Build & Artifact Registry", "domain": "cicd", "desc": "cloudbuild.yaml, trigger, approval, private pool, Artifact Registry, cleanup policy" },
+    { "hash": "cloud-deploy", "name": "Cloud Deploy & chiến lược triển khai", "domain": "cicd", "desc": "Delivery pipeline, Skaffold/Kustomize, canary, Cloud Run traffic, MIG, automation" },
+    { "hash": "secrets", "name": "Secret, KMS & credential ngắn hạn", "domain": "cicd", "desc": "Cloud KMS, Secret Manager, Parameter Manager, Certificate Manager, WIF, impersonation" },
+    { "hash": "supply-chain", "name": "Supply chain security & audit triển khai", "domain": "cicd", "desc": "Artifact Analysis, Binary Authorization, SLSA provenance, IAM theo môi trường, audit" },
+    { "hash": "slo-error-budget", "name": "SLI, SLO, SLA & error budget", "domain": "sre", "desc": "SLI/SLO/SLA, nines, error budget policy, burn rate alert, SLO trong Cloud Monitoring" },
+    { "hash": "service-lifecycle", "name": "Vòng đời dịch vụ, capacity & autoscaling", "domain": "sre", "desc": "Toil, PRR, quota/reservation, DWS, MIG/GKE/Cloud Run autoscaling, DORA" },
+    { "hash": "incident", "name": "Incident response, rollback & postmortem", "domain": "sre", "desc": "Vai trò IC/Ops/Comms, drain traffic, thêm capacity, rollback, blameless postmortem" },
+    { "hash": "logging", "name": "Cloud Logging: thu thập, routing & phân tích", "domain": "observability", "desc": "Ops Agent, Audit Logs, Log Router/sink, bucket, Log Analytics, log-based metric, PII" },
+    { "hash": "monitoring", "name": "Cloud Monitoring, Prometheus & alerting", "domain": "observability", "desc": "Metrics Explorer, dashboard, alert policy, uptime/synthetic, Managed Prometheus, PromQL" },
+    { "hash": "trace-troubleshooting", "name": "Trace, Profiler & troubleshooting", "domain": "observability", "desc": "OpenTelemetry, Cloud Trace, log-trace correlation, Profiler, Cloud Assist, sự cố" },
+    { "hash": "finops", "name": "Hiệu năng & FinOps", "domain": "cost", "desc": "Active Assist, CUD/SUD, Spot VM, network tier, budget, GKE/Cloud Run, token cost" }
+  ]
+}

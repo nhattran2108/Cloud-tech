@@ -1,0 +1,109 @@
+<details class="topic" data-track="Privileged Identity Management (PIM)">
+<summary><span class="t-title">Privileged Identity Management (PIM)</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul><li><strong>Eligible</strong>: người dùng <em>có thể</em> kích hoạt role khi cần (just-in-time). <strong>Active</strong>: role luôn có hiệu lực (permanent hoặc có thời hạn).</li>
+<li>PIM quản lý ba loại: <strong>Microsoft Entra roles</strong> (Global Administrator, Security Administrator…), <strong>Azure resource roles</strong> (Owner, Contributor, User Access Administrator ở management group/subscription/resource group/resource) và <strong>PIM for Groups</strong> (membership/ownership của group, dùng cho group được gán role hoặc quyền ứng dụng).</li>
+<li>License: Microsoft Entra ID P2 hoặc Microsoft Entra ID Governance cho người dùng được quản lý bởi PIM.</li></ul>
+<h3>Role settings (cấu hình theo từng role)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhóm cài đặt</th><th scope="col">Tùy chọn quan trọng</th></tr></thead><tbody>
+<tr><td>Activation</td><td>Thời lượng kích hoạt tối đa; yêu cầu MFA hoặc <strong>Conditional Access authentication context</strong>; justification; ticket info; <strong>require approval</strong> (chọn approver)</td></tr>
+<tr><td>Assignment</td><td>Cho phép eligible vĩnh viễn hay hết hạn sau N ngày; active assignment có cần MFA/justification không</td></tr>
+<tr><td>Notification</td><td>Email khi role được gán, kích hoạt, cần duyệt</td></tr></tbody></table></div>
+<div class="flow flow-h"><div class="node">Eligible assignment</div><div class="arrow">→</div><div class="node">User xin kích hoạt (MFA + lý do)</div><div class="arrow">→</div><div class="node">Approver duyệt (nếu bật)</div><div class="arrow">→</div><div class="node">Role active trong N giờ</div><div class="arrow">→</div><div class="node">Tự hết hạn + audit log</div></div>
+<h3>Giám sát và rà soát</h3>
+<ul><li><strong>Access reviews</strong> định kỳ cho role/group; tự động gỡ nếu người duyệt không phản hồi (tùy cấu hình).</li>
+<li>PIM alerts: quá nhiều Global Administrator, role được gán ngoài PIM, role không được kích hoạt lâu ngày.</li>
+<li>Audit history trong PIM và Entra audit logs; có thể stream sang Log Analytics/Sentinel.</li>
+<li>Break-glass account: 2 tài khoản cloud-only, Global Administrator active vĩnh viễn, loại trừ khỏi CA thông thường nhưng dùng phương thức phishing-resistant (FIDO2), giám sát đăng nhập bằng alert.</li></ul>
+<p>So với AWS/GCP: PIM ≈ IAM Identity Center + quy trình xin quyền tạm (TEAM) của AWS, hoặc Privileged Access Manager của Google Cloud.</p>
+</div>
+</details>
+<details class="topic" data-track="Conditional Access">
+<summary><span class="t-title">Conditional Access</span></summary>
+<div class="body">
+<h3>Cấu trúc policy: if (assignments + conditions) then (controls)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>Users, agents, or workload identities</td><td>User/group/directory role/guest; agent identity, agent user (preview/GA tùy tính năng); workload identity (service principal single-tenant, cần Workload ID license)</td></tr>
+<tr><td>Target resources</td><td>Cloud apps (ví dụ <em>Windows Azure Service Management API</em> bảo vệ Azure portal/CLI/PowerShell/ARM), user actions (register security info), authentication context, Global Secure Access traffic</td></tr>
+<tr><td>Conditions</td><td>User risk, sign-in risk (Entra ID Protection, P2), insider risk, device platforms, locations (named locations, compliant network), client apps, filter for devices, authentication flows (device code, authentication transfer)</td></tr>
+<tr><td>Grant</td><td>Block, require MFA, <strong>require authentication strength</strong>, compliant device, Microsoft Entra hybrid joined, app protection policy, password change, terms of use</td></tr>
+<tr><td>Session</td><td>Sign-in frequency, persistent browser, Conditional Access App Control (Defender for Cloud Apps), app enforced restrictions, Continuous Access Evaluation, token protection</td></tr></tbody></table></div>
+<h3>Triển khai an toàn</h3>
+<ul><li>Bật <strong>Report-only</strong> trước, xem kết quả trong sign-in logs/workbook "Conditional Access insights", rồi mới On.</li>
+<li><strong>What If</strong> tool để mô phỏng một lần đăng nhập.</li>
+<li>Luôn loại trừ break-glass account; không chặn chính mình (Microsoft cảnh báo khi policy áp cho tất cả user + block).</li>
+<li>Security defaults (miễn phí) và Conditional Access <strong>không dùng cùng lúc</strong>; có CA (P1) thì tắt security defaults.</li>
+<li>Microsoft enforce MFA bắt buộc cho đăng nhập quản trị Azure (portal, CLI, PowerShell, IaC tools) — tài khoản tự động hóa nên chuyển sang managed identity/workload identity.</li></ul>
+<h3>Mẫu policy hay gặp</h3>
+<ul><li>Require phishing-resistant MFA cho các directory role đặc quyền.</li>
+<li>Require MFA cho Windows Azure Service Management API (tất cả user).</li>
+<li>Block legacy authentication (client apps: Exchange ActiveSync, other clients).</li>
+<li>Sign-in risk High → require MFA; user risk High → require password change (risk-based, P2).</li>
+<li>Block device code flow ngoài thiết bị cần thiết.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Phương thức xác thực, MFA và passwordless">
+<summary><span class="t-title">Phương thức xác thực, MFA và passwordless</span></summary>
+<div class="body">
+<h3>Authentication methods policy</h3>
+<p>Quản lý tập trung tại <em>Entra admin center → Protection → Authentication methods</em>: bật/tắt từng phương thức cho group cụ thể. Các policy MFA/SSPR cũ (legacy) đã được Microsoft chuyển hết sang authentication methods policy.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương thức</th><th scope="col">Phishing-resistant?</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Passkey (FIDO2) — security key hoặc passkey device-bound trong Microsoft Authenticator</td><td>Có</td><td>Có thể giới hạn AAGUID; khuyến nghị cho admin</td></tr>
+<tr><td>Windows Hello for Business</td><td>Có</td><td>Gắn với thiết bị, dùng TPM</td></tr>
+<tr><td>Certificate-based authentication (CBA)</td><td>Có (multifactor khi cấu hình)</td><td>Smart card/PIV, cần cấu hình CA trust</td></tr>
+<tr><td>Microsoft Authenticator push (number matching) / passwordless phone sign-in</td><td>Không</td><td>Number matching chống MFA fatigue</td></tr>
+<tr><td>OATH TOTP (hardware/software)</td><td>Không</td><td>Dự phòng</td></tr>
+<tr><td>SMS / voice call</td><td>Không</td><td>Yếu nhất, nên hạn chế</td></tr>
+<tr><td>Temporary Access Pass (TAP)</td><td>—</td><td>Mã có thời hạn để onboard passwordless hoặc khôi phục; one-time hoặc nhiều lần</td></tr></tbody></table></div>
+<h3>Authentication strengths</h3>
+<ul><li>Built-in: <strong>Multifactor authentication</strong>, <strong>Passwordless MFA</strong>, <strong>Phishing-resistant MFA</strong>. Có thể tạo custom strength (ví dụ chỉ FIDO2 với AAGUID nhất định).</li>
+<li>Dùng làm grant control trong CA (thay cho "Require MFA" khi cần chặn phương thức yếu).</li>
+<li>Kết hợp với PIM: activation yêu cầu authentication context → CA policy cho context đó yêu cầu phishing-resistant MFA.</li></ul>
+<h3>Chống tấn công mật khẩu</h3>
+<ul><li>Microsoft Entra Password Protection: banned password list (global + custom), có agent cho AD DS on-prem.</li>
+<li>Smart lockout chống brute force/password spray.</li>
+<li>SSPR với yêu cầu 2 phương thức; combined registration cho MFA + SSPR.</li></ul>
+<pre><code class="language-bash"># Liệt kê cấu hình authentication methods policy qua Microsoft Graph (đọc)
+az rest --method GET \
+  --url "https://graph.microsoft.com/v1.0/policies/authenticationMethodsPolicy"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Entra ID Protection và phạm vi license">
+<summary><span class="t-title">Entra ID Protection và phạm vi license</span></summary>
+<div class="body">
+<h3>Risk signals</h3>
+<ul><li><strong>Sign-in risk</strong>: anonymous IP, atypical travel, unfamiliar sign-in properties, malicious IP, token anomaly, password spray…</li>
+<li><strong>User risk</strong>: leaked credentials, Microsoft Entra threat intelligence.</li>
+<li>Remediation: user tự khắc phục qua MFA (sign-in risk) hoặc secure password change (user risk); admin có thể Confirm compromised / Dismiss.</li>
+<li>Khuyến nghị hiện nay: cấu hình risk policy bằng <strong>Conditional Access</strong> (không dùng policy cũ trong ID Protection).</li></ul>
+<h3>License tóm tắt</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">License tối thiểu</th></tr></thead><tbody>
+<tr><td>Security defaults</td><td>Free</td></tr>
+<tr><td>Conditional Access, custom Entra roles, dynamic group</td><td>Entra ID P1</td></tr>
+<tr><td>Risk-based CA, PIM, access reviews</td><td>Entra ID P2 / Entra ID Governance</td></tr>
+<tr><td>CA cho workload identity</td><td>Microsoft Entra Workload ID</td></tr>
+<tr><td>CA cho agent</td><td>Microsoft 365 E7 hoặc Microsoft Agent 365 + Entra P1/M365 E3</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Admin chỉ được làm Owner subscription khi cần, có người duyệt, tối đa 4 giờ</td><td>PIM cho Azure resource role: eligible assignment, require approval, activation duration 4h</td><td>Gán Owner active rồi review hàng tháng vẫn là quyền thường trực.</td></tr>
+<tr><td>Kích hoạt Global Administrator phải dùng FIDO2, các role khác chỉ cần MFA</td><td>PIM activation yêu cầu authentication context + CA policy với authentication strength Phishing-resistant MFA</td><td>"Require MFA" của PIM chấp nhận cả SMS/Authenticator push.</td></tr>
+<tr><td>Bắt MFA cho mọi người truy cập Azure portal, Azure CLI, PowerShell</td><td>CA policy target Windows Azure Service Management API, grant Require MFA</td><td>Target "Office 365" không bao phủ ARM; per-user MFA khó quản lý.</td></tr>
+<tr><td>Thử policy chặn legacy auth mà không gây gián đoạn</td><td>Bật Report-only, phân tích sign-in logs/CA insights rồi chuyển On</td><td>Bật On ngay có thể chặn ứng dụng nghiệp vụ.</td></tr>
+<tr><td>Nhân viên mới cần đăng ký passkey mà chưa có mật khẩu</td><td>Temporary Access Pass</td><td>SMS không phải passwordless và không giúp bootstrap passkey.</td></tr>
+<tr><td>Tenant đang dùng security defaults, cần chặn truy cập theo quốc gia</td><td>Tắt security defaults, tạo CA với named locations (cần P1)</td><td>Security defaults không có điều kiện location và không chạy song song CA.</td></tr>
+<tr><td>Người dùng có leaked credentials phải đổi mật khẩu an toàn</td><td>CA policy với điều kiện user risk High, grant Require password change (+ MFA)</td><td>Sign-in risk policy xử lý phiên đăng nhập, không phải tài khoản bị lộ.</td></tr>
+<tr><td>Kiểm tra định kỳ ai còn là thành viên group được gán role đặc quyền</td><td>Access review (Entra ID Governance) trên PIM for Groups</td><td>Audit log chỉ cho biết lịch sử, không yêu cầu xác nhận lại.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>PIM: eligible vs active; activation có MFA/auth context, justification, approval, thời lượng; access review; PIM for Groups.</li>
+<li>CA: assignments (users/agents/workload identities) + target resources + conditions → grant/session; Report-only và What If trước khi bật.</li>
+<li>Azure management = Windows Azure Service Management API; security defaults loại trừ lẫn nhau với CA.</li>
+<li>Phishing-resistant: passkey/FIDO2, Windows Hello for Business, CBA; dùng authentication strength để ép buộc.</li>
+<li>TAP để onboard passwordless; number matching chống MFA fatigue; SMS là yếu nhất.</li>
+<li>Risk-based policy cấu hình trong Conditional Access, cần P2.</li></ul></aside>

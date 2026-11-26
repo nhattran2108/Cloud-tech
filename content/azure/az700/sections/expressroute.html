@@ -1,0 +1,188 @@
+<details class="topic">
+<summary><span class="t-title">Mô hình kết nối, circuit SKU &amp; billing</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">On-prem CE (primary) ──link 1──╮                          ╭── Azure private peering ── ER gateway ── VNet
+                                ├─ Provider / port ─ MSEE ─┤
+On-prem CE (secondary) ─link 2─╯    (peering location)     ╰── Microsoft peering ── Microsoft 365, PaaS public IP
+Một circuit = 2 kết nối (primary + secondary) tới cặp MSEE; BGP trên cả hai; Microsoft dùng AS 12076</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Mô tả</th></tr></thead><tbody>
+<tr><td>CloudExchange co-location</td><td>Thiết bị của bạn ở cùng exchange với provider; cross-connect L2/L3 ảo.</td></tr>
+<tr><td>Point-to-point Ethernet</td><td>Provider cung cấp kênh Ethernet L2/L3 riêng từ site tới Microsoft.</td></tr>
+<tr><td>Any-to-any (IPVPN)</td><td>Microsoft trở thành một "site" trong MPLS WAN của bạn; provider thường quản lý BGP (L3).</td></tr>
+<tr><td>ExpressRoute Direct</td><td>Bạn thuê cặp port trực tiếp vào router Microsoft (10/100 Gbps, 400 Gbps ở một số location), tự tạo circuit trên port.</td></tr>
+</tbody></table></div>
+<h3>Circuit SKU</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Phạm vi truy cập region</th><th scope="col">Route private peering</th><th scope="col">VNet link</th><th scope="col">Billing</th></tr></thead><tbody>
+<tr><td>Local</td><td>1–2 region gần peering location (cùng metro)</td><td>4.000</td><td>10</td><td>Chỉ Unlimited; egress đã bao gồm. Không Global Reach.</td></tr>
+<tr><td>Standard</td><td>Mọi region trong cùng geopolitical region</td><td>4.000</td><td>10</td><td>Metered hoặc Unlimited</td></tr>
+<tr><td>Premium (add-on)</td><td>Toàn cầu (mọi geopolitical region)</td><td>10.000</td><td>20–100 (theo băng thông)</td><td>Metered hoặc Unlimited + phí Premium</td></tr>
+</tbody></table></div>
+<ul>
+<li>Băng thông circuit qua provider: 50 Mbps – 10 Gbps. Tăng băng thông được (không downtime nếu port provider đủ), <strong>giảm thì phải tạo lại</strong>.</li>
+<li>Metered: trả phí egress theo GB; Unlimited: phí cố định. Chuyển Metered → Unlimited được, chiều ngược lại không.</li>
+<li>Premium bắt buộc cho: VNet ở geopolitical khác, &gt; 4.000 route, &gt; 10 VNet, Global Reach giữa hai geopolitical, Microsoft 365 qua ER.</li>
+<li>Quy trình: tạo circuit → nhận <strong>service key</strong> → đưa provider → provider provisioning (<code>serviceProviderProvisioningState = Provisioned</code>) → cấu hình peering.</li>
+</ul>
+<pre><code class="language-bash">az network express-route create -g rg-er -n er-hcm -l southeastasia \
+  --provider "Equinix" --peering-location "Singapore" \
+  --bandwidth 1000 --sku-family MeteredData --sku-tier Standard
+az network express-route show -g rg-er -n er-hcm \
+  --query "{key:serviceKey,state:serviceProviderProvisioningState}"</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure private peering &amp; Microsoft peering</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Azure private peering</th><th scope="col">Microsoft peering</th></tr></thead><tbody>
+<tr><td>Đích</td><td>VNet (IP private: VM, ILB, private endpoint)</td><td>Dịch vụ public của Microsoft: Microsoft 365, Dynamics 365, PaaS public endpoint (Storage, SQL…)</td></tr>
+<tr><td>Địa chỉ peering</td><td>2 subnet /30 private hoặc public (primary, secondary); IPv6 /126 tùy chọn</td><td>2 subnet /30 <strong>public</strong> bạn sở hữu (đăng ký RIR/IRR)</td></tr>
+<tr><td>Prefix quảng bá</td><td>Prefix on-prem (giới hạn 4.000/10.000)</td><td>Public prefix bạn sở hữu (đã validate); tối đa 200 prefix</td></tr>
+<tr><td>Route nhận từ Microsoft</td><td>Address space VNet</td><td>Không gì cho tới khi gắn <strong>route filter</strong> (chọn BGP community dịch vụ/region)</td></tr>
+<tr><td>NAT</td><td>Không cần</td><td>Cần NAT on-prem sang IP public của bạn</td></tr>
+</tbody></table></div>
+<h3>Chọn peering nào?</h3>
+<ul>
+<li><strong>Chỉ private peering</strong>: phần lớn kịch bản – workload IaaS, private endpoint (truy cập PaaS qua private IP, khuyến nghị thay cho Microsoft peering).</li>
+<li><strong>Chỉ Microsoft peering</strong>: chỉ cần tới dịch vụ public của Microsoft qua đường riêng (hiếm), ví dụ yêu cầu compliance không đi Internet tới Storage public endpoint hoặc dùng làm underlay cho VPN.</li>
+<li><strong>Cả hai</strong>: workload VNet + truy cập SaaS/PaaS public qua ER. Microsoft 365 qua ER cần được Microsoft phê duyệt và bật Premium; thường khuyến nghị đi Internet.</li>
+</ul>
+<pre><code class="language-bash">az network express-route peering create -g rg-er --circuit-name er-hcm \
+  --peering-type AzurePrivatePeering --peer-asn 65020 --vlan-id 100 \
+  --primary-peer-subnet 192.168.100.0/30 --secondary-peer-subnet 192.168.100.4/30
+az network route-filter create -g rg-er -n rf-azure-sea
+az network route-filter rule create -g rg-er --filter-name rf-azure-sea -n allow-sea \
+  --access Allow --communities "12076:&lt;giá trị community của region/dịch vụ&gt;"
+az network express-route peering create -g rg-er --circuit-name er-hcm \
+  --peering-type MicrosoftPeering --peer-asn 65020 --vlan-id 200 \
+  --primary-peer-subnet 203.0.113.0/30 --secondary-peer-subnet 203.0.113.4/30 \
+  --advertised-public-prefixes 203.0.113.128/27 --route-filter rf-azure-sea</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">ExpressRoute gateway &amp; kết nối VNet</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU gateway</th><th scope="col">Băng thông ước tính</th><th scope="col">Circuit tối đa</th><th scope="col">FastPath</th></tr></thead><tbody>
+<tr><td>Standard / ErGw1AZ</td><td>1 Gbps</td><td>4</td><td>Không</td></tr>
+<tr><td>HighPerformance / ErGw2AZ</td><td>2 Gbps</td><td>8</td><td>Không</td></tr>
+<tr><td>UltraPerformance / ErGw3AZ</td><td>10 Gbps</td><td>16</td><td>Có</td></tr>
+<tr><td>ErGwScale (1–40 scale unit)</td><td>1 Gbps mỗi scale unit</td><td>4 / 8 / 16 theo số unit</td><td>Có (tối thiểu 10 unit)</td></tr>
+</tbody></table></div>
+<ul>
+<li>Gateway type <code>ExpressRoute</code> trong <code>GatewaySubnet</code> (/27 trở lên; /26 khi cần 16 circuit). Không NSG, không UDR 0.0.0.0/0 trên GatewaySubnet; phải bật BGP route propagation.</li>
+<li>Ưu tiên SKU AZ (zone-redundant). Chuyển từ Standard/HighPerformance/UltraPerformance sang AZ bằng <strong>gateway migration</strong> (Azure tạo gateway thứ hai, giảm gián đoạn). Có thể dùng auto-assigned public IP.</li>
+<li>Gateway không hỗ trợ packet bị phân mảnh; MTU/packet tối đa khoảng 1.400 byte – cần fragmentation thì bật FastPath.</li>
+<li>Một VNet: tối đa 4 circuit từ cùng một peering location; VNet có ER gateway peer được tới 500 VNet.</li>
+<li>VNet-to-VNet qua ER mặc định <strong>tắt</strong>; dùng VNet peering thay thế.</li>
+</ul>
+<h3>Kết nối VNet tới circuit</h3>
+<ul>
+<li>Cùng subscription: tạo connection type ExpressRoute giữa gateway và circuit.</li>
+<li>Khác subscription/tenant: chủ circuit tạo <strong>authorization key</strong> → chủ VNet dùng resource ID circuit + key để tạo connection.</li>
+<li><strong>Connection weight</strong> (routing weight) để ưu tiên circuit khi VNet nối nhiều circuit cùng prefix.</li>
+</ul>
+<pre><code class="language-bash">az network vnet-gateway create -g rg-net -n ergw-hub --vnet vnet-hub \
+  --gateway-type ExpressRoute --sku ErGw2AZ --public-ip-addresses pip-ergw
+az network express-route auth create -g rg-er --circuit-name er-hcm -n auth-spokeSub
+az network vpn-connection create -g rg-net -n cn-er-hcm --vnet-gateway1 ergw-hub \
+  --express-route-circuit2 /subscriptions/&lt;sub&gt;/resourceGroups/rg-er/providers/Microsoft.Network/expressRouteCircuits/er-hcm \
+  --authorization-key "$ER_AUTH_KEY" --routing-weight 100</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Dự phòng, cross-region &amp; disaster recovery</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức resiliency</th><th scope="col">Thiết kế</th><th scope="col">Bảo vệ khỏi</th></tr></thead><tbody>
+<tr><td>Standard</td><td>Một circuit (2 link) tại một peering location</td><td>Lỗi một link/thiết bị; không chịu lỗi cả location</td></tr>
+<tr><td>High (ExpressRoute Metro)</td><td>Một circuit, hai link ở <strong>hai peering location trong cùng metro</strong></td><td>Lỗi một peering location trong metro; chi phí như circuit standard</td></tr>
+<tr><td>Maximum</td><td>Hai circuit ở hai peering location khác nhau (khác metro), cả hai nối VNet</td><td>Lỗi cả một peering location/metro – khuyến nghị cho workload critical</td></tr>
+</tbody></table></div>
+<ul>
+<li>Microsoft khuyến nghị tối thiểu High resiliency cho production; dùng <strong>active-active</strong> cả hai link (không để link secondary shutdown), BFD để failover nhanh.</li>
+<li>Gateway zone-redundant (ErGwxAZ / ErGwScale) để chịu lỗi zone phía Azure.</li>
+<li><strong>Cross-region</strong>: VNet ở region khác vẫn nối được circuit (cùng geopolitical với Standard; khác geopolitical cần Premium). DR đa region: mỗi region một gateway, nối với cả hai circuit ("bow-tie"), dùng connection weight / AS-path prepend để chọn đường chính và tránh định tuyến bất đối xứng.</li>
+<li><strong>VPN dự phòng</strong>: S2S VPN coexistence trên cùng GatewaySubnet; cùng prefix → ER được ưu tiên, VPN tự nhận khi ER mất.</li>
+<li>Bất đối xứng với Microsoft peering + Internet: dùng NAT IP riêng cho ER và đặt Local Preference trên router on-prem để ưu tiên ER.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">DC-HN ── ER circuit A (Singapore) ──┬── ergw SEA ── VNet SEA  (weight 100 cho A)
+                                     ╳
+DC-HCM ─ ER circuit B (Hong Kong) ──┴── ergw EA  ── VNet EA   (weight 100 cho B)
++ Global Reach A↔B cho DC-HN ↔ DC-HCM qua backbone Microsoft</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Global Reach, FastPath &amp; ExpressRoute Direct</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Làm gì</th><th scope="col">Điều kiện / giới hạn</th></tr></thead><tbody>
+<tr><td>Global Reach</td><td>Nối hai circuit để <strong>các site on-prem</strong> nói chuyện qua backbone Microsoft</td><td>Hai circuit ở hai peering location khác nhau; khác geopolitical cần Premium ở cả hai; không có trên Local; không transitive (A↔B, B↔C không cho A↔C); cần /29 cho kết nối; chỉ private peering; throughput bị giới hạn bởi circuit nhỏ hơn.</td></tr>
+<tr><td>FastPath</td><td>Traffic on-prem → VM <strong>bỏ qua gateway</strong> (gateway chỉ trao đổi route) → giảm độ trễ, tăng throughput</td><td>Gateway UltraPerformance / ErGw3AZ / ErGwScale ≥ 10 unit. Provider circuit: chỉ IPv4 tới hub VNet. Direct: thêm VNet peering (cùng region), UDR, private endpoint (limited GA). Không hỗ trợ ILB/PaaS ở spoke, Firewall ở spoke, DNS Resolver ở spoke.</td></tr>
+<tr><td>ExpressRoute Direct</td><td>Cặp port 10/100 Gbps (400 Gbps một số nơi) trực tiếp vào mạng Microsoft</td><td>Tạo nhiều circuit trên port (ví dụ 100G: 5/10/40/100 Gbps), MACsec, cô lập vật lý cho ngành quy định, ingest dữ liệu lớn; tính phí port pair. Cần LOA để làm cross-connect.</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">az network express-route peering connection create -g rg-er --circuit-name er-hcm \
+  --peering-name AzurePrivatePeering -n gr-hcm-hn \
+  --peer-circuit /subscriptions/&lt;sub&gt;/resourceGroups/rg-er/providers/Microsoft.Network/expressRouteCircuits/er-hn/peerings/AzurePrivatePeering \
+  --address-prefix 192.168.250.0/29
+az network vpn-connection update -g rg-net -n cn-er-hcm --express-route-gateway-bypass true  # FastPath</code></pre>
+<p><strong>So với AWS/GCP:</strong> circuit ~ Direct Connect connection/VIF; private peering ~ private VIF; Microsoft peering ~ public VIF; Global Reach ~ SiteLink; ExpressRoute Direct ~ Dedicated Connection / Dedicated Interconnect.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Route advertisement, mã hóa, BFD &amp; chẩn đoán</span></summary>
+<div class="body">
+<h3>Khuyến nghị quảng bá route</h3>
+<ul>
+<li>Tóm tắt (summarize) prefix on-prem; không vượt 4.000 (Standard) / 10.000 (Premium) – vượt giới hạn làm <strong>BGP session bị ngắt</strong>.</li>
+<li>Azure quảng bá address space VNet (tối đa khoảng 1.000 prefix); dùng <code>summarizedGatewayPrefixes</code> (advertised gateway prefixes) để gộp prefix spoke.</li>
+<li>Chọn đường: on-prem → Azure: AS-path prepend trên đường phụ; Azure → on-prem: longest prefix, rồi connection weight, rồi AS-path ngắn hơn.</li>
+<li>Quảng bá 0.0.0.0/0 từ on-prem = forced tunneling mọi VNet nối circuit.</li>
+<li>Không quảng bá cùng public prefix qua Microsoft peering và Internet mà không kiểm soát (gây bất đối xứng).</li>
+</ul>
+<h3>Mã hóa</h3>
+<ul>
+<li>ExpressRoute <strong>không mã hóa</strong> mặc định (đường riêng nhưng không encrypted).</li>
+<li><strong>MACsec</strong> (L2, chỉ ExpressRoute Direct): giữa router của bạn và router edge Microsoft; CAK/CKN lưu trong <strong>Key Vault</strong>, port truy cập qua managed identity; cipher GCM-AES-128/256 (XPN).</li>
+<li><strong>IPsec over ExpressRoute</strong> (L3, end-to-end): S2S VPN chạy trên private peering (VPN gateway dùng IP private) hoặc Virtual WAN VPN over ER; hoặc VPN qua Microsoft peering.</li>
+</ul>
+<h3>BFD</h3>
+<ul>
+<li>Phát hiện lỗi link trong khoảng dưới một giây thay vì chờ BGP hold timer (mặc định 180 s).</li>
+<li>Phía Microsoft đã bật BFD cho private/Microsoft peering mới; bạn chỉ cần bật trên CE/PE (ví dụ interval 300 ms × multiplier 3). Peering cũ có thể cần reset peering để kích hoạt.</li>
+</ul>
+<h3>Chẩn đoán</h3>
+<ol>
+<li>Circuit: <code>circuitProvisioningState = Enabled</code>, <code>serviceProviderProvisioningState = Provisioned</code>.</li>
+<li>Peering: VLAN ID, /30, ASN, MD5 khớp; xem <strong>ARP table</strong> (L2 lên chưa) và <strong>route table / route summary</strong> (BGP học prefix chưa).</li>
+<li>Metric <code>ArpAvailability</code>, <code>BgpAvailability</code>, bits in/out; ExpressRoute Insights; Connection monitor end-to-end.</li>
+<li>Reset peering khi BGP treo; kiểm tra số prefix vượt giới hạn.</li>
+</ol>
+<pre><code class="language-bash">az network express-route list-arp-tables -g rg-er -n er-hcm \
+  --peering-name AzurePrivatePeering --path primary -o table
+az network express-route list-route-tables-summary -g rg-er -n er-hcm \
+  --peering-name AzurePrivatePeering --path primary -o table</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Circuit ở Singapore cần nối VNet ở West Europe</td><td>Bật Premium add-on</td><td>Standard chỉ trong geopolitical region; Local chỉ region gần.</td></tr>
+<tr><td>Truyền nhiều TB từ DC tới region cùng metro, tối ưu chi phí egress</td><td>ExpressRoute Local (Unlimited)</td><td>Standard/Premium tính egress; Local đã gồm data transfer.</td></tr>
+<tr><td>Hai DC ở hai nước nối nhau qua mạng Microsoft, mỗi DC đã có circuit</td><td>Global Reach (Premium cả hai nếu khác geopolitical)</td><td>VNet peering không nối on-prem; Local không hỗ trợ Global Reach.</td></tr>
+<tr><td>Cần độ trễ thấp nhất on-prem → VM, gateway đang là nút cổ chai</td><td>FastPath với ErGw3AZ hoặc ErGwScale ≥ 10 unit</td><td>ErGw1AZ/2AZ không hỗ trợ FastPath.</td></tr>
+<tr><td>Yêu cầu mã hóa L2 trên link 100 Gbps</td><td>ExpressRoute Direct + MACsec (key trong Key Vault)</td><td>MACsec không có trên provider circuit; IPsec bị giới hạn throughput gateway.</td></tr>
+<tr><td>Phải mã hóa end-to-end trên circuit provider</td><td>IPsec VPN over private peering (VPN gateway IP private / Virtual WAN)</td><td>MACsec chỉ cho Direct.</td></tr>
+<tr><td>Chịu lỗi cả một peering location với chi phí thấp, cùng thành phố</td><td>ExpressRoute Metro (high resiliency)</td><td>Circuit standard chỉ một location.</td></tr>
+<tr><td>VNet ở subscription khác cần dùng circuit</td><td>Authorization key từ chủ circuit + connection</td><td>Không cần tạo circuit mới.</td></tr>
+<tr><td>BGP private peering bị ngắt sau khi on-prem thêm nhiều route</td><td>Vượt 4.000 prefix – tóm tắt route hoặc bật Premium</td><td>Tăng băng thông không đổi giới hạn route.</td></tr>
+<tr><td>Failover ER mất ~3 phút</td><td>Bật BFD trên router on-prem</td><td>Giảm BGP timer thủ công không được khuyến nghị bằng BFD.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-expressroute" class="exam-tips"><h3 id="exam-tips-expressroute">Tóm tắt</h3><div class="body">
+<ul>
+<li>4 mô hình: co-location, point-to-point, any-to-any, Direct. Circuit có 2 link, AS Microsoft 12076.</li>
+<li>Local (gần, Unlimited, không Global Reach) – Standard (geopolitical) – Premium (global, 10.000 route, tới 100 VNet).</li>
+<li>Private peering cho VNet; Microsoft peering cần IP public + route filter.</li>
+<li>Gateway: ErGw1AZ 1G/4 circuit, ErGw2AZ 2G/8, ErGw3AZ 10G/16 + FastPath, ErGwScale.</li>
+<li>Global Reach: on-prem ↔ on-prem, không transitive. Direct: 10/100G, MACsec. BFD cho failover nhanh. Resiliency: Standard / Metro / Maximum.</li>
+</ul>
+</div></aside>

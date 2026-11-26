@@ -1,0 +1,156 @@
+<details class="topic" data-track="Role, allow policy và đánh giá quyền">
+<summary><span class="t-title">Role, allow policy và đánh giá quyền</span></summary>
+<div class="body">
+<h3>Ba loại role</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ví dụ</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Basic (primitive)</td><td>Owner, Editor, Viewer</td><td>Gần như không bao giờ trong production — quá rộng (Editor sửa được hầu hết resource)</td></tr>
+<tr><td>Predefined</td><td><code>roles/storage.objectViewer</code>, <code>roles/cloudkms.cryptoKeyEncrypterDecrypter</code></td><td>Mặc định; Google duy trì permission khi dịch vụ thay đổi</td></tr>
+<tr><td>Custom</td><td>Tạo ở organization hoặc project</td><td>Predefined vẫn dư quyền; tự chịu trách nhiệm cập nhật permission. Custom role ở project chỉ dùng trong project đó; một số permission không hỗ trợ custom role</td></tr></tbody></table></div>
+<h3>Các loại policy và thứ tự đánh giá</h3>
+<div class="flow"><div class="node">1. Principal access boundary (PAB): principal có <em>đủ điều kiện</em> truy cập resource này? Không → chặn</div>
+<div class="arrow">↓</div>
+<div class="node">2. Deny policy: có rule deny permission cho principal (và denialCondition đúng)? → chặn</div>
+<div class="arrow">↓</div>
+<div class="node">3. Allow policy (hợp của resource và mọi cấp cha): có role chứa permission? → cho phép, ngược lại chặn</div></div>
+<ul><li>Allow policy: mỗi resource một allow policy; <strong>kế thừa xuống dưới và cộng dồn</strong> — không thể thu hồi ở cấp con quyền đã cấp ở cấp cha bằng allow policy.</li>
+<li>Ngoài IAM còn có các lớp độc lập: VPC Service Controls (ngữ cảnh/perimeter), Organization Policy (cấu hình được phép, không phải ai được làm gì).</li>
+<li>Unified Access Policies (UAP) là loại policy mới kết hợp allow/deny trong một policy, chỉ cho một số dịch vụ hỗ trợ.</li></ul>
+<h3>Phân quyền theo cấp và tách nhiệm vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Phạm vi khuyến nghị</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Organization Administrator</td><td>Organization, cấp cho group nhỏ</td><td>Quản lý IAM ở organization; không cần super admin hằng ngày</td></tr>
+<tr><td>Security Admin (<code>roles/iam.securityAdmin</code>)</td><td>Organization/folder</td><td>Xem và đặt mọi IAM policy → rất mạnh</td></tr>
+<tr><td>Security Reviewer (<code>roles/iam.securityReviewer</code>)</td><td>Organization</td><td>Chỉ đọc IAM policy — cho auditor</td></tr>
+<tr><td>Organization Policy Administrator</td><td>Chỉ ở organization</td><td>Tách khỏi người quản lý project</td></tr>
+<tr><td>Deny Admin (<code>roles/iam.denyAdmin</code>)</td><td>Organization</td><td>Quản lý deny policy</td></tr>
+<tr><td>Cloud KMS Admin vs CryptoKey Encrypter/Decrypter</td><td>Key project</td><td>Người quản lý key không dùng được key (separation of duties)</td></tr></tbody></table></div>
+<ul><li>Luôn cấp role cho <strong>group</strong>; thay đổi thành viên group thay vì sửa policy.</li>
+<li>Cấp ở cấp thấp nhất đáp ứng nhu cầu: resource &gt; project &gt; folder &gt; organization.</li></ul>
+<h3>IAM vs ACL (Cloud Storage)</h3>
+<ul><li>Fine-grained ACL: quyền theo từng object — khó quản lý, dễ lộ public.</li>
+<li><strong>Uniform bucket-level access</strong>: tắt ACL, chỉ dùng IAM (có thể kèm IAM Conditions); sau 90 ngày bật thì không quay lại ACL được. Enforce bằng <code>storage.uniformBucketLevelAccess</code>.</li>
+<li>Public access prevention chặn cấp cho <code>allUsers</code>/<code>allAuthenticatedUsers</code>.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="IAM Conditions, deny policy và principal access boundary">
+<summary><span class="t-title">IAM Conditions, deny policy và principal access boundary</span></summary>
+<div class="body">
+<h3>IAM Conditions (CEL trong allow policy)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Ví dụ dùng</th></tr></thead><tbody>
+<tr><td><code>request.time</code></td><td>Quyền hết hạn sau một thời điểm (truy cập tạm cho nhà thầu)</td></tr>
+<tr><td><code>resource.name</code>, <code>resource.type</code>, <code>resource.service</code></td><td>Chỉ cho bucket/object có tiền tố nhất định, chỉ loại resource nhất định</td></tr>
+<tr><td><code>resource.matchTag()</code> / tag</td><td>Quyền theo tag <code>env=prod</code> (ABAC)</td></tr>
+<tr><td>Access level (<code>request.auth.access_levels</code>)</td><td>Với IAP: chỉ cho truy cập từ thiết bị/IP đạt access level</td></tr>
+<tr><td><code>destination.ip</code>, <code>destination.port</code></td><td>IAP TCP forwarding chỉ tới VM/port cụ thể</td></tr>
+<tr><td><code>api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', [])</code></td><td>Cho phép người khác cấp role nhưng chỉ trong danh sách role được phép</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud projects add-iam-policy-binding prod-123 \
+  --member=group:contractors@example.com --role=roles/storage.objectViewer \
+  --condition='title=temp-reports,expression=request.time &lt; timestamp("2026-12-31T00:00:00Z") &amp;&amp; resource.name.startsWith("projects/_/buckets/reports")'</code></pre>
+<h3>Deny policy</h3>
+<ul><li>Gắn ở organization, folder hoặc project; kế thừa xuống; được kiểm tra <strong>trước</strong> allow → chặn được dù ai cấp Owner ở dưới.</li>
+<li>Permission viết dạng <code>SERVICE_FQDN/RESOURCE.ACTION</code> (ví dụ <code>iam.googleapis.com/roles.delete</code>), hỗ trợ nhóm wildcard như <code>RESOURCE.*</code>; chỉ một tập permission được phép deny.</li>
+<li><code>exceptionPrincipals</code> loại trừ principal (ví dụ group break-glass); <code>exceptionPermissions</code> loại trừ permission trong nhóm.</li>
+<li><code>denialCondition</code> chỉ dùng hàm về tag của resource; nếu không đánh giá được → vẫn deny.</li>
+<li>Tối đa 500 deny policy mỗi resource; quản lý qua IAM v2 API.</li></ul>
+<pre><code class="language-json">{
+  "displayName": "Chặn tạo SA key và xóa custom role ở prod",
+  "rules": [{
+    "denyRule": {
+      "deniedPrincipals": ["principalSet://goog/public:all"],
+      "exceptionPrincipals": ["principalSet://goog/group/platform-breakglass@example.com"],
+      "deniedPermissions": [
+        "iam.googleapis.com/serviceAccountKeys.create",
+        "iam.googleapis.com/roles.delete"
+      ],
+      "denialCondition": {
+        "title": "Chỉ resource gắn tag env=prod",
+        "expression": "resource.matchTag('123456789012/env', 'prod')"
+      }
+    }
+  }]
+}</code></pre>
+<pre><code class="language-bash">gcloud iam policies create deny-prod-keys --kind=denypolicies \
+  --attachment-point=cloudresourcemanager.googleapis.com/organizations/123456789012 \
+  --policy-file=deny.json</code></pre>
+<h3>Principal access boundary (PAB)</h3>
+<ul><li>Gắn vào <strong>tập principal</strong> (workforce pool, workload pool, Workspace domain, hoặc các principal thuộc project/folder/organization) qua policy binding — không gắn vào resource.</li>
+<li>Xác định resource nào principal <em>được phép đủ điều kiện</em> truy cập; không cấp quyền. Ví dụ: identity của organization A không thể dùng quyền được cấp nhầm trên resource của organization khác.</li>
+<li>Fail closed khi lỗi đánh giá; nhiều PAB thì phạm vi là hợp của các policy.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cần</th><th scope="col">Công cụ</th></tr></thead><tbody>
+<tr><td>Cấp quyền có điều kiện thời gian/tag/tiền tố</td><td>Allow policy + IAM Conditions</td></tr>
+<tr><td>Chặn permission bất kể role nào được cấp ở dưới</td><td>Deny policy</td></tr>
+<tr><td>Giới hạn principal chỉ hoạt động trong tập resource nhất định (chống exfiltration qua identity)</td><td>Principal access boundary</td></tr>
+<tr><td>Chặn cấu hình (ví dụ external IP, location)</td><td>Organization Policy, không phải IAM</td></tr></tbody></table></div>
+<p>So với AWS: deny policy ≈ explicit Deny trong SCP; PAB gần với ý tưởng data perimeter theo identity; IAM Conditions ≈ Condition block trong IAM policy.</p>
+</div>
+</details>
+<details class="topic" data-track="Access Context Manager và Policy Intelligence">
+<summary><span class="t-title">Access Context Manager và Policy Intelligence</span></summary>
+<div class="body">
+<h3>Access Context Manager</h3>
+<ul><li><strong>Access policy</strong>: container ở cấp organization (có thể tạo scoped policy cho folder/project để ủy quyền quản lý).</li>
+<li><strong>Access level</strong>: điều kiện ngữ cảnh của request. Basic: dải IP, vùng địa lý, device policy (mã hóa ổ đĩa, OS, thiết bị công ty — cần endpoint verification), kết hợp AND/OR, phụ thuộc access level khác. Custom: biểu thức CEL.</li>
+<li>Được dùng bởi: VPC Service Controls (ingress), IAP (IAM condition theo access level), context-aware access của Chrome Enterprise Premium/Workspace.</li></ul>
+<pre><code class="language-yaml"># corp-network.yaml — basic access level: IP công ty VÀ thiết bị được quản lý
+- ipSubnetworks:
+    - 203.0.113.0/24
+  devicePolicy:
+    requireCorpOwned: true
+    requireScreenlock: true</code></pre>
+<pre><code class="language-bash">gcloud access-context-manager levels create corp_network \
+  --policy=POLICY_ID --title="Corp network" --basic-level-spec=corp-network.yaml</code></pre>
+<h3>Policy Intelligence</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời câu hỏi</th></tr></thead><tbody>
+<tr><td>IAM Recommender (role recommendations)</td><td>Principal dùng permission nào trong thời gian quan sát → đề xuất gỡ hoặc thay role nhỏ hơn</td></tr>
+<tr><td>Policy Analyzer</td><td>Ai có quyền gì trên resource nào (kể cả qua group, kế thừa) — phục vụ audit</td></tr>
+<tr><td>Policy Troubleshooter</td><td>Vì sao principal X được/không được làm Y trên resource Z</td></tr>
+<tr><td>Policy Simulator</td><td>Nếu thay đổi allow policy / org policy thì truy cập nào bị ảnh hưởng (dựa trên log truy cập)</td></tr>
+<tr><td>Activity Analyzer</td><td>SA/key được dùng lần cuối khi nào</td></tr>
+<tr><td>Lateral movement / service account insights</td><td>Chuỗi impersonation giữa project, SA không dùng</td></tr></tbody></table></div>
+<p>Quy trình least privilege: cấp role predefined hợp lý → sau một thời gian dùng Recommender đề xuất thu hẹp → Policy Simulator kiểm tra trước khi áp dụng → Policy Analyzer định kỳ cho audit.</p>
+</div>
+</details>
+<details class="topic" data-track="Privileged Access Manager">
+<summary><span class="t-title">Privileged Access Manager</span></summary>
+<div class="body">
+<h3>Just-in-time access</h3>
+<div class="flow flow-h"><span class="node">Entitlement (ai được xin, role nào, thời lượng tối đa, cần justification, approver)</span><span class="arrow">→</span><span class="node">Requester xin grant</span><span class="arrow">→</span><span class="node">Approver duyệt (tùy chọn)</span><span class="arrow">→</span><span class="node">Role binding có điều kiện thời gian</span><span class="arrow">→</span><span class="node">Tự thu hồi khi hết hạn</span></div>
+<ul><li>Áp dụng ở organization, folder, project; IAM Conditions có thể thu hẹp thêm resource.</li>
+<li>Bên dưới, PAM thêm/gỡ binding trong allow policy bằng điều kiện thời gian → không sửa tay các binding này (Terraform dùng resource non-authoritative).</li>
+<li>Requester có thể là user, group, identity federated; approver là user/group. Phê duyệt nhiều cấp/nhiều người và tùy chỉnh phạm vi grant là tính năng cần SCC Premium/Enterprise (đang Preview).</li>
+<li>Audit: tạo entitlement, xin, duyệt, cấp, thu hồi đều ghi vào Cloud Audit Logs; thông báo qua email, Pub/Sub qua log sink.</li></ul>
+<h3>Use case</h3>
+<ul><li>Thay quyền thường trực bị Recommender đánh dấu dư thừa bằng quyền theo yêu cầu.</li>
+<li>Break-glass: entitlement không cần phê duyệt nhưng có justification và thời lượng ngắn, alert khi được dùng.</li>
+<li>Truy cập dữ liệu khách hàng/production cần người thứ hai phê duyệt (giảm insider threat).</li>
+<li>Nhà thầu có quyền có thời hạn.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách cấp quyền tạm</th><th scope="col">Khi nào</th></tr></thead><tbody>
+<tr><td>PAM entitlement</td><td>Lặp lại, cần quy trình xin/duyệt và audit chuẩn</td></tr>
+<tr><td>IAM Condition với request.time</td><td>Một lần, thời hạn biết trước, không cần duyệt</td></tr>
+<tr><td>Impersonation SA</td><td>Thao tác tự động hóa dưới quyền SA, kết hợp PAM để cấp Token Creator tạm</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Owner ở project không được phép xóa log bucket/sink dù có role</td><td>Deny policy ở folder/organization cho permission liên quan, exception cho group bảo mật</td><td>Allow policy ở cấp con không thể "trừ" quyền; custom role không chặn được Owner.</td></tr>
+<tr><td>Nhà thầu cần xem dữ liệu một bucket trong 30 ngày</td><td>Role binding với IAM Condition request.time</td><td>Nhắc nhở thủ công gỡ quyền dễ quên.</td></tr>
+<tr><td>Kỹ sư on-call thỉnh thoảng cần quyền admin production, cần phê duyệt và audit</td><td>Privileged Access Manager entitlement có approver, thời lượng tối đa ngắn</td><td>Cấp quyền thường trực rồi theo dõi log không phải least privilege.</td></tr>
+<tr><td>Auditor cần biết ai có quyền đọc dataset nhạy cảm, kể cả qua group lồng nhau và kế thừa</td><td>Policy Analyzer</td><td>Policy Troubleshooter chỉ trả lời cho một principal cụ thể.</td></tr>
+<tr><td>Developer hỏi vì sao bị PERMISSION_DENIED</td><td>Policy Troubleshooter</td><td>Kiểm cả allow, deny, PAB, không cần đọc tay mọi policy.</td></tr>
+<tr><td>Thu hẹp quyền dư của các SA chạy lâu năm</td><td>IAM Recommender + Policy Simulator trước khi áp dụng</td><td>Gỡ đại role có thể làm gãy ứng dụng.</td></tr>
+<tr><td>Chỉ cho truy cập ứng dụng nội bộ (sau IAP) từ thiết bị công ty</td><td>Access level với device policy trong Access Context Manager, gắn qua IAM condition của IAP</td><td>Firewall theo IP không kiểm tra được trạng thái thiết bị.</td></tr>
+<tr><td>Cho team platform cấp role cho người khác nhưng chỉ trong danh sách role an toàn</td><td>IAM Condition dùng modifiedGrantsByRole trên role quản trị IAM</td><td>Cấp Security Admin cho team = cấp được mọi role.</td></tr>
+<tr><td>Đảm bảo identity của tổ chức không dùng được quyền trên resource ngoài tổ chức</td><td>Principal access boundary policy ở organization</td><td>Domain restricted sharing chỉ chặn chiều ngược lại (identity ngoài vào resource của mình).</td></tr>
+<tr><td>Bucket đang dùng ACL rời rạc, khó audit ai đọc được object</td><td>Bật uniform bucket-level access, quản lý bằng IAM</td><td>Sau 90 ngày không thể tắt lại; kiểm tra ứng dụng phụ thuộc ACL trước.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iam-authorization" class="exam-tips"><h3 id="exam-tips-iam-authorization">Tóm tắt</h3><div class="body">
+<ul><li>Thứ tự: PAB → deny → allow. Allow kế thừa và cộng dồn; muốn "trừ" quyền dùng deny policy.</li>
+<li>Tránh basic role; dùng predefined, custom khi cần; cấp cho group, ở phạm vi thấp nhất.</li>
+<li>IAM Conditions: request.time, resource.name/type, tag, access level (IAP), destination ip/port, modifiedGrantsByRole.</li>
+<li>Deny policy: permission dạng service/resource.action, exceptionPrincipals, denialCondition theo tag.</li>
+<li>Access Context Manager: access level (IP, region, device) dùng cho VPC SC, IAP.</li>
+<li>Policy Intelligence: Recommender, Analyzer (ai có quyền gì), Troubleshooter (vì sao), Simulator (nếu thay đổi).</li>
+<li>PAM: entitlement → grant tạm có approver, justification, tự thu hồi, có audit.</li></ul>
+</div></aside>

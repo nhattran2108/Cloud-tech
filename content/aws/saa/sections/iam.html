@@ -1,0 +1,171 @@
+<details class="topic" data-track="AWS Global Infrastructure fundamentals">
+<summary><span class="t-title">AWS Global Infrastructure fundamentals</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS tổ chức hạ tầng toàn cầu thành các Region, Availability Zone và Edge Location.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Region</td><td>Khu vực địa lý đặt hạ tầng AWS, ví dụ Singapore.</td></tr>
+<tr><td>Availability Zone (AZ)</td><td>Một hoặc nhiều data center có hạ tầng độc lập trong Region.</td></tr>
+<tr><td>Edge Location</td><td>Đưa nội dung và dịch vụ đến gần người dùng.</td></tr></tbody></table></div>
+<p>Các AZ trong cùng Region được kết nối bằng mạng có độ trễ thấp. EC2, EBS và Subnet thuộc một AZ cụ thể.</p>
+<h3>Multi-AZ vs Multi-Region</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Multi-AZ</th><th scope="col">Multi-Region</th></tr></thead><tbody><tr><td>Triển khai</td><td>Nhiều AZ cùng Region</td><td>Nhiều Region</td></tr>
+<tr><td>Mục đích</td><td>High Availability</td><td>Disaster Recovery, giảm độ trễ toàn cầu</td></tr>
+<tr><td>Chịu lỗi</td><td>Sự cố AZ</td><td>Sự cố Region</td></tr>
+<tr><td>Chi phí</td><td>Thường thấp hơn</td><td>Thường cao hơn</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Multi-AZ
+User → Load Balancer
+        ├── EC2 (AZ A)
+        └── EC2 (AZ B)</code></pre>
+<pre class="flow-diagram"><code class="language-text">Multi-Region
+User → Route 53
+        ├── Region Singapore
+        └── Region Tokyo</code></pre>
+<p>Multi-Region cần có cơ chế đồng bộ dữ liệu phù hợp.</p>
+<h3>Lựa chọn Region</h3>
+<p>Dựa trên 4 yếu tố: vị trí người dùng, yêu cầu lưu trữ dữ liệu, dịch vụ được hỗ trợ và chi phí.</p>
+<p>AZ ID: Dùng để xác định cùng một AZ vật lý giữa các AWS Account, vì tên AZ có thể ánh xạ khác nhau.</p>
+</div>
+</details>
+<details class="topic" data-track="IAM identities: Root, Users &amp; Groups">
+<summary><span class="t-title">IAM identities: Root, Users &amp; Groups</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>IAM (Identity and Access Management) quản lý danh tính và quyền truy cập tài nguyên AWS.</p>
+<pre class="flow-diagram"><code class="language-text">Authentication → Bạn là ai?
+Authorization  → Bạn được làm gì?</code></pre>
+<p>IAM có phạm vi Global, không cần tạo lại User ở mỗi Region.</p>
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>AWS Account</td><td>Đơn vị chứa, cô lập tài nguyên và quản lý chi phí.</td></tr>
+<tr><td>Root User</td><td>Danh tính gốc của AWS Account, có quyền rất rộng.</td></tr>
+<tr><td>IAM User</td><td>Danh tính dài hạn, có thể sử dụng Password hoặc Access Key.</td></tr>
+<tr><td>IAM Group</td><td>Nhóm IAM User để cấp quyền chung.</td></tr>
+<tr><td>IAM Role</td><td>Danh tính được sử dụng để nhận quyền truy cập tạm thời.</td></tr>
+<tr><td>IAM Policy</td><td>Tài liệu quy định quyền truy cập.</td></tr></tbody></table></div>
+<h3>IAM Group</h3>
+<pre class="flow-diagram"><code class="language-text">Group Developers
+├── Policy: EC2 ReadOnly
+├── User An
+└── User Bình</code></pre>
+<p>Một User có thể thuộc nhiều Group. Group không chứa Group khác hoặc IAM Role.</p>
+<h3>Quản lý danh tính</h3>
+<ul><li>Root User: Bật MFA, không tạo Access Key, chỉ dùng cho tác vụ cần quyền root. Vẫn có thể bị giới hạn bởi SCP trong member account hoặc S3 Object Lock Compliance.</li>
+<li>IAM User: Password để đăng nhập Console; Access Key để gọi AWS API.</li>
+<li>Nhân viên: Ưu tiên IAM Identity Center hoặc Federation để nhận quyền tạm thời thay vì sử dụng Access Key dài hạn.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="IAM policies, Roles &amp; permission model">
+<summary><span class="t-title">IAM policies, Roles &amp; permission model</span></summary>
+<div class="body">
+<h3>IAM Policy</h3>
+<p>Policy là tài liệu JSON quy định ai được phép thực hiện hành động nào trên tài nguyên AWS.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Version</td><td>Phiên bản ngôn ngữ Policy (2012-10-17).</td></tr>
+<tr><td>Effect</td><td>Allow hoặc Deny.</td></tr>
+<tr><td>Action</td><td>Hành động, ví dụ s3:GetObject.</td></tr>
+<tr><td>Resource</td><td>ARN của tài nguyên.</td></tr>
+<tr><td>Condition</td><td>Điều kiện như MFA, IP, Tag.</td></tr>
+<tr><td>Principal</td><td>Danh tính được cấp quyền, dùng trong Resource Policy hoặc Trust Policy.</td></tr></tbody></table></div>
+<h3>Các loại Policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Identity-based Policy</td><td>Gắn vào User, Group, Role; quy định danh tính được làm gì.</td></tr>
+<tr><td>Resource-based Policy</td><td>Gắn vào tài nguyên; quy định ai được truy cập tài nguyên.</td></tr>
+<tr><td>Trust Policy</td><td>Quy định ai được Assume Role.</td></tr>
+<tr><td>Permission Policy</td><td>Quy định Role được làm gì.</td></tr></tbody></table></div>
+<p>Identity Policy: Bob được truy cập S3 nào?</p>
+<p>Resource Policy: S3 cho phép ai truy cập?</p>
+<p>Trust Policy: Ai được sử dụng Role?</p>
+<p>Truy cập cross-account trực tiếp thường cần Allow từ cả hai phía. Có quyền đọc S3 không đồng nghĩa với có quyền giải mã object SSE-KMS.</p>
+<h3>Permission Model</h3>
+<pre class="flow-diagram"><code class="language-text">Request
+├── Có Explicit Deny → Denied
+├── Có Allow hợp lệ  → Allowed
+└── Không có Allow   → Denied</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>SCP</td><td>Giới hạn quyền tối đa trong member account.</td></tr>
+<tr><td>Permissions Boundary</td><td>Giới hạn quyền tối đa mà Identity Policy có thể cấp cho User/Role.</td></tr>
+<tr><td>Session Policy</td><td>Giới hạn quyền trong một phiên truy cập tạm thời.</td></tr></tbody></table></div>
+<p>Các cơ chế trên không tự cấp quyền.</p>
+<p>Explicit Deny luôn thắng Allow. Áp dụng Least Privilege để chỉ cấp quyền thực sự cần thiết.</p>
+<h3>Inline Policy vs Managed Policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Inline Policy</th><th scope="col">Managed Policy</th></tr></thead><tbody><tr><td>Bản chất</td><td>Gắn trực tiếp vào một danh tính</td><td>Tồn tại độc lập</td></tr>
+<tr><td>Tái sử dụng</td><td>Không</td><td>Có</td></tr>
+<tr><td>Khi xóa danh tính</td><td>Xóa theo</td><td>Vẫn tồn tại</td></tr>
+<tr><td>Quản lý</td><td>Riêng biệt</td><td>Tập trung</td></tr></tbody></table></div>
+<p>Managed Policy gồm hai loại: AWS Managed Policy do AWS quản lý và Customer Managed Policy do khách hàng quản lý.</p>
+<h3>IAM Role &amp; AWS STS</h3>
+<p>IAM Role cho phép người dùng, ứng dụng hoặc AWS Service nhận quyền mà không cần lưu Access Key dài hạn.</p>
+<div class="flow"><div class="node">User / Application / AWS Service</div>
+<div class="arrow">↓</div>
+<div class="node">Assume Role (Trust Policy)</div>
+<div class="arrow">↓</div>
+<div class="node">STS cấp Temporary Credentials</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Resource (Permission Policy)</div></div>
+<p>Temporary Credentials gồm Access Key ID, Secret Access Key và Session Token.</p>
+<h3>IAM Roles cho các AWS Service</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>EC2 Instance Role</td><td>Ứng dụng trên EC2 gọi AWS API thông qua Instance Profile.</td></tr>
+<tr><td>ECS Task Role</td><td>Ứng dụng trong Container gọi AWS API.</td></tr>
+<tr><td>ECS Task Execution Role</td><td>ECS pull image từ ECR và gửi log lên CloudWatch.</td></tr>
+<tr><td>Lambda Execution Role</td><td>Lambda gọi AWS API và ghi log.</td></tr>
+<tr><td>EKS Pod Identity Role</td><td>Pod nhận quyền thông qua Service Account và Pod Identity Agent.</td></tr>
+<tr><td>IRSA Role</td><td>Pod nhận quyền thông qua OIDC Provider và STS.</td></tr>
+<tr><td>Step Functions Execution Role</td><td>Workflow gọi Lambda, ECS, DynamoDB...</td></tr>
+<tr><td>CloudFormation Service Role</td><td>CloudFormation quản lý tài nguyên của Stack.</td></tr>
+<tr><td>Cross-Account Role</td><td>Cho phép danh tính từ Account khác Assume Role.</td></tr>
+<tr><td>Service-Linked Role</td><td>Cho phép AWS Service quản lý tài nguyên thay bạn.</td></tr></tbody></table></div>
+<h3>Service-Linked Role (SLR)</h3>
+<p>Role dành riêng cho AWS Service, được AWS định nghĩa sẵn quyền.</p>
+<div class="flow"><div class="node">Auto Scaling</div>
+<div class="arrow">↓ Service-Linked Role</div>
+<div class="node">EC2</div>
+<div class="arrow">↓ Instance Role</div>
+<div class="node">S3</div></div>
+<p>Service-Linked Role cấp quyền cho Auto Scaling quản lý EC2; Instance Role cấp quyền cho ứng dụng bên trong EC2.</p>
+<p>Nhiều dịch vụ tự tạo SLR khi cần thông qua quyền iam:CreateServiceLinkedRole.</p>
+<h3>IAM Roles Anywhere</h3>
+<p>Cho phép ứng dụng bên ngoài AWS sử dụng IAM Role để nhận Temporary Credentials.</p>
+<div class="flow"><div class="node">On-premises / Other Cloud</div>
+<div class="arrow">↓ X.509 Certificate</div>
+<div class="node">IAM Roles Anywhere</div>
+<div class="arrow">↓ Temporary Credentials</div>
+<div class="node">AWS Resource</div></div>
+<p>Cần Certificate từ CA được tin cậy, Trust Anchor, Profile và IAM Role phù hợp.</p>
+<p>Ví dụ: Server On-premises upload backup lên S3 mà không lưu Access Key dài hạn.</p>
+</div>
+</details>
+<details class="topic" data-track="IAM credentials, authentication &amp; security tools">
+<summary><span class="t-title">IAM credentials, authentication &amp; security tools</span></summary>
+<div class="body">
+<h3>Các cách truy cập AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>AWS Console</td><td>Quản lý AWS qua giao diện web.</td></tr>
+<tr><td>AWS CLI</td><td>Quản lý AWS bằng câu lệnh.</td></tr>
+<tr><td>AWS SDK</td><td>Gọi AWS API từ code.</td></tr>
+<tr><td>AWS CloudShell</td><td>Terminal có sẵn CLI, sử dụng quyền của phiên Console hiện tại.</td></tr></tbody></table></div>
+<h3>Long-term vs Temporary Credentials</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Long-term</th><th scope="col">Temporary</th></tr></thead><tbody><tr><td>Nguồn phổ biến</td><td>IAM User</td><td>Role, STS, Federation</td></tr>
+<tr><td>Access Key ID</td><td>Có</td><td>Có</td></tr>
+<tr><td>Secret Access Key</td><td>Có</td><td>Có</td></tr>
+<tr><td>Session Token</td><td>Không</td><td>Có</td></tr>
+<tr><td>Tự hết hạn</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<p>Ưu tiên Temporary Credentials. Không hard-code hoặc commit Credentials lên Git.</p>
+<h3>AWS CLI Profile</h3>
+<p>Quản lý cấu hình CLI cho nhiều Account hoặc Role.</p>
+<ul><li>aws configure: Cấu hình Access Key và Region.</li>
+<li>aws configure sso: Cấu hình IAM Identity Center.</li>
+<li>~/.aws/credentials: Lưu Access Key nếu cấu hình key dài hạn.</li>
+<li>~/.aws/config: Lưu cấu hình Profile, Region...</li></ul>
+<h3>Công cụ bảo mật</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>MFA</td><td>Yêu cầu thêm yếu tố xác thực ngoài Password.</td></tr>
+<tr><td>Password Policy</td><td>Kiểm soát độ dài, độ phức tạp và thời hạn Password của IAM User.</td></tr>
+<tr><td>Credentials Report</td><td>Kiểm tra trạng thái Password, Access Key và MFA của User toàn Account.</td></tr>
+<tr><td>Access Advisor</td><td>Kiểm tra thời điểm sử dụng quyền truy cập dịch vụ.</td></tr>
+<tr><td>IAM Access Analyzer</td><td>Phát hiện truy cập ngoài ý muốn, quyền không sử dụng và phân tích Policy.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Credentials Report → Credential có vấn đề gì?
+Access Advisor     → Quyền được sử dụng khi nào?
+Access Analyzer    → Quyền truy cập có rủi ro gì?</code></pre>
+<p>Không nên xóa quyền chỉ vì chưa được sử dụng gần đây; một số tác vụ chỉ chạy định kỳ hoặc khi xảy ra DR.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iam" class="exam-tips"><h3 id="exam-tips-iam">Tóm tắt</h3><div class="body">
+<ul><li>Infrastructure: Region chứa nhiều AZ; Multi-AZ tăng HA, Multi-Region hỗ trợ DR.</li>
+<li>IAM Identities: User là danh tính dài hạn, Group gom quyền, Role cung cấp quyền thông qua credential tạm thời.</li>
+<li>IAM Policy: Trust Policy quy định ai được Assume Role; Permission Policy quy định được làm gì. Explicit Deny luôn thắng Allow.</li>
+<li>Security: Ưu tiên Temporary Credentials, MFA, Least Privilege và sử dụng công cụ phân tích quyền.</li></ul>
+</div></aside>

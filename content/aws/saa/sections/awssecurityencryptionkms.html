@@ -1,0 +1,375 @@
+<details class="topic" data-track="AWS encryption patterns &amp; KMS">
+<summary><span class="t-title">AWS encryption patterns &amp; KMS</span></summary>
+<div class="body">
+<h3>Các hình thức mã hóa</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Cách hoạt động</th></tr></thead><tbody><tr><td>Encryption in Transit</td><td>Mã hóa dữ liệu khi truyền qua mạng bằng TLS/HTTPS.</td></tr>
+<tr><td>Server-side Encryption</td><td>AWS Service mã hóa dữ liệu trước khi lưu trữ.</td></tr>
+<tr><td>Client-side Encryption</td><td>Ứng dụng tự mã hóa trước khi gửi dữ liệu lên AWS.</td></tr></tbody></table></div>
+<p>In Transit:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">HTTPS/TLS</span>
+<span class="arrow">→</span>
+<span class="node">AWS Service</span></div>
+<p>Server-side:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">AWS Service</span>
+<span class="arrow">→</span>
+<span class="node">Encrypt</span>
+<span class="arrow">→</span>
+<span class="node">Storage</span></div>
+<p>Client-side:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">Encrypt</span>
+<span class="arrow">→</span>
+<span class="node">AWS Storage</span></div>
+<p>Client-side Encryption phù hợp khi muốn dữ liệu luôn ở dạng mã hóa trước khi đến Storage Service.</p>
+<h3>AWS KMS (Key Management Service)</h3>
+<p>Dịch vụ quản lý Cryptographic Key, kiểm soát quyền sử dụng Key và theo dõi hoạt động sử dụng Key thông qua CloudTrail.</p>
+<p>KMS tích hợp với S3, EBS, RDS, DynamoDB, Secrets Manager và nhiều AWS Service khác.</p>
+<p>Symmetric Key: Sử dụng cùng một Key để mã hóa và giải mã. Đây là loại Key thường được AWS Service sử dụng.</p>
+<p>Asymmetric Key: Sử dụng Public Key và Private Key để mã hóa/giải mã hoặc ký/xác minh chữ ký số, tùy Key Usage.</p>
+<h3>Envelope Encryption</h3>
+<p>Thay vì dùng KMS Key trực tiếp mã hóa lượng lớn dữ liệu, ứng dụng sử dụng Data Key.</p>
+<div class="flow"><div class="node">KMS Key</div>
+<div class="arrow">↓ GenerateDataKey</div>
+<div class="node">Plaintext Data Key + Encrypted Data Key</div></div>
+<div class="flow flow-h"><span class="node">Plaintext Data Key</span>
+<span class="arrow">→</span>
+<span class="node">Encrypt Data</span></div>
+<p>Storage lưu:</p>
+<pre class="flow-diagram"><code class="language-text">├── Encrypted Data
+└── Encrypted Data Key</code></pre>
+<p>Khi đọc, gọi KMS để giải mã Encrypted Data Key, sau đó dùng Data Key giải mã dữ liệu.</p>
+<p>KMS hỗ trợ mã hóa trực tiếp tối đa 4 KB với Symmetric Key. Envelope Encryption phù hợp dữ liệu có kích thước lớn hơn.</p>
+<h3>Các loại KMS Key</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">AWS Owned Key</th><th scope="col">AWS Managed Key</th><th scope="col">Customer Managed Key</th></tr></thead><tbody><tr><td>Quản lý bởi</td><td>AWS</td><td>AWS</td><td>Customer</td></tr>
+<tr><td>Hiển thị trong KMS</td><td>Không</td><td>Có</td><td>Có</td></tr>
+<tr><td>Custom Key Policy</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Cross-account</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Phí duy trì Key</td><td>Không</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<p>Customer Managed Key phù hợp khi cần kiểm soát Key Policy, Cross-account Access, Rotation hoặc Key Lifecycle.</p>
+<p>AWS Managed Key thường có Alias dạng alias/aws/s3, alias/aws/ebs.</p>
+<h3>Key Policy &amp; Permissions</h3>
+<p>Key Policy kiểm soát đối tượng nào được quản lý hoặc sử dụng KMS Key.</p>
+<div class="flow"><div class="node">Application IAM Role</div>
+<div class="arrow">↓</div>
+<div class="node">KMS Permission Evaluation</div>
+<div class="arrow">↓</div>
+<div class="node">kms:Decrypt → Decrypt Data Key</div></div>
+<p>IAM Policy chỉ có hiệu lực khi Key Policy cho phép cơ chế cấp quyền tương ứng.</p>
+<p>Cross-account Access cần quyền phù hợp trong cả Key Policy của Account sở hữu Key và IAM Policy của Account gọi.</p>
+<p>Ví dụ: Có quyền s3:GetObject chưa chắc đọc được Object mã hóa SSE-KMS nếu thiếu kms:Decrypt.</p>
+<h3>KMS Key Rotation</h3>
+<p>Rotation thay đổi Key Material nhưng vẫn giữ nguyên Key ID và ARN.</p>
+<ul><li>AWS Managed Key: AWS tự động Rotate mỗi năm.</li>
+<li>Customer Managed Key: Hỗ trợ Automatic Rotation với chu kỳ 90–2.560 ngày đối với Key đủ điều kiện.</li>
+<li>Imported Key Material: Không hỗ trợ Automatic Rotation, nhưng một số Symmetric Key hỗ trợ On-demand Rotation.</li></ul>
+<pre class="flow-diagram"><code class="language-text">KMS Key
+├── Key Material V1 → Giải mã dữ liệu cũ
+├── Key Material V2 → Giải mã dữ liệu cũ
+└── Key Material V3 → Mã hóa dữ liệu mới</code></pre>
+<p>Rotation không tự mã hóa lại dữ liệu cũ. KMS giữ Key Material cũ để giải mã khi cần. </p>
+<p>AWS Key Management Service+2</p>
+<h3>Disable vs Delete Key</h3>
+<p>Disable: Tạm thời vô hiệu hóa Key, có thể Enable lại.</p>
+<p>Delete: Xóa Key vĩnh viễn sau thời gian chờ từ 7–30 ngày, mặc định 30 ngày.</p>
+<p>Xóa KMS Key có thể khiến dữ liệu được mã hóa bằng Key đó không thể khôi phục. </p>
+<p>AWS Key Management Service+1</p>
+<h3>Regional Key &amp; Multi-Region Key</h3>
+<p>KMS Key là Regional Resource.</p>
+<div class="flow"><div class="node">Encrypted Snapshot (Region A)</div>
+<div class="arrow">↓ Copy + Re-encrypt</div>
+<div class="node">Encrypted Snapshot (Region B)</div>
+<div class="arrow">↓</div>
+<div class="node">KMS Key B</div></div>
+<p>Multi-Region Key: Gồm Primary Key và Replica Keys tại nhiều Region, có cùng Key ID và Key Material, cho phép mã hóa tại Region A và giải mã tại Region B bằng Key tương ứng.</p>
+<p>Mỗi Replica vẫn có Key Policy, Alias và trạng thái quản lý riêng.</p>
+<h3>BYOK vs XKS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Key Material</th></tr></thead><tbody><tr><td>BYOK – Bring Your Own Key</td><td>Tạo bên ngoài rồi Import vào KMS.</td></tr>
+<tr><td>XKS – External Key Store</td><td>Key nằm bên ngoài AWS, KMS kết nối qua XKS Proxy.</td></tr></tbody></table></div>
+<p>XKS phù hợp yêu cầu Compliance bắt buộc giữ Key bên ngoài AWS, nhưng phụ thuộc vào kết nối và tính sẵn sàng của External Key Manager.</p>
+</div>
+</details>
+<details class="topic" data-track="SSM Parameter Store &amp; AWS Secrets Manager">
+<summary><span class="t-title">SSM Parameter Store &amp; AWS Secrets Manager</span></summary>
+<div class="body">
+<h3>SSM Parameter Store</h3>
+<p>Lưu trữ Configuration và Secret ngoài Source Code, hỗ trợ Version History, IAM Permission và tổ chức theo Path.</p>
+<pre class="flow-diagram"><code class="language-text">/my-app/
+├── dev/
+│   ├── db-host
+│   └── db-password
+└── prod/
+    ├── db-host
+    └── db-password</code></pre>
+<p>Các loại Parameter gồm String, StringList và SecureString. SecureString sử dụng KMS để mã hóa dữ liệu.</p>
+<p>Ứng dụng có thể gọi GetParameter hoặc GetParametersByPath để lấy Configuration.</p>
+<h3>Standard vs Advanced Parameters</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard</th><th scope="col">Advanced</th></tr></thead><tbody><tr><td>Số Parameters/Account/Region</td><td>10.000</td><td>100.000</td></tr>
+<tr><td>Kích thước tối đa</td><td>4 KB</td><td>8 KB</td></tr>
+<tr><td>Parameter Policies</td><td>Không</td><td>Có</td></tr>
+<tr><td>Phí lưu trữ</td><td>Miễn phí</td><td>Có phí</td></tr></tbody></table></div>
+<p>Advanced Parameters hỗ trợ:</p>
+<ul><li>Expiration: Tự động xóa Parameter khi hết hạn.</li>
+<li>ExpirationNotification: Cảnh báo trước khi hết hạn.</li>
+<li>NoChangeNotification: Cảnh báo khi Parameter không thay đổi trong thời gian quy định.</li></ul>
+<p>Parameter Store không có cơ chế tự động Rotate Database Password tích hợp sẵn như Secrets Manager.</p>
+<h3>AWS Secrets Manager</h3>
+<p>Dịch vụ chuyên quản lý Password, Database Credentials và API Secrets, sử dụng KMS để mã hóa.</p>
+<p>Điểm mạnh là Automatic Secret Rotation, hỗ trợ tích hợp với các Database như RDS và Aurora.</p>
+<div class="flow"><div class="node">Secrets Manager → Rotation</div>
+<div class="arrow">↓</div>
+<div class="node">Tạo Password mới</div>
+<div class="arrow">↓</div>
+<div class="node">Update Database</div>
+<div class="arrow">↓</div>
+<div class="node">Update Secret</div></div>
+<p>Rotation có thể sử dụng Lambda hoặc cơ chế Managed Rotation tùy loại Secret.</p>
+<p>Multi-Region Secrets: Sao chép Secret sang Region khác, phục vụ Multi-Region Application và Disaster Recovery. Replica có thể được chuyển thành Secret độc lập.</p>
+<h3>Parameter Store vs Secrets Manager</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Parameter Store</th><th scope="col">Secrets Manager</th></tr></thead><tbody><tr><td>Mục đích</td><td>Configuration, Simple Secret</td><td>Quản lý Secret</td></tr>
+<tr><td>KMS Encryption</td><td>SecureString</td><td>Có</td></tr>
+<tr><td>Automatic Rotation</td><td>Không tích hợp sẵn</td><td>Có</td></tr>
+<tr><td>Cross-Region Replication</td><td>Không tích hợp sẵn</td><td>Có</td></tr>
+<tr><td>Dùng khi</td><td>DB Host, Feature Flag, Log Level</td><td>DB Password, API Credentials</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Application Configuration → Parameter Store
+Secret cần tự động Rotate → Secrets Manager</code></pre>
+<p>Cả hai giúp tránh Hard-code Credentials trong ứng dụng.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Certificate Manager (ACM)">
+<summary><span class="t-title">AWS Certificate Manager (ACM)</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>ACM giúp cấp, quản lý và gia hạn TLS Certificate để bảo vệ kết nối HTTPS.</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">HTTPS</span>
+<span class="arrow">→</span>
+<span class="node">ALB (ACM Certificate)</span>
+<span class="arrow">→</span>
+<span class="node">Application</span></div>
+<p>ACM tích hợp với ALB, NLB, CloudFront và API Gateway.</p>
+<h3>Domain Validation</h3>
+<p>Trước khi cấp Public Certificate, ACM cần xác minh quyền sở hữu Domain.</p>
+<ul><li>DNS Validation: Thêm CNAME Record vào DNS, phù hợp tự động gia hạn.</li>
+<li>Email Validation: Xác minh thông qua Email.</li>
+<li>HTTP Validation: Được hỗ trợ trong một số tích hợp CloudFront.</li></ul>
+<h3>[Sắp ngừng hỗ trợ] ACM Email Validation</h3>
+<p>AWS sẽ loại bỏ dần Email Validation trong năm 2027, áp dụng cho cả cấp mới và gia hạn Public Certificate. Nên ưu tiên DNS Validation. </p>
+<p>AWS Certificate Manager</p>
+<h3>Certificate Renewal</h3>
+<p>ACM-issued Certificate: Hỗ trợ tự động gia hạn nếu đáp ứng điều kiện.</p>
+<p>Imported Certificate: Phải tự gia hạn tại CA bên ngoài rồi Import lại vào ACM.</p>
+<p>Có thể sử dụng EventBridge hoặc AWS Config để cảnh báo Certificate sắp hết hạn.</p>
+<p>Public Certificate thông thường không có phí riêng; Exportable Public Certificate có tính phí và có thể triển khai trên EC2, Container hoặc On-premises. </p>
+<p>AWS Certificate Manager</p>
+<h3>ACM Certificate Region</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Region của Certificate</th></tr></thead><tbody><tr><td>CloudFront</td><td>us-east-1</td></tr>
+<tr><td>Edge-Optimized API Gateway</td><td>us-east-1</td></tr>
+<tr><td>Regional API Gateway</td><td>Cùng Region với API</td></tr>
+<tr><td>Load Balancer</td><td>Cùng Region với Load Balancer</td></tr></tbody></table></div>
+<p>Phân biệt: ACM quản lý Certificate cho TLS/HTTPS; KMS quản lý Cryptographic Key.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS CloudHSM">
+<summary><span class="t-title">AWS CloudHSM</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS CloudHSM cung cấp Dedicated Hardware Security Module (HSM) để lưu trữ Key và thực hiện các phép mật mã.</p>
+<p>AWS quản lý phần cứng; người dùng quản lý Key, HSM User, Permissions và Cluster Capacity.</p>
+<pre class="flow-diagram"><code class="language-text">Application → CloudHSM Client → CloudHSM Cluster
+                                  ├── HSM (AZ A)
+                                  └── HSM (AZ B)</code></pre>
+<p>Cần triển khai nhiều HSM qua các AZ để tăng High Availability.</p>
+<h3>KMS Custom Key Store</h3>
+<p>Cho phép AWS Service tiếp tục sử dụng KMS API nhưng Key Material được bảo vệ trong CloudHSM riêng.</p>
+<div class="flow"><div class="node">S3 / EBS / RDS</div>
+<div class="arrow">↓</div>
+<div class="node">KMS API</div>
+<div class="arrow">↓</div>
+<div class="node">Custom Key Store</div>
+<div class="arrow">↓</div>
+<div class="node">CloudHSM Cluster</div></div>
+<h3>KMS vs CloudHSM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">KMS</th><th scope="col">CloudHSM</th></tr></thead><tbody><tr><td>Hạ tầng</td><td>Managed, Multi-tenant</td><td>Dedicated HSM</td></tr>
+<tr><td>High Availability</td><td>AWS quản lý</td><td>Customer thiết kế</td></tr>
+<tr><td>AWS Integration</td><td>Trực tiếp</td><td>Thường qua Custom Key Store</td></tr>
+<tr><td>Vận hành</td><td>Đơn giản</td><td>Phức tạp hơn</td></tr>
+<tr><td>Dùng khi</td><td>Mã hóa thông thường</td><td>Compliance yêu cầu HSM riêng</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AWS WAF, Shield &amp; Firewall Manager">
+<summary><span class="t-title">AWS WAF, Shield &amp; Firewall Manager</span></summary>
+<div class="body">
+<h3>AWS WAF (Web Application Firewall)</h3>
+<p>Firewall ở Layer 7, giúp lọc HTTP/HTTPS Request trước khi đến ứng dụng.</p>
+<p>WAF hỗ trợ CloudFront, ALB, API Gateway REST API, AppSync và Cognito User Pool. Không gắn trực tiếp vào NLB vì NLB hoạt động ở Layer 4.</p>
+<pre class="flow-diagram"><code class="language-text">HTTP Request
+      ↓
+WAF Web ACL
+      ↓
+Evaluate Rules
+├── Allow → Application
+└── Block → Reject Request</code></pre>
+<h3>Web ACL &amp; Rules</h3>
+<p>Web ACL là tập hợp các Rule được sử dụng để kiểm tra Request.</p>
+<p>Các Rule phổ biến:</p>
+<ul><li>IP Set: Allow/Block theo IP hoặc CIDR.</li>
+<li>Geo Match: Lọc Request theo quốc gia.</li>
+<li>SQL Injection / XSS: Phát hiện HTTP Request có dấu hiệu tấn công.</li>
+<li>Rate-Based Rule: Giới hạn Request theo IP hoặc Aggregation Key.</li>
+<li>Size Constraint: Kiểm tra kích thước Request.</li>
+<li>Managed Rule Group: Bộ Rule được AWS hoặc nhà cung cấp quản lý sẵn.</li></ul>
+<p>Rule Group giúp tái sử dụng nhiều Rule trên các Web ACL.</p>
+<h3>Rate-Based Rule</h3>
+<p>Tự động giới hạn Request khi vượt ngưỡng được cấu hình.</p>
+<div class="flow"><div class="node">Một IP gửi quá nhiều Request</div>
+<div class="arrow">↓</div>
+<div class="node">WAF Rate-Based Rule</div>
+<div class="arrow">↓</div>
+<div class="node">Block tạm thời</div></div>
+<p>Evaluation Window hỗ trợ 1, 2, 5 hoặc 10 phút; mặc định 5 phút. Rate-based Rule không phải cơ chế Rate Limit tuyệt đối chính xác. </p>
+<p>AWS Documentation</p>
+<h3>Web ACL Scope</h3>
+<p>Regional: Sử dụng với ALB, API Gateway và các Regional Resource được hỗ trợ.</p>
+<p>CloudFront Scope: Sử dụng với CloudFront Distribution.</p>
+<h3>[Ngừng hỗ trợ] AWS WAF Classic</h3>
+<p>Đã kết thúc hỗ trợ từ 30/09/2025. Sử dụng AWS WAF phiên bản hiện tại (WAFv2). </p>
+<p>AWS Documentation</p>
+<h3>AWS Shield</h3>
+<p>Dịch vụ giảm thiểu DDoS Attack, đặc biệt ở Network và Transport Layer (Layer 3/4).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Shield Standard</th><th scope="col">Shield Advanced</th></tr></thead><tbody><tr><td>Kích hoạt</td><td>Mặc định</td><td>Đăng ký</td></tr>
+<tr><td>Chi phí</td><td>Miễn phí</td><td>Có phí</td></tr>
+<tr><td>DDoS Protection</td><td>Cơ bản</td><td>Nâng cao</td></tr>
+<tr><td>DDoS Response Team</td><td>Không</td><td>Có, theo điều kiện hỗ trợ</td></tr>
+<tr><td>DDoS Cost Protection</td><td>Không</td><td>Có, với chi phí đủ điều kiện</td></tr></tbody></table></div>
+<p>Shield Advanced phù hợp các ứng dụng quan trọng có nguy cơ DDoS cao.</p>
+<h3>AWS Firewall Manager</h3>
+<p>Quản lý và áp dụng Security Policy tập trung cho nhiều AWS Account trong Organizations.</p>
+<pre class="flow-diagram"><code class="language-text">Security Account
+      ↓
+Firewall Manager Policy
+      ↓
+Production OU
+├── Account A → WAF
+├── Account B → WAF
+└── Account C → WAF</code></pre>
+<p>Hỗ trợ quản lý WAF, Shield Advanced, Security Groups, Network Firewall và Route 53 Resolver DNS Firewall.</p>
+<p>Firewall Manager quản lý Policy; các Firewall hoặc Security Group mới trực tiếp lọc Traffic.</p>
+<pre class="flow-diagram"><code class="language-text">Kiến trúc bảo vệ ứng dụng
+User → CloudFront + WAF → ALB → ASG → EC2</code></pre>
+<pre class="flow-diagram"><code class="language-text">Shield → DDoS Protection
+Firewall Manager → Centralized Security Policy</code></pre>
+<p>Nếu cần cả Static IP và WAF:</p>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">Global Accelerator</span>
+<span class="arrow">→</span>
+<span class="node">ALB + WAF</span>
+<span class="arrow">→</span>
+<span class="node">Application</span></div>
+<p>WAF được gắn vào ALB, không gắn trực tiếp vào Global Accelerator.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon GuardDuty, Inspector &amp; Macie">
+<summary><span class="t-title">Amazon GuardDuty, Inspector &amp; Macie</span></summary>
+<div class="body">
+<h3>Amazon GuardDuty</h3>
+<p>Dịch vụ Threat Detection, sử dụng Machine Learning, Anomaly Detection và Threat Intelligence để phát hiện hành vi đáng ngờ.</p>
+<p>Nguồn dữ liệu chính gồm CloudTrail Management Events, VPC Flow Logs và DNS Logs.</p>
+<p>Ví dụ: API Call bất thường, kết nối đến Malicious IP, Cryptocurrency Mining hoặc hành vi đăng nhập Database đáng ngờ.</p>
+<div class="flow"><div class="node">AWS Activity → GuardDuty → Security Finding</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge / Security Hub</div></div>
+<p>GuardDuty hỗ trợ thêm các Protection Plan cho S3, EKS, RDS, Lambda và Malware Protection.</p>
+<p>Foundational Threat Detection không cần cài Agent, nhưng Runtime Monitoring cần GuardDuty Security Agent. </p>
+<p>Amazon GuardDuty+1</p>
+<h3>Amazon Inspector</h3>
+<p>Dịch vụ tự động quét lỗ hổng bảo mật (Vulnerability Scanning).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tài nguyên</th><th scope="col">Đối tượng kiểm tra</th></tr></thead><tbody><tr><td>EC2</td><td>OS Packages, CVE và Network Reachability</td></tr>
+<tr><td>ECR</td><td>Lỗ hổng trong Container Image</td></tr>
+<tr><td>Lambda</td><td>Vulnerabilities trong Dependencies và Code được hỗ trợ</td></tr></tbody></table></div>
+<div class="flow"><div class="node">EC2 / ECR / Lambda</div>
+<div class="arrow">↓</div>
+<div class="node">Amazon Inspector</div>
+<div class="arrow">↓</div>
+<div class="node">Vulnerability Finding + Risk Score</div></div>
+<p>Inspector phát hiện lỗ hổng nhưng không tự Patch hoặc Redeploy ứng dụng.</p>
+<h3>Amazon Macie</h3>
+<p>Dịch vụ tự động phát hiện Sensitive Data và PII trong Amazon S3 bằng Machine Learning và Pattern Matching.</p>
+<div class="flow flow-h"><span class="node">S3 Bucket</span>
+<span class="arrow">→</span>
+<span class="node">Macie</span>
+<span class="arrow">→</span>
+<span class="node">Sensitive Data Finding</span></div>
+<p>Ví dụ: Phát hiện số thẻ tín dụng, thông tin cá nhân hoặc giấy tờ định danh được lưu trong S3.</p>
+<p>Macie không tự mã hóa dữ liệu hoặc sửa Bucket Policy.</p>
+<h3>Amazon Security Lake</h3>
+<p>Tập trung dữ liệu bảo mật từ AWS, On-premises và nguồn bên thứ ba vào Data Lake trên S3, sử dụng định dạng OCSF và Apache Parquet.</p>
+<div class="flow flow-h"><span class="node">Security Logs</span>
+<span class="arrow">→</span>
+<span class="node">Security Lake</span>
+<span class="arrow">→</span>
+<span class="node">S3</span>
+<span class="arrow">→</span>
+<span class="node">Athena / SIEM</span></div>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>GuardDuty</td><td>Threat Detection</td><td>EC2 có hành vi đáng ngờ</td></tr>
+<tr><td>Inspector</td><td>Vulnerability Scanning</td><td>Container Image có CVE</td></tr>
+<tr><td>Macie</td><td>Sensitive Data Discovery</td><td>S3 chứa thông tin cá nhân</td></tr>
+<tr><td>Security Lake</td><td>Centralized Security Data</td><td>Tập trung Logs để phân tích</td></tr></tbody></table></div>
+<p>Ba dịch vụ GuardDuty, Inspector và Macie chủ yếu tạo Finding. Muốn tự động xử lý cần cấu hình Automation bổ sung.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Security Hub, Amazon Detective &amp; AWS Audit Manager">
+<summary><span class="t-title">AWS Security Hub, Amazon Detective &amp; AWS Audit Manager</span></summary>
+<div class="body">
+<h3>AWS Security Hub</h3>
+<p>Tập trung và phân tích các rủi ro bảo mật trong môi trường AWS, giúp ưu tiên những vấn đề cần xử lý.</p>
+<p>Chức năng tổng hợp Findings và đánh giá Compliance theo các tiêu chuẩn như CIS, PCI-DSS, AWS FSBP hiện thuộc Security Hub CSPM (Cloud Security Posture Management). </p>
+<p>AWS Security Hub+1</p>
+<div class="flow"><div class="node">GuardDuty / Inspector / Macie / Config</div>
+<div class="arrow">↓</div>
+<div class="node">Security Hub CSPM</div>
+<div class="arrow">↓</div>
+<div class="node">Findings / Compliance</div></div>
+<h3>Amazon Detective</h3>
+<p>Hỗ trợ điều tra sự cố bảo mật và tìm Root Cause bằng cách phân tích mối quan hệ giữa các hoạt động, tài nguyên và danh tính.</p>
+<div class="flow flow-h"><span class="node">Security Finding</span>
+<span class="arrow">→</span>
+<span class="node">Detective</span>
+<span class="arrow">→</span>
+<span class="node">Root Cause Analysis</span></div>
+<p>Ví dụ: Điều tra IAM Role nào liên quan đến hoạt động đáng ngờ do GuardDuty phát hiện.</p>
+<h3>[Không nhận khách hàng mới] AWS Audit Manager</h3>
+<p>Tự động thu thập Evidence từ CloudTrail, Config và Security Hub CSPM để hỗ trợ kiểm toán theo các tiêu chuẩn như SOC 2, HIPAA và PCI-DSS.</p>
+<div class="flow"><div class="node">AWS Activity + Compliance Data</div>
+<div class="arrow">↓</div>
+<div class="node">Audit Manager</div>
+<div class="arrow">↓</div>
+<div class="node">Assessment Report</div></div>
+<p>Không cho phép thiết lập dịch vụ trong Account mới từ 30/04/2026. AWS đề xuất sử dụng AWS Config Conformance Packs cho một số nhu cầu theo dõi Compliance và thu thập bằng chứng, nhưng không thay thế toàn bộ chức năng Audit Manager. </p>
+<p>AWS Audit Manager</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-awssecurityencryptionkms" class="exam-tips"><h3 id="exam-tips-awssecurityencryptionkms">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng chính</th></tr></thead><tbody><tr><td>KMS</td><td>Quản lý Encryption Key và quyền sử dụng Key.</td></tr>
+<tr><td>Parameter Store</td><td>Lưu Configuration và Simple Secret.</td></tr>
+<tr><td>Secrets Manager</td><td>Quản lý Secret và Automatic Rotation.</td></tr>
+<tr><td>ACM</td><td>Cấp và quản lý TLS Certificate.</td></tr>
+<tr><td>CloudHSM</td><td>Dedicated Hardware bảo vệ Key.</td></tr>
+<tr><td>WAF</td><td>Lọc HTTP Request, SQL Injection, XSS, Rate Limit.</td></tr>
+<tr><td>Shield</td><td>Bảo vệ trước DDoS.</td></tr>
+<tr><td>Firewall Manager</td><td>Quản lý Security Policy trên nhiều Account.</td></tr>
+<tr><td>GuardDuty</td><td>Phát hiện hành vi đáng ngờ.</td></tr>
+<tr><td>Inspector</td><td>Phát hiện lỗ hổng bảo mật.</td></tr>
+<tr><td>Macie</td><td>Phát hiện dữ liệu nhạy cảm trong S3.</td></tr>
+<tr><td>Security Lake</td><td>Tập trung dữ liệu bảo mật.</td></tr>
+<tr><td>Security Hub CSPM</td><td>Tổng hợp Findings và đánh giá Compliance.</td></tr>
+<tr><td>Detective</td><td>Điều tra nguyên nhân sự cố.</td></tr>
+<tr><td>Audit Manager</td><td>Thu thập bằng chứng kiểm toán.</td></tr></tbody></table></div>
+</div></aside>

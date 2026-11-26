@@ -1,0 +1,142 @@
+<details class="topic">
+<summary><span class="t-title">Tính năng WAF &amp; thiết kế triển khai</span></summary>
+<div class="body">
+<ul>
+<li>Azure Web Application Firewall bảo vệ ứng dụng web khỏi OWASP Top 10 (SQL injection, XSS, command injection, protocol anomaly…), bot xấu, HTTP flood L7. Cấu hình bằng <strong>WAF policy</strong> gắn vào Application Gateway (WAF_v2) hoặc Azure Front Door.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">WAF trên Application Gateway</th><th scope="col">WAF trên Front Door</th></tr></thead><tbody>
+<tr><td>Vị trí</td><td>Regional, trong VNet</td><td>Global, tại edge PoP</td></tr>
+<tr><td>Phù hợp</td><td>Ứng dụng một region, ứng dụng nội bộ (private frontend), cần inspect trong VNet</td><td>Ứng dụng toàn cầu, chặn tấn công gần nguồn, giảm tải origin</td></tr>
+<tr><td>Managed rule set</td><td>DRS 2.1 (khuyến nghị), CRS 3.2/3.1, Bot Manager</td><td>DRS 2.x/1.x, Bot Manager – chỉ <strong>Premium</strong></td></tr>
+<tr><td>Custom rule</td><td>Match, rate limit, geo-match</td><td>Match, rate limit, geo-filter (Standard và Premium)</td></tr>
+<tr><td>Liên kết policy</td><td>Gateway, listener (per-site), path rule (per-URI)</td><td>Security policy gắn domain/endpoint</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Thiết kế nhiều lớp phổ biến:
+Client ─▶ Front Door Premium + WAF (DRS, bot, rate limit, geo) ─Private Link─▶ App Gateway WAF_v2 (policy per-site) ─▶ backend
+          DDoS L3/L4 tích hợp edge                                                 DDoS Network Protection trên VNet</code></pre>
+<ul>
+<li>Thêm DDoS Protection cho L3/L4 ở VNet; WAF xử lý L7 (bao gồm rate limit cho HTTP flood).</li>
+<li>Gửi log WAF tới Log Analytics (App Gateway: <code>ApplicationGatewayFirewallLog</code>/<code>AGWFirewallLogs</code>; Front Door: <code>FrontDoorWebApplicationFirewallLog</code>) và Microsoft Sentinel.</li>
+</ul>
+<p><strong>So với AWS/GCP:</strong> WAF policy ~ AWS WAF web ACL (gắn ALB hoặc CloudFront); DRS ~ AWS Managed Rules core rule set; GCP tương đương là Cloud Armor.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Detection vs Prevention mode</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Hành vi</th><th scope="col">Khi dùng</th></tr></thead><tbody>
+<tr><td>Detection</td><td>Đánh giá và <strong>chỉ ghi log</strong> request khớp rule; không chặn</td><td>Giai đoạn đầu, tuning false positive</td></tr>
+<tr><td>Prevention</td><td><strong>Chặn</strong> request khớp (trả 403 hoặc response tùy chỉnh) và ghi log</td><td>Production sau khi đã tuning</td></tr>
+</tbody></table></div>
+<ol>
+<li>Bật policy ở Detection, theo dõi log 1–2 tuần với lưu lượng thật.</li>
+<li>Phân tích rule ID gây false positive → tạo <strong>exclusion</strong> hoặc tắt/đổi action rule cụ thể.</li>
+<li>Chuyển sang Prevention; đặt custom block response (status code, body) nếu cần.</li>
+</ol>
+<h3>Anomaly scoring (CRS 3.x / DRS 2.x)</h3>
+<ul>
+<li>Mỗi rule khớp cộng điểm theo severity: Critical 5, Error 4, Warning 3, Notice 2. Tổng điểm ≥ <strong>5</strong> → request bị chặn (ở Prevention). Một rule Critical đủ chặn; hai Warning chưa đủ.</li>
+<li>Custom rule không dùng anomaly score – action áp ngay khi khớp.</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway waf-policy create -g rg-web -n wafp-web
+az network application-gateway waf-policy policy-setting update -g rg-web --policy-name wafp-web \
+  --mode Prevention --state Enabled --request-body-check true \
+  --max-request-body-size-in-kb 128 --file-upload-limit-in-mb 100</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Rule set trên Application Gateway</span></summary>
+<div class="body">
+<ul>
+<li><strong>Managed rules</strong>: Microsoft Default Rule Set <strong>DRS 2.1</strong> (dựa trên OWASP CRS 3.3 + rule Microsoft Threat Intelligence) – khuyến nghị cho policy mới; CRS 3.2 / 3.1 cho tương thích; <strong>Bot Manager</strong> rule set (good/bad/unknown bot).</li>
+<li>Tùy chỉnh: bật/tắt rule group hoặc rule ID, đổi action từng rule, <strong>exclusion</strong> (global hoặc theo rule/rule group) cho request header, cookie, argument (ví dụ bỏ qua header <code>Authorization</code> chứa JWT).</li>
+<li>Policy setting: request body inspection, giới hạn kích thước body và file upload, custom block response.</li>
+<li><strong>Custom rules</strong> (priority 1–100, xử lý <strong>trước</strong> managed rules): match condition (IP, geo, header, query, URI, body, method, size…), operator, transform; action Allow / Block / Log; loại <strong>rate limit</strong> (ngưỡng theo khoảng thời gian, group by client IP/geo).</li>
+<li>Custom rule Allow khớp → bỏ qua managed rule cho request đó (dùng cẩn thận).</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway waf-policy managed-rule rule-set add -g rg-web \
+  --policy-name wafp-web --type Microsoft_DefaultRuleSet --version 2.1
+az network application-gateway waf-policy managed-rule rule-set add -g rg-web \
+  --policy-name wafp-web --type Microsoft_BotManagerRuleSet --version 1.1
+az network application-gateway waf-policy managed-rule exclusion add -g rg-web \
+  --policy-name wafp-web --match-variable RequestHeaderNames \
+  --selector-match-operator Equals --selector Authorization
+az network application-gateway waf-policy custom-rule create -g rg-web --policy-name wafp-web \
+  -n BlockNonVN --priority 10 --rule-type MatchRule --action Block
+az network application-gateway waf-policy custom-rule match-condition add -g rg-web \
+  --policy-name wafp-web --name BlockNonVN --match-variables RemoteAddr \
+  --operator GeoMatch --values VN --negate true</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Rule set trên Front Door</span></summary>
+<div class="body">
+<ul>
+<li>WAF policy Front Door là tài nguyên <strong>global</strong>; tier policy phải khớp tier profile (Standard_AzureFrontDoor / Premium_AzureFrontDoor).</li>
+<li><strong>Managed rules</strong> (Premium): <code>Microsoft_DefaultRuleSet</code> 2.1/2.0 (anomaly scoring), 1.1/1.0 (legacy, chặn theo từng rule), <code>Microsoft_BotManagerRuleSet</code>.</li>
+<li><strong>Custom rules</strong> (Standard và Premium): match rule, <strong>rate limit</strong> (theo client IP qua cửa sổ 1 hoặc 5 phút), geo-filter (theo <code>RemoteAddr</code> hoặc <code>SocketAddr</code>), IP allow/deny; action Allow, Block, Log, <strong>Redirect</strong>.</li>
+<li>Client IP thật: dùng <code>RemoteAddr</code> (đã xét X-Forwarded-For) vs <code>SocketAddr</code> (IP kết nối tới edge) khi có proxy phía trước.</li>
+<li>Exclusion và per-rule action giống App Gateway; custom response body/status cho request bị chặn.</li>
+</ul>
+<pre><code class="language-bash">az network front-door waf-policy create -g rg-web -n wafpafd --sku Premium_AzureFrontDoor \
+  --mode Detection
+az network front-door waf-policy managed-rules add -g rg-web --policy-name wafpafd \
+  --type Microsoft_DefaultRuleSet --version 2.1 --action Block
+az network front-door waf-policy rule create -g rg-web --policy-name wafpafd \
+  -n RateLimitLogin --priority 20 --rule-type RateLimitRule --action Block \
+  --rate-limit-threshold 100 --rate-limit-duration 1
+az network front-door waf-policy rule match-condition add -g rg-web --policy-name wafpafd \
+  --name RateLimitLogin --match-variable RequestUri --operator Contains --values "/login"</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Triển khai &amp; liên kết WAF policy</span></summary>
+<div class="body">
+<h3>Application Gateway – ba mức liên kết</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Phạm vi</th><th scope="col">Ví dụ</th></tr></thead><tbody>
+<tr><td>Global (gateway)</td><td>Mọi listener/route</td><td>Baseline DRS 2.1 cho toàn gateway</td></tr>
+<tr><td>Per-site (listener)</td><td>Một listener (một site multi-site)</td><td>Site <code>shop.contoso.com</code> chặt hơn, geo-filter</td></tr>
+<tr><td>Per-URI (path rule)</td><td>Một path trong URL path map</td><td><code>/api/*</code> tắt một rule gây false positive</td></tr>
+</tbody></table></div>
+<ul>
+<li>Policy <strong>cụ thể nhất thắng</strong>: per-URI &gt; per-site &gt; global (không cộng gộp).</li>
+<li>Một policy có thể gắn nhiều gateway/listener/path; policy và gateway phải tương thích (WAF_v2). Gateway v1 với WAF config cũ (đã retire) phải migrate sang WAF policy.</li>
+</ul>
+<h3>Front Door – security policy</h3>
+<ul>
+<li>Tạo <strong>security policy</strong> trong profile, chọn WAF policy và các domain (endpoint mặc định và custom domain) áp dụng. Mỗi domain chỉ thuộc một security policy.</li>
+</ul>
+<pre><code class="language-bash">az network application-gateway http-listener update -g rg-web --gateway-name agw-web \
+  -n lst-shop --waf-policy wafp-shop
+az network application-gateway url-path-map rule create -g rg-web --gateway-name agw-web \
+  --path-map-name map-web -n api --paths "/api/*" --address-pool pool-api \
+  --http-settings bs-api --waf-policy wafp-api
+az afd security-policy create -g rg-web --profile-name afd-contoso -n sp-web \
+  --domains /subscriptions/&lt;sub&gt;/resourceGroups/rg-web/providers/Microsoft.Cdn/profiles/afd-contoso/customDomains/www-contoso \
+  --waf-policy /subscriptions/&lt;sub&gt;/resourceGroups/rg-web/providers/Microsoft.Network/frontDoorWebApplicationFirewallPolicies/wafpafd</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Triển khai WAF mới, sợ chặn nhầm người dùng</td><td>Detection mode, phân tích log, exclusion, rồi Prevention</td><td>Bật Prevention ngay có thể chặn traffic hợp lệ; tắt WAF mất bảo vệ.</td></tr>
+<tr><td>JWT trong header Authorization bị rule SQLi chặn</td><td>Exclusion cho header Authorization (theo rule/rule group)</td><td>Tắt cả rule set làm mất bảo vệ.</td></tr>
+<tr><td>Chặn brute-force <code>/login</code> quá 100 request/phút/IP tại edge</td><td>Front Door WAF custom rate limit rule</td><td>NSG không hiểu URI; DDoS Protection chỉ L3/L4.</td></tr>
+<tr><td>Front Door Standard cần managed rule DRS</td><td>Nâng lên Premium</td><td>Standard chỉ hỗ trợ custom rule.</td></tr>
+<tr><td>Site A và site B trên cùng App Gateway cần chính sách WAF khác nhau</td><td>WAF policy per-site gắn vào từng listener</td><td>Policy global áp cho tất cả.</td></tr>
+<tr><td>Chỉ người dùng Việt Nam được truy cập</td><td>Custom rule GeoMatch VN negate → Block</td><td>Managed rule không lọc địa lý.</td></tr>
+<tr><td>Request khớp hai rule Warning (DRS 2.1), policy ở Prevention</td><td>Bị chặn: 3 + 3 = 6 ≥ ngưỡng 5</td><td>Một rule Warning (3) chưa đủ ngưỡng; nếu policy ở Detection thì chỉ ghi log.</td></tr>
+<tr><td>Path <code>/api/upload</code> cần body lớn hơn giới hạn chung</td><td>WAF policy per-URI cho path đó với giới hạn khác</td><td>Tăng giới hạn global nới lỏng toàn site.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-waf" class="exam-tips"><h3 id="exam-tips-waf">Tóm tắt</h3><div class="body">
+<ul>
+<li>WAF policy gắn App Gateway WAF_v2 (regional) hoặc Front Door (global; managed rule chỉ Premium).</li>
+<li>Detection = log; Prevention = chặn. Tuning bằng exclusion/tắt rule trước khi Prevention.</li>
+<li>DRS 2.1 khuyến nghị; CRS 3.2; Bot Manager; anomaly scoring ngưỡng 5 (Critical 5, Error 4, Warning 3, Notice 2).</li>
+<li>Custom rule (priority 1–100) chạy trước managed: match, geo, rate limit; Front Door có Redirect.</li>
+<li>App Gateway: global / per-site / per-URI – cụ thể nhất thắng. Front Door: security policy gắn domain.</li>
+</ul>
+</div></aside>

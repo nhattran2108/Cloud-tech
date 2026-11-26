@@ -1,0 +1,466 @@
+<details class="topic" data-track="Amazon VPC foundations: CIDR, subnets &amp; routing">
+<summary><span class="t-title">Amazon VPC foundations: CIDR, subnets &amp; routing</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon VPC (Virtual Private Cloud) là mạng ảo riêng trong một AWS Region, cho phép kiểm soát dải IP, Subnet, Routing và quyền truy cập mạng.</p>
+<p>VPC thuộc phạm vi Region, còn Subnet chỉ thuộc một AZ.</p>
+<pre class="flow-diagram"><code class="language-text">VPC: 10.0.0.0/16
+├── AZ A
+│   ├── Public Subnet:  10.0.0.0/24
+│   └── Private Subnet: 10.0.1.0/24
+└── AZ B
+    ├── Public Subnet:  10.0.2.0/24
+    └── Private Subnet: 10.0.3.0/24</code></pre>
+<h3>CIDR (Classless Inter-Domain Routing)</h3>
+<p>CIDR xác định dải địa chỉ IP. Prefix càng lớn thì số lượng IP càng ít.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">CIDR</th><th scope="col">Tổng IPv4</th><th scope="col">IPv4 sử dụng được trong AWS Subnet</th></tr></thead><tbody><tr><td>/16</td><td>65.536</td><td>65.531</td></tr>
+<tr><td>/24</td><td>256</td><td>251</td></tr>
+<tr><td>/26</td><td>64</td><td>59</td></tr>
+<tr><td>/27</td><td>32</td><td>27</td></tr>
+<tr><td>/28</td><td>16</td><td>11</td></tr>
+<tr><td>/32</td><td>1</td><td>Không dùng làm Subnet</td></tr></tbody></table></div>
+<p>AWS giữ lại 5 IPv4 trong mỗi Subnet thông thường. Ví dụ 10.0.0.0/24:</p>
+<ul><li>10.0.0.0: Network Address.</li>
+<li>10.0.0.1: VPC Router.</li>
+<li>10.0.0.2: Dành cho DNS.</li>
+<li>10.0.0.3: AWS Reserved.</li>
+<li>10.0.0.255: Broadcast Address, dù VPC không hỗ trợ Broadcast.</li></ul>
+<p>IPv4 Subnet hỗ trợ từ /16 đến /28. Khi thiết kế VPC, tránh trùng CIDR với các VPC hoặc mạng On-premises cần kết nối. Pasted markdown(20261122-031542).md</p>
+<h3>Route Table</h3>
+<p>Route Table quyết định Traffic đi đâu dựa trên địa chỉ IP đích.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Destination</th><th scope="col">Target</th></tr></thead><tbody><tr><td>10.0.0.0/16</td><td>local</td></tr>
+<tr><td>10.1.0.0/16</td><td>VPC Peering</td></tr>
+<tr><td>0.0.0.0/0</td><td>Internet Gateway</td></tr>
+<tr><td>::/0</td><td>IPv6 Internet Gateway</td></tr></tbody></table></div>
+<p>Longest Prefix Match: Route cụ thể nhất được ưu tiên.</p>
+<p>Destination: 10.20.1.10</p>
+<pre class="flow-diagram"><code class="language-text">10.0.0.0/8   → Target A
+10.20.0.0/16 → Target B (được chọn)
+0.0.0.0/0    → Target C</code></pre>
+<p>Mỗi Subnet chỉ sử dụng một Route Table tại một thời điểm, nhưng nhiều Subnet có thể dùng chung Route Table.</p>
+<h3>Public Subnet vs Private Subnet</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Public Subnet</th><th scope="col">Private Subnet</th></tr></thead><tbody><tr><td>Route trực tiếp tới IGW</td><td>Có</td><td>Không</td></tr>
+<tr><td>Internet Access</td><td>IGW</td><td>Thường qua NAT Gateway</td></tr>
+<tr><td>Workload</td><td>ALB, Bastion Host</td><td>Application, Database</td></tr></tbody></table></div>
+<p>Subnet có Route tới IGW không đồng nghĩa mọi EC2 bên trong đều truy cập được Internet. Với IPv4, EC2 còn cần Public IP và Security Rule phù hợp.</p>
+<h3>Kiến trúc Web ba tầng</h3>
+<div class="flow"><div class="node">Internet</div>
+<div class="arrow">↓ HTTPS</div>
+<div class="node">Public ALB</div>
+<div class="arrow">↓</div>
+<div class="node">Private EC2 / ECS</div>
+<div class="arrow">↓</div>
+<div class="node">Private RDS</div></div>
+<p>Triển khai trên nhiều AZ để tăng High Availability.</p>
+<p>Phân biệt: Route Table quyết định đường đi; Security Group và NACL quyết định Traffic có được phép đi qua hay không.</p>
+</div>
+</details>
+<details class="topic" data-track="VPC Internet access: IGW, bastion, NAT &amp; IPv6">
+<summary><span class="t-title">VPC Internet access: IGW, bastion, NAT &amp; IPv6</span></summary>
+<div class="body">
+<h3>Internet Gateway (IGW)</h3>
+<p>Cổng kết nối giữa VPC và Internet, được AWS quản lý Scaling và High Availability.</p>
+<p>Để EC2 truy cập Internet trực tiếp qua IPv4, cần đủ ba điều kiện:</p>
+<ul><li>Public IPv4 hoặc Elastic IP.</li>
+<li>Route 0.0.0.0/0 → IGW.</li>
+<li>Security Group và NACL cho phép Traffic.</li></ul>
+<div class="flow flow-h"><span class="node">EC2 (Public IPv4)</span>
+<span class="arrow">↔</span>
+<span class="node">Internet Gateway</span>
+<span class="arrow">↔</span>
+<span class="node">Internet</span></div>
+<h3>NAT Gateway</h3>
+<p>Cho phép tài nguyên trong Private Subnet chủ động truy cập bên ngoài mà không cho Internet khởi tạo kết nối mới vào tài nguyên.</p>
+<div class="flow"><div class="node">Private EC2</div>
+<div class="arrow">↓</div>
+<div class="node">Private Route Table: 0.0.0.0/0 → NAT</div>
+<div class="arrow">↓</div>
+<div class="node">Public NAT Gateway (Elastic IP)</div>
+<div class="arrow">↓</div>
+<div class="node">Internet Gateway</div>
+<div class="arrow">↓</div>
+<div class="node">Internet</div></div>
+<p>NAT Gateway không dùng để SSH vào Private EC2 và không gắn Security Group.</p>
+<h3>Public NAT vs Private NAT</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Public NAT Gateway</td><td>Cho Private Workload truy cập Internet qua IGW, sử dụng Elastic IP.</td></tr>
+<tr><td>Private NAT Gateway</td><td>Dịch địa chỉ IP để giao tiếp với VPC hoặc On-premises, không sử dụng Elastic IP để ra Internet.</td></tr></tbody></table></div>
+<p>Private NAT phù hợp khi cần xử lý xung đột dải IP trong kiến trúc Hybrid Networking.</p>
+<h3>Zonal NAT vs Regional NAT</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Zonal NAT</th><th scope="col">Regional NAT</th></tr></thead><tbody><tr><td>Phạm vi</td><td>Một AZ</td><td>Nhiều AZ trong Region</td></tr>
+<tr><td>Public Subnet để đặt NAT</td><td>Cần với Public NAT</td><td>Không cần</td></tr>
+<tr><td>Multi-AZ</td><td>Triển khai NAT tại từng AZ</td><td>AWS có thể tự mở rộng qua các AZ</td></tr>
+<tr><td>Private NAT</td><td>Hỗ trợ</td><td>Không hỗ trợ</td></tr></tbody></table></div>
+<p>Zonal NAT:</p>
+<pre class="flow-diagram"><code class="language-text">Private AZ A → NAT A
+Private AZ B → NAT B</code></pre>
+<p>Regional NAT:</p>
+<pre class="flow-diagram"><code class="language-text">Private AZ A ──┐
+               ├── Regional NAT Gateway
+Private AZ B ──┘</code></pre>
+<p>Regional NAT giúp giảm công quản lý NAT riêng tại từng AZ và có Route Table riêng. </p>
+<p>Amazon Virtual Private Cloud</p>
+<p>NAT Gateway tính phí theo thời gian hoạt động và dữ liệu xử lý. Nếu EC2 chỉ cần truy cập S3 hoặc DynamoDB, ưu tiên Gateway Endpoint để giảm chi phí NAT.</p>
+<h3>NAT Gateway vs NAT Instance</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">NAT Gateway</th><th scope="col">NAT Instance</th></tr></thead><tbody><tr><td>Hạ tầng</td><td>AWS Managed</td><td>EC2 tự quản lý</td></tr>
+<tr><td>Scaling</td><td>Tự động</td><td>Tự cấu hình</td></tr>
+<tr><td>Security Group</td><td>Không</td><td>Có</td></tr>
+<tr><td>High Availability</td><td>AWS hỗ trợ theo Mode</td><td>Tự thiết kế</td></tr>
+<tr><td>Source/Destination Check</td><td>Không cần cấu hình</td><td>Phải Disable</td></tr></tbody></table></div>
+<p>NAT Instance phù hợp khi cần tùy chỉnh sâu, nhưng NAT Gateway thường có ít công vận hành hơn.</p>
+<h3>Bastion Host &amp; Session Manager</h3>
+<p>Bastion Host: EC2 trong Public Subnet đóng vai trò trung gian để quản trị Private EC2.</p>
+<div class="flow flow-h"><span class="node">Admin</span>
+<span class="arrow">→</span>
+<span class="node">SSH</span>
+<span class="arrow">→</span>
+<span class="node">Bastion Host</span>
+<span class="arrow">→</span>
+<span class="node">SSH</span>
+<span class="arrow">→</span>
+<span class="node">Private EC2</span></div>
+<p>Bastion SG chỉ nên cho phép SSH từ IP quản trị. Private EC2 SG chỉ nhận SSH từ Bastion SG.</p>
+<p>SSM Session Manager: Cho phép quản trị EC2 mà không cần Public IP, Bastion Host hoặc mở Inbound SSH Port. Cần SSM Agent, IAM Role và kết nối tới Systems Manager.</p>
+<h3>IPv6, Egress-only IGW &amp; NAT64</h3>
+<p>IPv6 có thể giao tiếp trực tiếp qua Internet Gateway mà không cần NAT nếu có cấu hình mạng phù hợp.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>IGW</td><td>Kết nối Internet IPv6 hai chiều.</td></tr>
+<tr><td>Egress-only IGW</td><td>Chỉ cho phép IPv6 chủ động đi ra và nhận phản hồi.</td></tr>
+<tr><td>DNS64 + NAT64</td><td>Cho phép IPv6 Workload truy cập dịch vụ chỉ hỗ trợ IPv4.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Private IPv4</span>
+<span class="arrow">→</span>
+<span class="node">NAT Gateway</span>
+<span class="arrow">→</span>
+<span class="node">Internet IPv4</span></div>
+<div class="flow flow-h"><span class="node">IPv6</span>
+<span class="arrow">→</span>
+<span class="node">Egress-only IGW</span>
+<span class="arrow">→</span>
+<span class="node">Internet IPv6</span></div>
+<div class="flow flow-h"><span class="node">IPv6-only</span>
+<span class="arrow">→</span>
+<span class="node">DNS64 + NAT64</span>
+<span class="arrow">→</span>
+<span class="node">IPv4 Service</span></div>
+<p>Egress-only IGW không thực hiện NAT; nó kiểm soát chiều khởi tạo kết nối IPv6.</p>
+</div>
+</details>
+<details class="topic" data-track="VPC traffic controls, visibility &amp; AWS Network Firewall">
+<summary><span class="t-title">VPC traffic controls, visibility &amp; AWS Network Firewall</span></summary>
+<div class="body">
+<h3>Security Group vs Network ACL (NACL)</h3>
+<p>Cả hai đều kiểm soát Traffic nhưng hoạt động ở các phạm vi khác nhau.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Security Group</th><th scope="col">NACL</th></tr></thead><tbody><tr><td>Phạm vi</td><td>ENI / Resource</td><td>Subnet</td></tr>
+<tr><td>Allow Rule</td><td>Có</td><td>Có</td></tr>
+<tr><td>Deny Rule</td><td>Không</td><td>Có</td></tr>
+<tr><td>Stateful</td><td>Có</td><td>Không</td></tr>
+<tr><td>Response Traffic</td><td>Tự động cho phép</td><td>Cần Rule riêng</td></tr>
+<tr><td>Thứ tự Rule</td><td>Xét tất cả Rule</td><td>Số nhỏ được xét trước</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Internet</span>
+<span class="arrow">→</span>
+<span class="node">NACL</span>
+<span class="arrow">→</span>
+<span class="node">Security Group</span>
+<span class="arrow">→</span>
+<span class="node">EC2</span></div>
+<p>Traffic phải được cả hai lớp cho phép.</p>
+<p>Security Group: Phù hợp kiểm soát quyền truy cập giữa các tài nguyên.</p>
+<p>NACL: Phù hợp chặn một dải IP hoặc kiểm soát Traffic ở cấp Subnet.</p>
+<h3>NACL Rule Priority</h3>
+<p>NACL sử dụng nguyên tắc First Match Wins, Rule có số nhỏ hơn được xét trước.</p>
+<pre class="flow-diagram"><code class="language-text">Rule 100 → Deny  10.1.1.10/32
+Rule 200 → Allow 10.0.0.0/8
+Rule *   → Deny All</code></pre>
+<p>IP 10.1.1.10 sẽ bị chặn ngay tại Rule 100.</p>
+<p>Default NACL cho phép toàn bộ Inbound/Outbound; Custom NACL mới mặc định chặn toàn bộ cho tới khi thêm Allow Rule.</p>
+<h3>Ephemeral Ports</h3>
+<p>Port tạm thời được Client sử dụng khi tạo kết nối.</p>
+<p>Request:</p>
+<div class="flow flow-h"><span class="node">EC2:50000</span>
+<span class="arrow">→</span>
+<span class="node">Database:3306</span></div>
+<p>Response:</p>
+<div class="flow flow-h"><span class="node">Database:3306</span>
+<span class="arrow">→</span>
+<span class="node">EC2:50000</span></div>
+<p>Vì NACL là Stateless, cần cho phép cả Service Port và Ephemeral Port ở chiều tương ứng. Security Group tự cho phép Response Traffic của kết nối hợp lệ.</p>
+<h3>VPC Flow Logs</h3>
+<p>Ghi lại thông tin về IP Traffic tại cấp VPC, Subnet hoặc ENI.</p>
+<p>Thông tin ghi nhận gồm Source/Destination IP, Port, Protocol, Packets, Bytes và trạng thái ACCEPT/REJECT.</p>
+<pre class="flow-diagram"><code class="language-text">VPC Flow Logs
+├── CloudWatch Logs → Logs Insights / Alarm
+├── S3 → Athena
+└── Data Firehose</code></pre>
+<p>Flow Logs chỉ ghi Metadata, không chứa Packet Payload và không trực tiếp chặn Traffic.</p>
+<h3>Traffic Mirroring</h3>
+<p>Sao chép Network Packet từ ENI được hỗ trợ đến công cụ phân tích hoặc Security Appliance.</p>
+<pre class="flow-diagram"><code class="language-text">ENI
+├── Original Traffic → Destination
+└── Mirrored Traffic → IDS / Packet Analyzer</code></pre>
+<p>Khác với Flow Logs, Traffic Mirroring cho phép phân tích nội dung Packet nhưng không trực tiếp chặn Traffic gốc.</p>
+<h3>AWS Network Firewall</h3>
+<p>Managed Network Firewall giúp kiểm tra và lọc Traffic đi qua VPC bằng Stateless và Stateful Rules.</p>
+<p>Hỗ trợ lọc theo IP, Port, Protocol, Domain và các Pattern được hỗ trợ.</p>
+<div class="flow"><div class="node">Private Workload</div>
+<div class="arrow">↓ Route Table</div>
+<div class="node">Network Firewall Endpoint</div>
+<div class="arrow">↓ Inspect / Allow / Drop</div>
+<div class="node">NAT Gateway</div>
+<div class="arrow">↓</div>
+<div class="node">Internet Gateway</div></div>
+<p>Network Firewall bắt buộc phải cấu hình Route Table để Traffic đi qua Firewall Endpoint. Với Stateful Inspection, cần đảm bảo Routing phù hợp cho cả chiều đi và chiều về.</p>
+<h3>Các công cụ phân tích mạng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>VPC Flow Logs</td><td>Ghi Metadata của Traffic thực tế.</td></tr>
+<tr><td>Traffic Mirroring</td><td>Sao chép Packet để phân tích.</td></tr>
+<tr><td>Reachability Analyzer</td><td>Kiểm tra đường mạng từ Resource A đến Resource B và tìm điểm chặn.</td></tr>
+<tr><td>Network Access Analyzer</td><td>Tìm các đường truy cập mạng ngoài ý muốn.</td></tr>
+<tr><td>CloudWatch Network Synthetic Monitor</td><td>Đo Latency và Packet Loss giữa AWS và mạng bên ngoài.</td></tr></tbody></table></div>
+<p>Reachability Analyzer và Network Access Analyzer phân tích cấu hình mạng, không gửi Packet thực tế.</p>
+</div>
+</details>
+<details class="topic" data-track="VPC private connectivity: peering &amp; endpoints">
+<summary><span class="t-title">VPC private connectivity: peering &amp; endpoints</span></summary>
+<div class="body">
+<h3>VPC Peering</h3>
+<p>Kết nối trực tiếp hai VPC để tài nguyên giao tiếp bằng Private IP mà không cần Internet.</p>
+<div class="flow"><div class="node">VPC A (10.0.0.0/16)</div>
+<div class="arrow">↕ VPC Peering</div>
+<div class="node">VPC B (10.1.0.0/16)</div></div>
+<p>Điều kiện:</p>
+<ul><li>Hai VPC không được trùng CIDR.</li>
+<li>Cấu hình Route Table ở cả hai phía.</li>
+<li>Security Group và NACL cho phép Traffic.</li>
+<li>Hỗ trợ Cross-Account và Cross-Region.</li></ul>
+<p>Không hỗ trợ Transitive Routing:</p>
+<div class="flow flow-h"><span class="node">VPC A</span>
+<span class="arrow">↔</span>
+<span class="node">VPC B</span>
+<span class="arrow">↔</span>
+<span class="node">VPC C</span></div>
+<p>A không tự động kết nối được C.</p>
+<p>Muốn A giao tiếp với C, cần tạo thêm Peering hoặc sử dụng Transit Gateway.</p>
+<p>Peering không tính phí duy trì kết nối, nhưng có thể tính phí truyền dữ liệu Cross-AZ hoặc Cross-Region.</p>
+<h3>VPC Endpoints</h3>
+<p>Cho phép tài nguyên trong VPC truy cập các dịch vụ được hỗ trợ qua đường Private mà không cần NAT Gateway hoặc Internet Gateway.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Gateway Endpoint</th><th scope="col">Interface Endpoint</th></tr></thead><tbody><tr><td>Dịch vụ</td><td>S3, DynamoDB</td><td>Nhiều AWS Service</td></tr>
+<tr><td>Cơ chế</td><td>Route Table + Prefix List</td><td>ENI + Private IP</td></tr>
+<tr><td>Security Group</td><td>Không</td><td>Có</td></tr>
+<tr><td>AWS PrivateLink</td><td>Không</td><td>Có</td></tr>
+<tr><td>Chi phí Endpoint</td><td>Miễn phí</td><td>Theo giờ và dữ liệu</td></tr></tbody></table></div>
+<p>Gateway Endpoint:</p>
+<div class="flow"><div class="node">Private EC2 → Route Table</div>
+<div class="arrow">↓</div>
+<div class="node">Gateway Endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">S3 / DynamoDB</div></div>
+<p>Gateway Endpoint không thể được sử dụng xuyên qua VPC Peering, Transit Gateway hoặc trực tiếp từ On-premises.</p>
+<p>Interface Endpoint:</p>
+<div class="flow"><div class="node">Private EC2</div>
+<div class="arrow">↓</div>
+<div class="node">Interface Endpoint (ENI + Private IP)</div>
+<div class="arrow">↓ PrivateLink</div>
+<div class="node">Secrets Manager / SQS / KMS</div></div>
+<p>Security Group của Endpoint cần cho phép kết nối từ Client, thường là HTTPS port 443.</p>
+<p>Private DNS: Cho phép ứng dụng tiếp tục sử dụng hostname mặc định của AWS Service nhưng DNS sẽ phân giải thành Private IP của Interface Endpoint.</p>
+<h3>AWS PrivateLink</h3>
+<p>Cho phép cung cấp một Service cụ thể cho VPC hoặc Account khác mà không cần kết nối toàn bộ hai mạng.</p>
+<div class="flow"><div class="node">Consumer VPC</div>
+<div class="arrow">↓</div>
+<div class="node">Interface Endpoint</div>
+<div class="arrow">↓ PrivateLink</div>
+<div class="node">Endpoint Service</div>
+<div class="arrow">↓</div>
+<div class="node">Provider NLB</div>
+<div class="arrow">↓</div>
+<div class="node">Provider Application</div></div>
+<p>Provider tạo Endpoint Service; Consumer tạo Interface Endpoint để truy cập.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VPC Peering</th><th scope="col">PrivateLink</th></tr></thead><tbody><tr><td>Mục đích</td><td>Kết nối hai mạng</td><td>Truy cập một Service</td></tr>
+<tr><td>Overlapping CIDR</td><td>Không hỗ trợ</td><td>Hỗ trợ</td></tr>
+<tr><td>Kết nối</td><td>Network-to-network</td><td>Consumer-to-service</td></tr>
+<tr><td>Phạm vi truy cập</td><td>Theo Routing và Security Rules</td><td>Service được cung cấp</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Ví dụ: Công ty muốn cung cấp Internal API cho đối tác nhưng không muốn đối tác truy cập toàn bộ VPC → PrivateLink.</code></pre>
+<h3>Amazon VPC Lattice</h3>
+<p>Dịch vụ giúp kết nối, định tuyến và kiểm soát quyền truy cập giữa các Application Service trên nhiều VPC hoặc AWS Account mà không cần tự thiết lập Peering Mesh.</p>
+<pre class="flow-diagram"><code class="language-text">VPC A → Service A ──┐
+VPC B → Service B ──┼── VPC Lattice Service Network
+VPC C → Service C ──┘</code></pre>
+<p>Hỗ trợ các giao thức ứng dụng như HTTP, HTTPS, gRPC và kết nối TCP đối với cấu hình phù hợp. Có thể sử dụng IAM Authentication và hỗ trợ VPC có CIDR trùng nhau.</p>
+<h3>Xử lý Overlapping CIDR</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giải pháp</th><th scope="col">Hỗ trợ CIDR trùng nhau</th></tr></thead><tbody><tr><td>VPC Peering</td><td>Không</td></tr>
+<tr><td>Transit Gateway thông thường</td><td>Không</td></tr>
+<tr><td>AWS PrivateLink</td><td>Có</td></tr>
+<tr><td>VPC Lattice</td><td>Có</td></tr>
+<tr><td>Transit Gateway + NAT</td><td>Có, nếu thiết kế dịch IP phù hợp</td></tr></tbody></table></div>
+<h3>Các thuật ngữ kết nối VPC dễ nhầm</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>VPC Configuration</td><td>Cho Lambda, CodeBuild... truy cập tài nguyên trong VPC.</td></tr>
+<tr><td>Glue Connection</td><td>Cho Glue ETL kết nối nguồn dữ liệu private.</td></tr>
+<tr><td>VPC Link</td><td>Cho API Gateway kết nối Private Backend.</td></tr>
+<tr><td>VPC Connector</td><td>Cho App Runner gửi Traffic đến tài nguyên private.</td></tr></tbody></table></div>
+<h3>[Không nhận khách hàng mới] AWS App Runner</h3>
+<p>App Runner không còn tiếp nhận khách hàng mới. AWS khuyến nghị Amazon ECS Express Mode. VPC Connector vẫn là cơ chế kết nối mạng của App Runner đối với khách hàng hiện hữu. </p>
+<p>AWS App Runner</p>
+<p>Lưu ý: VPC Endpoint chỉ cung cấp đường kết nối mạng. IAM Policy, Endpoint Policy, Resource Policy và KMS Permission vẫn được đánh giá.</p>
+</div>
+</details>
+<details class="topic" data-track="Hybrid &amp; transit networking: VPN, Direct Connect &amp; Transit Gateway">
+<summary><span class="t-title">Hybrid &amp; transit networking: VPN, Direct Connect &amp; Transit Gateway</span></summary>
+<div class="body">
+<h3>AWS Site-to-Site VPN</h3>
+<p>Kết nối mạng On-premises với AWS thông qua IPsec Tunnel được mã hóa, thường đi qua Internet.</p>
+<div class="flow"><div class="node">On-premises Network</div>
+<div class="arrow">↓</div>
+<div class="node">Customer Gateway</div>
+<div class="arrow">↓</div>
+<div class="node">2 IPsec VPN Tunnels</div>
+<div class="arrow">↓</div>
+<div class="node">VGW / Transit Gateway</div>
+<div class="arrow">↓</div>
+<div class="node">AWS VPC</div></div>
+<p>Các thành phần chính:</p>
+<p>Customer Gateway (CGW): Resource trên AWS đại diện cho Router hoặc Firewall phía khách hàng.</p>
+<p>Virtual Private Gateway (VGW): Đầu kết nối VPN phía AWS, gắn với một VPC.</p>
+<p>Transit Gateway (TGW): Có thể làm đầu kết nối VPN để truy cập nhiều VPC.</p>
+<p>Mỗi Site-to-Site VPN Connection có hai Tunnel để dự phòng. Nên cấu hình cả hai Tunnel.</p>
+<h3>AWS Client VPN</h3>
+<p>Managed VPN dành cho người dùng hoặc nhân viên kết nối từ xa vào mạng private.</p>
+<div class="flow"><div class="node">Employee Laptop</div>
+<div class="arrow">↓ OpenVPN Client + TLS</div>
+<div class="node">AWS Client VPN Endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">Private VPC Resources</div></div>
+<p>Hỗ trợ xác thực bằng Certificate, Active Directory hoặc SAML.</p>
+<p>Phân biệt: Client VPN kết nối từng người dùng; Site-to-Site VPN kết nối hai hệ thống mạng.</p>
+<h3>AWS VPN CloudHub</h3>
+<p>Cho phép nhiều văn phòng kết nối tới cùng VGW bằng Site-to-Site VPN và BGP để giao tiếp với nhau.</p>
+<pre class="flow-diagram"><code class="language-text">Office A ── VPN ──┐
+Office B ── VPN ──┼── VGW
+Office C ── VPN ──┘</code></pre>
+<p>Phù hợp mô hình Hub-and-Spoke sử dụng VPN.</p>
+<h3>AWS Direct Connect (DX)</h3>
+<p>Cung cấp đường kết nối mạng riêng giữa On-premises và AWS, không đi qua Internet công cộng.</p>
+<div class="flow"><div class="node">On-premises Data Center</div>
+<div class="arrow">↓</div>
+<div class="node">Direct Connect Location</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Backbone Network</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Resources</div></div>
+<p>Có hai loại kết nối:</p>
+<ul><li>Dedicated Connection: Cổng vật lý riêng, hỗ trợ 1/10/100/400 Gbps.</li>
+<li>Hosted Connection: Cấp thông qua DX Partner, từ 50 Mbps đến 25 Gbps. </li></ul>
+<h3>  AWS Direct Connect+1</h3>
+<p>Direct Connect có băng thông ổn định hơn Internet nhưng cần thời gian triển khai đường truyền.</p>
+<p>Direct Connect không mặc định mã hóa dữ liệu. Có thể kết hợp Site-to-Site VPN over DX hoặc MACsec trên kết nối được hỗ trợ.</p>
+<h3>Direct Connect Virtual Interface (VIF)</h3>
+<p>VIF xác định loại tài nguyên AWS có thể truy cập qua Direct Connect.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">VIF</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Private VIF</td><td>Truy cập tài nguyên trong VPC bằng Private IP.</td></tr>
+<tr><td>Public VIF</td><td>Truy cập Public AWS Endpoint như S3, SQS.</td></tr>
+<tr><td>Transit VIF</td><td>Truy cập nhiều VPC thông qua DX Gateway và Transit Gateway.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">On-premises → Direct Connect
+                  ├── Private VIF → VGW → VPC
+                  ├── Public VIF  → S3 / Public AWS APIs
+                  └── Transit VIF → DXGW → TGW → Multiple VPCs</code></pre>
+<p>Public VIF truy cập Public AWS Endpoint qua đường Direct Connect, không phải qua Internet công cộng.</p>
+<h3>Direct Connect Gateway (DXGW)</h3>
+<p>Resource có phạm vi Global, cho phép sử dụng Direct Connect để kết nối tới nhiều VPC hoặc Transit Gateway ở nhiều Region và Account.</p>
+<pre class="flow-diagram"><code class="language-text">Direct Connect
+    ↓ Private VIF
+DX Gateway
+    ├── VGW → VPC Singapore
+    └── VGW → VPC Tokyo</code></pre>
+<p>Hoặc:</p>
+<pre class="flow-diagram"><code class="language-text">Direct Connect
+    ↓ Transit VIF
+DX Gateway
+    ↓
+Transit Gateway
+    ├── VPC A
+    ├── VPC B
+    └── VPC C</code></pre>
+<p>Các VPC kết nối cùng DX Gateway không tự động giao tiếp được với nhau. Muốn VPC-to-VPC Routing cần Transit Gateway hoặc VPC Peering.</p>
+<p>Một DX Gateway không thể đồng thời sử dụng cả VGW Association và TGW Association.</p>
+<h3>Direct Connect SiteLink</h3>
+<p>Kết nối các Data Center hoặc văn phòng On-premises với nhau thông qua mạng toàn cầu của AWS mà không cần đi vòng qua AWS Region.</p>
+<div class="flow"><div class="node">On-premises A</div>
+<div class="arrow">↓</div>
+<div class="node">DX Location A</div>
+<div class="arrow">↕ AWS Backbone (SiteLink)</div>
+<div class="node">DX Location B</div>
+<div class="arrow">↓</div>
+<div class="node">On-premises B</div></div>
+<h3>AWS Transit Gateway (TGW)</h3>
+<p>Managed Network Hub giúp kết nối tập trung nhiều VPC, VPN và Direct Connect Gateway.</p>
+<pre class="flow-diagram"><code class="language-text">             VPC A
+               │
+VPC B ── Transit Gateway ── VPC C
+               │
+         VPN / DX Gateway
+               │
+          On-premises</code></pre>
+<p>TGW hỗ trợ Transitive Routing, giúp giảm số lượng kết nối khi có nhiều VPC.</p>
+<h3>TGW Attachment, Association &amp; Propagation</h3>
+<p>Attachment: Kết nối VPC, VPN hoặc DX Gateway vào TGW.</p>
+<p>Association: Xác định TGW Route Table nào được sử dụng để định tuyến Traffic đi vào từ Attachment.</p>
+<p>Propagation: Đưa các Network Route của Attachment vào TGW Route Table được chỉ định.</p>
+<pre class="flow-diagram"><code class="language-text">VPC Attachment
+├── Association → Sử dụng Route Table nào?
+└── Propagation → Đưa CIDR vào Route Table nào?</code></pre>
+<p>Có thể sử dụng nhiều TGW Route Table để cô lập Dev và Prod, đồng thời cho cả hai truy cập Shared Services.</p>
+<p>Ngoài TGW Route Table, vẫn cần cấu hình VPC Route Table trỏ đến TGW.</p>
+<p>TGW hỗ trợ Cross-Account Sharing thông qua AWS RAM và Cross-Region Connectivity thông qua TGW Peering.</p>
+<h3>VPC Peering vs Transit Gateway</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VPC Peering</th><th scope="col">Transit Gateway</th></tr></thead><tbody><tr><td>Kiến trúc</td><td>Point-to-point</td><td>Hub-and-Spoke</td></tr>
+<tr><td>Transitive Routing</td><td>Không</td><td>Có</td></tr>
+<tr><td>Ít VPC</td><td>Phù hợp</td><td>Có thể không cần thiết</td></tr>
+<tr><td>Nhiều VPC</td><td>Mesh phức tạp</td><td>Quản lý tập trung</td></tr>
+<tr><td>Hybrid Connectivity</td><td>Hạn chế</td><td>Tích hợp VPN/DX</td></tr></tbody></table></div>
+<h3>BGP &amp; ECMP</h3>
+<p>BGP (Border Gateway Protocol): Cho phép Router tự động trao đổi Network Route, hỗ trợ Dynamic Routing và Failover.</p>
+<p>ECMP (Equal-Cost Multi-Path): Phân phối nhiều Network Flow qua các đường có cùng độ ưu tiên để tăng tổng Throughput.</p>
+<pre class="flow-diagram"><code class="language-text">                ┌── VPN Tunnel A
+On-premises ────┤                 ├── TGW
+                └── VPN Tunnel B</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cấu hình</th><th scope="col">ECMP</th></tr></thead><tbody><tr><td>VPN + VGW</td><td>Không</td></tr>
+<tr><td>VPN + TGW + Dynamic BGP</td><td>Có, khi bật VPN ECMP</td></tr>
+<tr><td>Static Routing VPN</td><td>Không</td></tr>
+<tr><td>Direct Connect</td><td>Có, với cấu hình BGP Multipath phù hợp</td></tr></tbody></table></div>
+<p>ECMP tăng tổng băng thông của nhiều Network Flow, không cộng dồn băng thông cho một TCP Flow duy nhất.</p>
+<h3>Giới hạn băng thông</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kết nối</th><th scope="col">Băng thông tối đa</th></tr></thead><tbody><tr><td>Standard VPN Tunnel</td><td>1,25 Gbps/Tunnel</td></tr>
+<tr><td>Large Bandwidth VPN Tunnel</td><td>5 Gbps/Tunnel</td></tr>
+<tr><td>Direct Connect</td><td>400 Gbps/Connection</td></tr>
+<tr><td>TGW VPC Attachment</td><td>100 Gbps/AZ mỗi chiều</td></tr></tbody></table></div>
+<p>Large Bandwidth VPN Tunnel chỉ hỗ trợ Transit Gateway hoặc Cloud WAN, không hỗ trợ VGW. Các thông số là giới hạn tối đa, không phải Throughput được đảm bảo. </p>
+<p>AWS Site-to-Site VPN+2</p>
+<h3>Direct Connect + VPN Backup</h3>
+<p>Kiến trúc Hybrid có khả năng chịu lỗi:</p>
+<pre class="flow-diagram"><code class="language-text">On-premises
+├── Direct Connect (Primary) ──┐
+└── Site-to-Site VPN (Backup) ─┼── TGW → AWS VPCs</code></pre>
+<p>Direct Connect sử dụng làm đường chính; VPN làm đường dự phòng khi Direct Connect gặp sự cố. Cần cấu hình Routing và Failover phù hợp.</p>
+<h3>[Ngừng hỗ trợ] AWS Private 5G</h3>
+<p>Dịch vụ xây dựng mạng di động riêng đã ngừng hỗ trợ từ 20/05/2025. </p>
+<p>AWS General Reference</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-networkingvpc" class="exam-tips"><h3 id="exam-tips-networkingvpc">Tóm tắt &amp; So sánh</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Dịch vụ</th></tr></thead><tbody><tr><td>Tạo mạng riêng trên AWS</td><td>VPC</td></tr>
+<tr><td>Kết nối Internet trực tiếp</td><td>Internet Gateway</td></tr>
+<tr><td>Private IPv4 truy cập Internet</td><td>NAT Gateway</td></tr>
+<tr><td>IPv6 outbound-only</td><td>Egress-only IGW</td></tr>
+<tr><td>Quản trị Private EC2</td><td>SSM Session Manager / Bastion</td></tr>
+<tr><td>Firewall cấp Resource</td><td>Security Group</td></tr>
+<tr><td>Firewall cấp Subnet</td><td>NACL</td></tr>
+<tr><td>Kiểm tra Traffic chuyên sâu</td><td>Network Firewall</td></tr>
+<tr><td>Ghi Metadata Traffic</td><td>VPC Flow Logs</td></tr>
+<tr><td>Phân tích Packet</td><td>Traffic Mirroring</td></tr>
+<tr><td>Kết nối trực tiếp hai VPC</td><td>VPC Peering</td></tr>
+<tr><td>Truy cập S3/DynamoDB private</td><td>Gateway Endpoint</td></tr>
+<tr><td>Truy cập AWS Service private</td><td>Interface Endpoint</td></tr>
+<tr><td>Cung cấp Internal Service cho VPC khác</td><td>PrivateLink</td></tr>
+<tr><td>Kết nối nhiều Application Service</td><td>VPC Lattice</td></tr>
+<tr><td>Nhân viên kết nối từ xa</td><td>Client VPN</td></tr>
+<tr><td>Kết nối On-premises nhanh, có mã hóa</td><td>Site-to-Site VPN</td></tr>
+<tr><td>Đường truyền riêng, ổn định</td><td>Direct Connect</td></tr>
+<tr><td>Direct Connect tới nhiều Region/VPC</td><td>DX Gateway</td></tr>
+<tr><td>Kết nối nhiều văn phòng qua AWS Backbone</td><td>SiteLink</td></tr>
+<tr><td>Hub định tuyến nhiều VPC/VPN/DX</td><td>Transit Gateway</td></tr></tbody></table></div>
+</div></aside>

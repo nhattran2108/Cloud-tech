@@ -1,0 +1,100 @@
+<details class="topic" data-track="Mô hình VPC của Google Cloud">
+<summary><span class="t-title">Mô hình VPC của Google Cloud</span></summary>
+<div class="body">
+<h3>Khác biệt cốt lõi so với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khía cạnh</th><th scope="col">Google Cloud VPC</th><th scope="col">AWS VPC</th></tr></thead><tbody><tr><td>Phạm vi</td><td>VPC là <strong>global</strong>; subnet là regional</td><td>VPC regional; subnet theo AZ</td></tr>
+<tr><td>Route giữa region</td><td>Tự có trong cùng VPC (backbone Google)</td><td>Cần peering/Transit Gateway</td></tr>
+<tr><td>Firewall</td><td>Firewall rule/policy áp lên VM theo network tag, service account hoặc secure tag</td><td>Security group + NACL</td></tr>
+<tr><td>Chia sẻ mạng giữa account/project</td><td>Shared VPC (host/service project)</td><td>RAM subnet sharing</td></tr></tbody></table></div>
+<h3>Thiết kế subnet &amp; IP</h3>
+<ul><li>Custom mode VPC (không dùng auto mode cho production) để kiểm soát dải IP, tránh trùng on-prem.</li>
+<li>Subnet có thể mở rộng dải chính sau khi tạo (không thu nhỏ được); secondary range cho GKE Pod/Service.</li>
+<li>Quy hoạch IP toàn tổ chức trước: dải cho từng region/môi trường, dự phòng cho GKE, PSC, Cloud Run Direct VPC egress.</li></ul>
+<h3>Ra Internet và tới dịch vụ Google</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>VM không có IP public cần ra Internet (update, gọi API bên ngoài)</td><td>Cloud NAT (managed, regional, không phải VM)</td></tr>
+<tr><td>VM không IP public gọi Google API (Cloud Storage, BigQuery)</td><td>Private Google Access trên subnet</td></tr>
+<tr><td>On-prem gọi Google API qua Interconnect, không qua Internet</td><td>Private Google Access cho on-prem: quảng bá dải <code>private.googleapis.com</code> / <code>restricted.googleapis.com</code> qua Cloud Router + DNS</td></tr>
+<tr><td>Kết hợp VPC Service Controls</td><td>Dùng <code>restricted.googleapis.com</code> để chỉ cho phép API hỗ trợ VPC SC</td></tr>
+<tr><td>Endpoint riêng cho Google API với IP nội bộ chọn được</td><td>Private Service Connect endpoint cho Google APIs</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Kết nối nhiều VPC: Shared VPC, peering, NCC, PSC">
+<summary><span class="t-title">Kết nối nhiều VPC: Shared VPC, peering, NCC, PSC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Mô hình</th><th scope="col">Transitive</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Shared VPC</td><td>Một host project sở hữu VPC; service project dùng subnet</td><td>Không áp dụng (cùng một VPC)</td><td>Một tổ chức muốn team mạng/bảo mật quản tập trung, team ứng dụng tự quản resource. Mặc định cho landing zone.</td></tr>
+<tr><td>VPC Network Peering</td><td>Point-to-point giữa hai VPC (cả khác org)</td><td><strong>Không</strong></td><td>Vài VPC cần nói chuyện, độ trễ thấp, không phí xử lý. Không cho dải IP trùng.</td></tr>
+<tr><td>Network Connectivity Center (NCC)</td><td>Hub global + spoke (VPC spoke, hybrid spoke: VPN/Interconnect/router appliance, producer VPC spoke)</td><td>Có, giữa các spoke trong hub</td><td>Nhiều VPC + nhiều site cần any-to-any; preset topology <strong>mesh</strong> (mặc định) hoặc <strong>star</strong> (nhóm center/edge để phân đoạn); site-to-site data transfer dùng Google làm WAN.</td></tr>
+<tr><td>Private Service Connect (PSC)</td><td>Consumer endpoint (IP nội bộ) → service attachment của producer</td><td>Không áp dụng</td><td>Cung cấp/tiêu thụ dịch vụ giữa VPC/tổ chức, dải IP được phép trùng, chỉ lộ một service chứ không cả mạng.</td></tr>
+<tr><td>Private services access</td><td>Peering với VPC do Google quản cho dịch vụ managed</td><td>Không</td><td>Cách cũ để Cloud SQL, Memorystore... có IP nội bộ; nhiều dịch vụ nay hỗ trợ PSC.</td></tr></tbody></table></div>
+<h3>Mẫu landing zone thường gặp</h3>
+<pre class="flow-diagram"><code class="language-text">Org
+ ├─ folder: network  → host project prod (Shared VPC prod), host project nonprod (Shared VPC nonprod)
+ │                    hybrid: Interconnect/HA VPN gắn vào VPC hub; NCC hub nối VPC spoke + site
+ ├─ folder: prod     → service projects (GKE, Cloud Run, Cloud SQL) dùng subnet Shared VPC prod
+ └─ folder: nonprod  → service projects dùng Shared VPC nonprod
+Dịch vụ dùng chung giữa nhiều tổ chức/đối tác: publish qua PSC (không peering cả mạng)</code></pre>
+<ul><li>Peering không transitive: A↔B, B↔C không cho A tới C; cũng không đi tiếp ra on-prem qua VPN của VPC khác (trừ cấu hình export custom route cho hybrid).</li>
+<li>Bẫy thường gặp: cần kết nối hàng chục VPC full-mesh bằng peering → vượt giới hạn và khó quản; dùng NCC hoặc Shared VPC.</li></ul>
+<p><strong>So với AWS</strong>: NCC ≈ Transit Gateway/Cloud WAN; PSC ≈ PrivateLink; Shared VPC ≈ RAM subnet sharing.</p>
+</div>
+</details>
+<details class="topic" data-track="Firewall, Cloud NGFW &amp; bảo vệ mạng">
+<summary><span class="t-title">Firewall, Cloud NGFW &amp; bảo vệ mạng</span></summary>
+<div class="body">
+<h3>Các lớp firewall policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Phạm vi</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Hierarchical firewall policy</td><td>Organization / folder</td><td>Guardrail toàn tổ chức (chặn dải nguy hiểm, cho phép dải health check), có thể <code>goto_next</code> để ủy quyền xuống dưới</td></tr>
+<tr><td>Global network firewall policy</td><td>Một hoặc nhiều VPC, mọi region</td><td>Quy tắc chung cho VPC, quản bằng IAM tách biệt</td></tr>
+<tr><td>Regional network firewall policy</td><td>Một region</td><td>Quy tắc theo region</td></tr>
+<tr><td>VPC firewall rules</td><td>Một VPC</td><td>Mô hình cũ, vẫn dùng được</td></tr></tbody></table></div>
+<ul><li>Target theo <strong>secure tag</strong> (IAM-governed, dùng cho micro-segmentation) hoặc service account, tốt hơn network tag (ai sửa VM cũng sửa được tag).</li>
+<li>Mặc định: implied deny ingress, allow egress. Bật firewall rules logging khi cần audit.</li></ul>
+<h3>Cloud NGFW tiers</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Thêm gì</th></tr></thead><tbody><tr><td>Essentials</td><td>Rule theo IP, port, protocol, tag; không phí thêm</td></tr>
+<tr><td>Standard</td><td>FQDN object, threat intelligence (danh sách IP độc hại)</td></tr>
+<tr><td>Enterprise</td><td>Intrusion detection and prevention (IPS), URL filtering, kiểm tra Layer 7 (có thể kèm TLS inspection) qua firewall endpoint</td></tr></tbody></table></div>
+<p>Yêu cầu "intrusion protection" trong đề → Cloud NGFW Enterprise (IPS) cho traffic east-west/north-south trong VPC; Cloud Armor cho traffic web vào qua LB. Có thể chèn virtual appliance bên thứ ba bằng internal passthrough NLB làm next hop.</p>
+<h3>Cloud Armor</h3>
+<ul><li>WAF + chống DDoS gắn vào load balancer (chủ yếu external Application LB, proxy NLB...): rule OWASP preconfigured, rate limiting, geo/IP allow/deny, bot management với reCAPTCHA, Adaptive Protection (ML phát hiện tấn công L7).</li>
+<li>Cloud Armor Enterprise: thêm bảo vệ DDoS nâng cao, threat intelligence, hỗ trợ phản ứng DDoS.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Load balancing &amp; phân phối nội dung">
+<summary><span class="t-title">Load balancing &amp; phân phối nội dung</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Load balancer</th><th scope="col">Phạm vi</th><th scope="col">Kiểu</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Global external Application LB</td><td>Global (Premium Tier), anycast IP</td><td>Proxy L7 HTTP(S)</td><td>Web/API toàn cầu, Cloud CDN, Cloud Armor, backend nhiều region, serverless NEG, backend bucket</td></tr>
+<tr><td>Regional external Application LB</td><td>Một region</td><td>Proxy L7</td><td>Yêu cầu dữ liệu/terminate TLS trong một region, Standard Tier</td></tr>
+<tr><td>Internal Application LB (regional / cross-region)</td><td>Nội bộ VPC</td><td>Proxy L7</td><td>Microservice nội bộ, traffic từ on-prem qua Interconnect; cross-region cho HA nội bộ</td></tr>
+<tr><td>External proxy Network LB</td><td>Global hoặc regional</td><td>Proxy L4 TCP/SSL</td><td>TCP không phải HTTP cần anycast global, offload TLS</td></tr>
+<tr><td>External passthrough Network LB</td><td>Regional</td><td>Passthrough L4 TCP/UDP</td><td>Giữ nguyên IP client, UDP (game, VoIP), phản hồi trực tiếp từ backend</td></tr>
+<tr><td>Internal passthrough Network LB</td><td>Regional</td><td>Passthrough L4</td><td>LB nội bộ TCP/UDP, next hop cho appliance, HA cho database tự quản</td></tr></tbody></table></div>
+<h3>Quy tắc chọn nhanh</h3>
+<div class="flow"><div class="node">HTTP(S)?</div>
+<div class="arrow">↓ Có: người dùng Internet toàn cầu → Global external Application LB; nội bộ → Internal Application LB</div>
+<div class="node">TCP/UDP</div>
+<div class="arrow">↓ Cần giữ IP client hoặc UDP → passthrough NLB; cần anycast/TLS offload → proxy NLB</div>
+<div class="node">Chỉ một region, Standard Tier → bản regional</div></div>
+<ul><li><strong>Network Service Tiers</strong>: Premium (traffic đi trên backbone Google, cần cho LB global) vs Standard (đi Internet công cộng tới region, rẻ hơn, chỉ LB regional).</li>
+<li><strong>Cloud CDN</strong> gắn vào global external Application LB (backend service hoặc backend bucket); <strong>Media CDN</strong> cho streaming video quy mô lớn.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Team mạng quản VPC tập trung, team ứng dụng tự tạo VM/GKE trong project riêng</td><td>Shared VPC</td><td>Tách quyền mạng và ứng dụng. Bẫy: mỗi project một VPC rồi peering.</td></tr>
+<tr><td>Cung cấp API nội bộ cho đối tác ở tổ chức khác, dải IP hai bên trùng nhau</td><td>Private Service Connect</td><td>Chỉ lộ service, cho phép trùng IP. Bẫy: VPC peering (không cho IP trùng, lộ cả mạng).</td></tr>
+<tr><td>Hàng chục VPC và nhiều site on-prem cần kết nối any-to-any, quản lý tập trung</td><td>Network Connectivity Center (VPC spoke + hybrid spoke)</td><td>Hub transitive. Bẫy: full-mesh peering (không transitive).</td></tr>
+<tr><td>VM không IP public cần đọc Cloud Storage</td><td>Private Google Access</td><td>Không cần NAT cho Google API. Bẫy: Cloud NAT (cũng được nhưng không cần thiết, tốn phí xử lý).</td></tr>
+<tr><td>Cần phát hiện và chặn xâm nhập (IPS) cho traffic giữa các workload trong VPC</td><td>Cloud NGFW Enterprise</td><td>IPS tích hợp. Bẫy: Cloud Armor (bảo vệ traffic đi vào qua load balancer, không kiểm tra traffic VM-VM).</td></tr>
+<tr><td>Chặn SSH từ Internet cho toàn bộ tổ chức, team con không gỡ được</td><td>Hierarchical firewall policy ở organization</td><td>Đánh giá trước policy cấp VPC. Bẫy: VPC firewall rule ở từng project.</td></tr>
+<tr><td>Game UDP cần giữ IP client, phân tải trong region</td><td>External passthrough Network LB</td><td>L4 passthrough, giữ IP nguồn. Bẫy: Application LB (chỉ HTTP).</td></tr>
+<tr><td>Website toàn cầu cần WAF chống OWASP Top 10 và cache nội dung tĩnh</td><td>Global external Application LB + Cloud Armor + Cloud CDN</td><td>Tất cả gắn cùng LB. Bẫy: NGFW cho lọc web.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-design" class="exam-tips"><h3 id="exam-tips-vpc-design">Tóm tắt</h3><div class="body">
+<ul><li>VPC global, subnet regional; custom mode, quy hoạch IP trước (kể cả dải GKE).</li>
+<li>Shared VPC (quản tập trung) / peering (không transitive, không trùng IP) / NCC (hub transitive, mesh hoặc star) / PSC (service-level, cho phép trùng IP).</li>
+<li>Cloud NAT cho Internet egress; Private Google Access cho Google API; restricted.googleapis.com khi có VPC SC.</li>
+<li>Firewall: hierarchical (org/folder) → network firewall policy → VPC rules; secure tag; NGFW Enterprise = IPS.</li>
+<li>LB: global external Application LB (CDN, Armor, multi-region); passthrough NLB giữ IP client/UDP; internal LB cho nội bộ.</li>
+<li>Cloud Armor: WAF, DDoS, rate limit, Adaptive Protection cho LB external.</li></ul>
+</div></aside>

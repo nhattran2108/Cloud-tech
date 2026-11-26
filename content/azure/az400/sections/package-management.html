@@ -1,0 +1,135 @@
+<details class="topic">
+<summary><span class="t-title">Chọn công cụ: Azure Artifacts, GitHub Packages, ACR</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Azure Artifacts</th><th scope="col">GitHub Packages</th><th scope="col">Azure Container Registry</th></tr></thead><tbody><tr><td>Định dạng</td><td>NuGet, npm, Maven/Gradle, Python, Cargo, Universal Packages</td><td>npm, Maven, Gradle, NuGet, RubyGems, Container registry (<code>ghcr.io</code>)</td><td>Docker/OCI image, Helm chart OCI, artifact OCI</td></tr>
+<tr><td>Upstream source (proxy public registry)</td><td>Có (nuget.org, npmjs, PyPI, Maven Central, crates.io...) + feed khác</td><td>Không có upstream kiểu feed</td><td>Artifact cache (pull-through) cho registry công khai</td></tr>
+<tr><td>View/promote</td><td>@Local, @Prerelease, @Release</td><td>Không</td><td>Tag, repository, import giữa registry</td></tr>
+<tr><td>Xác thực trong CI</td><td>Build service identity + task Authenticate</td><td><code>GITHUB_TOKEN</code> với <code>packages: write</code></td><td>Managed identity / service connection / OIDC</td></tr>
+<tr><td>Hợp khi</td><td>Pipeline Azure DevOps, cần upstream + view, gói nhị phân lớn (Universal)</td><td>Code và Actions ở GitHub, quyền gắn với repo</td><td>Image chạy trên AKS/App Service/Container Apps</td></tr></tbody></table></div>
+<p><strong>Bẫy thường gặp</strong>: Azure Artifacts <em>không</em> lưu container image → dùng ACR (hoặc ghcr.io). Pipeline artifact (output của run) khác package feed (phân phối có version cho người dùng).</p>
+<p><strong>So với AWS/GCP</strong>: Azure Artifacts ≈ AWS CodeArtifact / Artifact Registry (language repo); ACR ≈ ECR / Artifact Registry (Docker).</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Feed, view &amp; upstream source</span></summary>
+<div class="body">
+<h3>Feed</h3>
+<ul><li><strong>Project-scoped feed</strong> (khuyến nghị): quyền và hiển thị theo project. Organization-scoped feed: dùng chung toàn org.</li>
+<li>Quyền feed: Feed Owner, Feed Administrator, Feed Publisher (Contributor), Feed and Upstream Reader (Collaborator — được lưu package từ upstream), Feed Reader.</li>
+<li>Pipeline publish cần cấp quyền Feed Publisher cho <code>{Project} Build Service ({Org})</code> hoặc <code>Project Collection Build Service</code> tùy job authorization scope.</li>
+<li>Retention của feed: giới hạn số version tối đa mỗi package, giữ lại package được tải gần đây; package đã bị xóa vào Recycle Bin.</li></ul>
+<h3>View</h3>
+<div class="flow flow-h"><div class="node">Publish → @Local (mọi version)</div><div class="arrow">→</div><div class="node">Promote → @Prerelease (đã qua test tích hợp)</div><div class="arrow">→</div><div class="node">Promote → @Release (ổn định)</div></div>
+<ul><li>Team khác chỉ kết nối tới <code>feed@Release</code> → không thấy bản thử nghiệm. Có thể tạo view tùy chỉnh.</li>
+<li>Promote là gắn view, không tạo bản sao; package version là <strong>bất biến</strong> (không publish đè cùng version, kể cả sau khi xóa).</li></ul>
+<h3>Upstream source</h3>
+<pre class="flow-diagram"><code class="language-text">Dev / Pipeline ──► feed "contoso"  (một nguồn duy nhất trong nuget.config / .npmrc)
+                      ├─ package nội bộ (@Local)
+                      ├─ upstream: feed "shared-lib@Release"
+                      └─ upstream: nuget.org / npmjs.com / PyPI ...
+   Package lấy từ upstream được LƯU vào feed → vẫn dùng được nếu upstream gỡ/không truy cập được</code></pre>
+<ul><li>Lợi ích: một endpoint, cache, kiểm soát/audit dependency, tránh phụ thuộc trực tiếp Internet.</li>
+<li><strong>Dependency confusion</strong>: khi package nội bộ đã có trong feed, Azure Artifacts mặc định chặn version cùng tên từ upstream công khai (thiết lập "allow externally sourced versions" chỉ bật khi thật cần). Cấu hình client chỉ dùng <em>một</em> feed, không trộn nhiều nguồn.</li></ul>
+<pre><code class="language-yaml"># Azure Pipelines: restore qua feed (có upstream) rồi publish NuGet
+steps:
+- task: NuGetAuthenticate@1
+- script: dotnet restore --configfile nuget.config
+- script: dotnet pack src/Contoso.Core -c Release -o $(Build.ArtifactStagingDirectory) -p:PackageVersion=$(packageVersion)
+- task: DotNetCoreCLI@2
+  inputs:
+    command: push
+    packagesToPush: $(Build.ArtifactStagingDirectory)/*.nupkg
+    nuGetFeedType: internal
+    publishVstsFeed: 'Web/contoso'      # project/feed</code></pre>
+<pre><code class="language-bash"># Universal Package: gói nhị phân lớn có version
+az artifacts universal publish --organization https://dev.azure.com/contoso \
+  --project Web --scope project --feed contoso \
+  --name ml-model --version 2.1.0 --path ./model --description "Model v2.1.0"</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">GitHub Packages</span></summary>
+<div class="body">
+<pre><code class="language-yaml">name: publish-npm
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+        registry-url: https://npm.pkg.github.com
+        scope: '@contoso'
+    - run: npm ci &amp;&amp; npm publish
+      env:
+        NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: Push image lên ghcr.io
+      run: |
+        echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+        docker build -t ghcr.io/contoso/web:${{ github.ref_name }} .
+        docker push ghcr.io/contoso/web:${{ github.ref_name }}</code></pre>
+<ul><li>Package có thể liên kết với repo để <strong>kế thừa quyền</strong> repo; Actions trong repo đó dùng <code>GITHUB_TOKEN</code>.</li>
+<li>Ngoài Actions (máy dev): dùng PAT có scope <code>read:packages</code>/<code>write:packages</code>.</li>
+<li>Package public miễn phí; private tính theo dung lượng/băng thông vượt hạn mức của gói.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Versioning: SemVer, CalVer &amp; version pipeline artifact</span></summary>
+<div class="body">
+<h3>Semantic Versioning</h3>
+<pre class="flow-diagram"><code class="language-text">MAJOR . MINOR . PATCH - prerelease + build
+  2   .   4   .   1   -  beta.3   + 20261124.7
+  │       │       └─ sửa lỗi, tương thích ngược
+  │       └─ thêm tính năng, tương thích ngược
+  └─ thay đổi phá vỡ (breaking change)</code></pre>
+<ul><li>Prerelease (<code>-alpha</code>, <code>-rc.1</code>) xếp trước bản chính thức; build metadata (<code>+...</code>) không ảnh hưởng thứ tự.</li>
+<li>Range: npm <code>^2.4.1</code> (cho phép MINOR/PATCH), <code>~2.4.1</code> (chỉ PATCH); NuGet <code>[2.4,3.0)</code>. Lock file (<code>package-lock.json</code>, <code>packages.lock.json</code>) để build tái lập.</li></ul>
+<h3>Calendar Versioning</h3>
+<ul><li>Dạng <code>YYYY.MM.DD</code>, <code>YY.MM</code>, <code>YYYY.MM.MICRO</code> — hợp sản phẩm phát hành theo lịch (app, OS, dịch vụ nội bộ), khi "tương thích API" ít ý nghĩa.</li>
+<li>SemVer hợp thư viện/API có người dùng phụ thuộc; CalVer cho biết bản đã cũ bao lâu.</li></ul>
+<h3>Version cho pipeline artifact</h3>
+<pre><code class="language-yaml">name: $(major).$(minor).$(Rev:r)          # build number của run
+variables:
+  major: 2
+  minor: 4
+  patch: $[counter(format('{0}.{1}', variables['major'], variables['minor']), 0)]   # tự reset khi đổi minor
+  packageVersion: $(major).$(minor).$(patch)
+steps:
+- script: echo "Version $(packageVersion)"
+- task: PublishPipelineArtifact@1
+  inputs:
+    targetPath: $(Build.ArtifactStagingDirectory)
+    artifact: web-$(packageVersion)</code></pre>
+<ul><li>Biến ngày: <code>$(Date:yyyyMMdd)</code> + <code>$(Rev:r)</code> cho CalVer-style build number.</li>
+<li>Công cụ tính version từ Git: GitVersion (MIT), Nerdbank.GitVersioning (MIT), semantic-release (MIT).</li>
+<li><code>PublishPipelineArtifact</code> (nhanh, dedup) thay cho <code>PublishBuildArtifacts</code> (cũ); GitHub: <code>actions/upload-artifact</code>.</li>
+<li>Container image: tag theo SemVer + commit SHA, deploy theo digest; không dựa vào <code>latest</code>.</li>
+<li>Build once, deploy many: cùng một artifact có version được promote qua dev → test → prod.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Build phải chạy được khi nuget.org gián đoạn, và audit package bên ngoài</td><td>Feed Azure Artifacts có upstream nuget.org, client chỉ trỏ feed</td><td>Commit thư mục packages vào repo làm phình repo</td></tr>
+<tr><td>Team khác chỉ được dùng bản đã kiểm thử của thư viện nội bộ</td><td>Promote lên view @Release, cho team đó kết nối <code>feed@Release</code></td><td>Feed riêng cho mỗi giai đoạn phải publish lại, dễ lệch</td></tr>
+<tr><td>Kẻ tấn công publish package trùng tên nội bộ lên npmjs với version cao hơn</td><td>Một feed với upstream, giữ mặc định chặn externally sourced versions</td><td>Trộn nhiều registry trong .npmrc gây dependency confusion</td></tr>
+<tr><td>Pipeline lỗi 403 khi push NuGet vào feed</td><td>Cấp Feed Publisher (Contributor) cho Build Service identity</td><td>Tạo PAT cá nhân đưa vào pipeline là sai thực hành</td></tr>
+<tr><td>Lưu Docker image cho AKS trong Azure DevOps</td><td>Azure Container Registry</td><td>Azure Artifacts không hỗ trợ container image</td></tr>
+<tr><td>Phân phối model ML 5 GB có version cho pipeline khác</td><td>Universal Packages</td><td>Git LFS dành cho nguồn, không phải phân phối build output</td></tr>
+<tr><td>Thư viện có breaking change trong API</td><td>Tăng MAJOR theo SemVer</td><td>Tăng MINOR làm người dùng <code>^</code> tự nhận bản phá vỡ</td></tr>
+<tr><td>Ứng dụng nội bộ phát hành mỗi tháng, muốn version thể hiện thời điểm</td><td>CalVer (ví dụ <code>2026.11.1</code>)</td><td>SemVer không cho biết thời điểm phát hành</td></tr>
+<tr><td>Patch tự tăng và reset về 0 khi đổi minor</td><td><code>counter()</code> với seed là chuỗi major.minor</td><td><code>$(Rev:r)</code> reset theo build number format, không theo biến tùy ý</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Azure Artifacts: NuGet/npm/Maven/Python/Cargo/Universal; không có container → ACR hoặc ghcr.io.</li>
+<li>View @Local/@Prerelease/@Release để promote; version bất biến; upstream cache public registry và feed khác.</li>
+<li>Dependency confusion: một feed, upstream, chặn externally sourced versions.</li>
+<li>GitHub Packages dùng <code>GITHUB_TOKEN</code> + <code>packages: write</code>; quyền kế thừa repo.</li>
+<li>SemVer cho thư viện/API, CalVer cho phát hành theo lịch; <code>counter()</code>, <code>$(Rev:r)</code>, GitVersion cho version artifact.</li></ul></aside>

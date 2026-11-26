@@ -1,0 +1,170 @@
+<details class="topic" data-track="Virtual network và subnet">
+<summary><span class="t-title">Virtual network và subnet</span></summary>
+<div class="body">
+<h3>Đặc điểm</h3>
+<ul><li>VNet là <strong>regional</strong> (một region, trải mọi zone), thuộc một subscription. Subnet nằm trong VNet và cũng trải mọi zone của region.</li>
+<li><strong>Address space</strong>: một hoặc nhiều CIDR (nên dùng RFC 1918: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16); không trùng với on-prem và VNet sẽ peer. Có thể thêm/sửa address space sau khi tạo (VNet đã peer phải <strong>Sync</strong> peering).</li>
+<li>Mỗi subnet <strong>Azure giữ 5 IP</strong>: địa chỉ network, .1 (gateway mặc định), .2 và .3 (Azure DNS), và broadcast. Subnet IPv4 nhỏ nhất /29 (3 IP dùng được).</li>
+<li>Traffic giữa các subnet trong cùng VNet được định tuyến mặc định (system route) — lọc bằng NSG.</li>
+<li>Sửa dải subnet chỉ khi không có resource dùng (hoặc dải mới vẫn chứa IP đang dùng).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Subnet đặc biệt</th><th scope="col">Dùng cho</th><th scope="col">Kích thước khuyến nghị</th></tr></thead><tbody><tr><td><code>GatewaySubnet</code></td><td>VPN Gateway / ExpressRoute gateway</td><td>/27 trở lên</td></tr>
+<tr><td><code>AzureBastionSubnet</code></td><td>Azure Bastion</td><td>/26 trở lên</td></tr>
+<tr><td><code>AzureFirewallSubnet</code></td><td>Azure Firewall</td><td>/26</td></tr>
+<tr><td><code>RouteServerSubnet</code></td><td>Azure Route Server</td><td>/26 hoặc lớn hơn</td></tr>
+<tr><td>Subnet delegated</td><td>PaaS inject (App Service integration, ACI, SQL MI, Container Apps...)</td><td>Theo dịch vụ</td></tr></tbody></table></div>
+<pre><code class="language-bash">az network vnet create -g rg-net -n vnet-hub -l southeastasia --address-prefixes 10.10.0.0/16 \
+  --subnet-name snet-web --subnet-prefixes 10.10.1.0/24
+az network vnet subnet create -g rg-net --vnet-name vnet-hub -n snet-app --address-prefixes 10.10.2.0/24 \
+  --default-outbound false
+az network vnet subnet create -g rg-net --vnet-name vnet-hub -n AzureBastionSubnet --address-prefixes 10.10.250.0/26
+az network vnet update -g rg-net -n vnet-hub --add addressSpace.addressPrefixes 10.20.0.0/16
+az network vnet subnet update -g rg-net --vnet-name vnet-hub -n snet-appsvc --delegations Microsoft.Web/serverFarms</code></pre>
+<h3>IP private của VM</h3>
+<ul><li>NIC có IP private <strong>Dynamic</strong> (mặc định, giữ nguyên tới khi deallocate/xóa) hoặc <strong>Static</strong> (đặt ở Azure, không đặt tĩnh trong OS).</li>
+<li>DNS mặc định: Azure-provided DNS (168.63.129.16) hoặc custom DNS server đặt ở VNet/NIC (cần restart VM để nhận).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Virtual network peering">
+<summary><span class="t-title">Virtual network peering</span></summary>
+<div class="body">
+<ul><li>Nối hai VNet qua backbone Microsoft, latency thấp, băng thông cao; <strong>regional</strong> (cùng region) hoặc <strong>global</strong> (khác region). Cùng/khác subscription, khác tenant đều được.</li>
+<li>Address space <strong>không được trùng</strong>.</li>
+<li><strong>Không transitive</strong>: A↔B, B↔C không cho A↔C. Giải pháp: peer trực tiếp, hub NVA/Azure Firewall với UDR, hoặc Azure Virtual Network Manager (mesh/hub-spoke), Virtual WAN.</li>
+<li>Phải có link ở <strong>cả hai phía</strong> (portal tạo cả hai cùng lúc nếu có quyền); trạng thái <em>Initiated</em> → <em>Connected</em>. Quyền: Network Contributor (hoặc custom có <code>virtualNetworkPeerings/write</code>) trên cả hai VNet.</li>
+<li>Peering có tính phí traffic ingress/egress qua peering (global đắt hơn).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn (mỗi phía)</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Allow access to the peered VNet</td><td>Cho phép traffic giữa hai VNet (mặc định bật)</td></tr>
+<tr><td><strong>Allow forwarded traffic</strong></td><td>Nhận traffic không xuất phát từ VNet peer (vd. đi qua NVA ở hub)</td></tr>
+<tr><td><strong>Allow gateway transit</strong> (đặt ở hub)</td><td>Cho VNet peer dùng VPN/ExpressRoute gateway của hub</td></tr>
+<tr><td><strong>Use remote gateways</strong> (đặt ở spoke)</td><td>Spoke dùng gateway của hub; spoke không được có gateway riêng</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">          on-prem
+             │ VPN / ExpressRoute
+      ┌──────┴───────┐
+      │  vnet-hub    │  VPN gateway, Azure Firewall   (Allow gateway transit)
+      └──┬────────┬──┘
+   peering│        │peering
+  ┌───────┴──┐  ┌──┴───────┐
+  │ spoke-a  │  │ spoke-b  │   (Use remote gateways, Allow forwarded traffic)
+  └──────────┘  └──────────┘
+spoke-a ↔ spoke-b: không tự thông → UDR 0.0.0.0/0 hoặc dải spoke → next hop Firewall ở hub</code></pre>
+<pre><code class="language-bash">az network vnet peering create -g rg-net -n hub-to-spokeA --vnet-name vnet-hub \
+  --remote-vnet /subscriptions/&lt;sub&gt;/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke-a \
+  --allow-vnet-access --allow-forwarded-traffic --allow-gateway-transit
+az network vnet peering create -g rg-spoke -n spokeA-to-hub --vnet-name vnet-spoke-a \
+  --remote-vnet &lt;hub-vnet-id&gt; --allow-vnet-access --allow-forwarded-traffic --use-remote-gateways
+az network vnet peering list -g rg-net --vnet-name vnet-hub -o table
+az network vnet peering sync -g rg-net --vnet-name vnet-hub -n hub-to-spokeA   # sau khi đổi address space</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>VNet regional, subnet trải zone</td><td>VPC regional, subnet theo AZ</td><td>VPC global, subnet regional</td></tr>
+<tr><td>VNet peering (không transitive)</td><td>VPC peering (không transitive)</td><td>VPC Network Peering (không transitive)</td></tr>
+<tr><td>Gateway transit / Virtual WAN</td><td>Transit Gateway</td><td>Network Connectivity Center</td></tr>
+<tr><td>Route table (UDR)</td><td>Route table</td><td>Custom static route</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Public IP address và outbound">
+<summary><span class="t-title">Public IP address và outbound</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Giá trị (Standard SKU)</th></tr></thead><tbody><tr><td>SKU</td><td><strong>Standard</strong> (Basic SKU đã retire 30/09/2025)</td></tr>
+<tr><td>Allocation</td><td><strong>Static</strong></td></tr>
+<tr><td>Bảo mật</td><td><strong>Secure by default</strong>: đóng inbound, phải có NSG cho phép</td></tr>
+<tr><td>Availability zone</td><td>Zone-redundant (mặc định ở region có zone), zonal, hoặc no-zone; không đổi sau khi tạo</td></tr>
+<tr><td>IP version</td><td>IPv4 hoặc IPv6</td></tr>
+<tr><td>Tier</td><td>Regional, hoặc Global (cho cross-region load balancer)</td></tr>
+<tr><td>Routing preference</td><td>Microsoft network (mặc định) hoặc Internet (rẻ hơn, đi ISP sớm)</td></tr>
+<tr><td>DNS name label</td><td><code>&lt;label&gt;.&lt;region&gt;.cloudapp.azure.com</code></td></tr></tbody></table></div>
+<ul><li>Gắn vào: NIC (ipconfig) của VM, frontend Load Balancer, NAT gateway, VPN gateway, Application Gateway, Azure Firewall, Bastion.</li>
+<li><strong>Public IP prefix</strong>: dải IP public liên tục, cố định — tiện cho whitelist phía đối tác.</li>
+<li>Gỡ public IP khỏi NIC: dissociate trên ipconfig; IP Standard vẫn tính phí khi không gắn.</li>
+<li>Chuyển IP từ VM sang VM khác: dissociate rồi associate (IP static giữ nguyên).</li></ul>
+<h3>Outbound từ VM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương thức (ưu tiên giảm dần)</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td><strong>NAT gateway</strong> trên subnet</td><td>Khuyến nghị: SNAT có quy mô, IP outbound cố định, ưu tiên cao nhất</td></tr>
+<tr><td>Public IP gắn trực tiếp NIC</td><td>VM vừa inbound vừa outbound bằng IP đó</td></tr>
+<tr><td>Standard Load Balancer + outbound rules</td><td>Cấp phát SNAT port thủ công</td></tr>
+<tr><td>UDR 0.0.0.0/0 → Azure Firewall/NVA</td><td>Kiểm soát/inspect egress tập trung</td></tr>
+<tr><td>Default outbound access</td><td>IP ngầm do Microsoft sở hữu, có thể đổi; đang bị loại bỏ dần</td></tr></tbody></table></div>
+<ul><li>Theo API phát hành sau 31/03/2026, <strong>VNet mới mặc định có subnet private</strong> (<code>defaultOutboundAccess = false</code>): VM cần phương thức outbound tường minh để ra internet (kể cả Windows Update/activation). VNet hiện có không bị đổi; portal đã mặc định private subnet.</li>
+<li>Đổi subnet private ↔ non-private: VM phải <strong>stop/deallocate</strong> để có hiệu lực. VMSS Flexible không có default outbound.</li></ul>
+<pre><code class="language-bash">az network public-ip create -g rg-net -n pip-web01 --sku Standard --allocation-method Static \
+  --zone 1 2 3 --dns-name contoso-web01
+az network nic ip-config update -g rg-web --nic-name vm-web01-nic -n ipconfig1 --public-ip-address pip-web01
+az network nic ip-config update -g rg-web --nic-name vm-web01-nic -n ipconfig1 --remove publicIpAddress
+az network public-ip prefix create -g rg-net -n pipp-egress --length 30
+az network nat gateway create -g rg-net -n natgw-hub --public-ip-addresses pip-nat --idle-timeout 10
+az network vnet subnet update -g rg-net --vnet-name vnet-hub -n snet-app --nat-gateway natgw-hub</code></pre>
+</div>
+</details>
+<details class="topic" data-track="User-defined route (UDR)">
+<summary><span class="t-title">User-defined route (UDR)</span></summary>
+<div class="body">
+<h3>Chọn route</h3>
+<ol><li><strong>Longest prefix match</strong>: route có prefix cụ thể nhất thắng (10.1.1.0/24 thắng 10.1.0.0/16).</li>
+<li>Cùng prefix: <strong>UDR</strong> &gt; <strong>BGP</strong> (VPN/ExpressRoute) &gt; <strong>system route</strong>.</li></ol>
+<div class="table-wrap"><table><thead><tr><th scope="col">Next hop type</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td><strong>Virtual appliance</strong></td><td>IP private của NVA/Azure Firewall; NIC NVA phải bật <strong>IP forwarding</strong> (và bật forwarding trong OS)</td></tr>
+<tr><td>Virtual network gateway</td><td>Gửi qua VPN gateway (forced tunneling về on-prem)</td></tr>
+<tr><td>Virtual network</td><td>Định tuyến trong VNet (ghi đè route rộng hơn)</td></tr>
+<tr><td>Internet</td><td>Ra internet (không hoạt động ở private subnet nếu không có outbound tường minh)</td></tr>
+<tr><td><strong>None</strong></td><td>Drop traffic</td></tr></tbody></table></div>
+<ul><li><strong>Route table</strong> gắn vào <strong>subnet</strong> (không gắn NIC); một route table gắn nhiều subnet, mỗi subnet tối đa một route table; route table và VNet phải cùng region và subscription.</li>
+<li>Address prefix có thể là CIDR hoặc <strong>service tag</strong> (vd. <code>Storage</code>, <code>AzureMonitor</code>).</li>
+<li><em>Propagate gateway routes</em> = No: không nhận route BGP từ gateway vào subnet đó.</li>
+<li>Không đặt UDR 0.0.0.0/0 vào <code>GatewaySubnet</code> (trừ kịch bản đặc biệt) và không gắn route table chặn traffic quản trị vào AzureBastionSubnet.</li>
+<li>System route mặc định: VNet address space → Virtual network; 0.0.0.0/0 → Internet; dải private RFC1918 và 100.64.0.0/10 → None (khi không thuộc VNet); peering/gateway thêm route tương ứng.</li></ul>
+<pre><code class="language-bash">az network route-table create -g rg-net -n rt-spoke --disable-bgp-route-propagation false
+az network route-table route create -g rg-net --route-table-name rt-spoke -n default-to-fw \
+  --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address 10.10.3.4
+az network route-table route create -g rg-net --route-table-name rt-spoke -n block-mgmt \
+  --address-prefix 10.50.0.0/16 --next-hop-type None
+az network vnet subnet update -g rg-spoke --vnet-name vnet-spoke-a -n snet-app --route-table \
+  /subscriptions/&lt;sub&gt;/resourceGroups/rg-net/providers/Microsoft.Network/routeTables/rt-spoke
+az network nic update -g rg-net -n nva01-nic --ip-forwarding true
+az network nic show-effective-route-table -g rg-web -n vm-web01-nic -o table</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Troubleshoot kết nối mạng">
+<summary><span class="t-title">Troubleshoot kết nối mạng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng/câu hỏi</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Gói từ VM A tới IP:port có bị NSG chặn? Rule nào?</td><td>Network Watcher <strong>IP flow verify</strong> / <strong>NSG diagnostics</strong></td></tr>
+<tr><td>Traffic đi đâu (next hop nào, route nào)?</td><td><strong>Next hop</strong>, <strong>effective routes</strong> của NIC</td></tr>
+<tr><td>Rule NSG hiệu lực (gộp subnet + NIC)?</td><td><strong>Effective security rules</strong></td></tr>
+<tr><td>Kết nối VM → VM/FQDN/URL có thành công, chặn ở đâu, latency?</td><td><strong>Connection troubleshoot</strong></td></tr>
+<tr><td>Theo dõi kết nối liên tục, cảnh báo khi rớt</td><td><strong>Connection monitor</strong></td></tr>
+<tr><td>Bắt gói tin</td><td><strong>Packet capture</strong> (cần Network Watcher agent extension)</td></tr>
+<tr><td>Phân tích luồng traffic</td><td><strong>VNet flow logs</strong> + Traffic analytics (NSG flow logs không tạo mới được nữa, retire 30/09/2027)</td></tr>
+<tr><td>VPN không lên</td><td>VPN troubleshoot</td></tr></tbody></table></div>
+<h3>Checklist</h3>
+<ol><li>VM đang chạy? NIC có IP đúng subnet? (effective routes/NSG chỉ xem được khi VM running)</li>
+<li>NSG ở subnet <strong>và</strong> NIC đều cho phép? (cả inbound phía đích và outbound phía nguồn)</li>
+<li>UDR có đẩy traffic tới NVA/None? NVA có IP forwarding?</li>
+<li>Peering Connected? Allow forwarded traffic/gateway transit đúng? Address space trùng?</li>
+<li>DNS phân giải đúng (private DNS zone link, custom DNS)?</li>
+<li>Firewall trong OS (Windows Firewall, iptables), dịch vụ có listen port?</li>
+<li>Outbound internet: subnet private không có NAT gateway/public IP?</li></ol>
+<pre><code class="language-bash">az network watcher test-ip-flow -g rg-web --vm vm-web01 --direction Inbound --protocol TCP \
+  --local 10.10.1.4:443 --remote 203.0.113.10:50000
+az network watcher show-next-hop -g rg-web --vm vm-web01 --source-ip 10.10.1.4 --dest-ip 10.20.1.5
+az network watcher test-connectivity -g rg-web --source-resource vm-web01 --dest-address 10.20.1.5 --dest-port 1433
+az network nic list-effective-nsg -g rg-web -n vm-web01-nic</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Subnet /28 cần chứa bao nhiêu VM?</td><td>11 (16 - 5 IP Azure giữ)</td><td>14 là cách tính on-prem (trừ 2)</td></tr>
+<tr><td>VNet1 peer VNet2, VNet2 peer VNet3; VM ở VNet1 không tới VNet3</td><td>Peering không transitive — peer VNet1↔VNet3 hoặc định tuyến qua NVA ở VNet2</td><td>Bật Allow forwarded traffic một mình không đủ, cần UDR + NVA</td></tr>
+<tr><td>Spoke dùng VPN gateway của hub để ra on-prem</td><td>Hub: Allow gateway transit; spoke: Use remote gateways</td><td>Tạo gateway riêng ở spoke tốn chi phí và xung đột với Use remote gateways</td></tr>
+<tr><td>Không tạo được peering giữa hai VNet</td><td>Kiểm tra address space trùng</td><td>Khác region/subscription vẫn peer được</td></tr>
+<tr><td>Mọi traffic internet từ subnet phải qua Azure Firewall</td><td>Route table: 0.0.0.0/0 → Virtual appliance (IP firewall), gắn subnet</td><td>NSG không chuyển hướng traffic</td></tr>
+<tr><td>NVA nhận traffic nhưng không chuyển tiếp</td><td>Bật IP forwarding trên NIC (và trong OS)</td><td>Thêm public IP không liên quan</td></tr>
+<tr><td>VM trong VNet mới tạo 2026 không ra internet được</td><td>Subnet private mặc định — gắn NAT gateway (hoặc public IP/LB outbound rule)</td><td>Mở NSG outbound không tạo được đường ra</td></tr>
+<tr><td>Đối tác cần whitelist dải IP outbound cố định, liên tục</td><td>Public IP prefix + NAT gateway</td><td>IP default outbound có thể đổi</td></tr>
+<tr><td>Kiểm tra nhanh NSG nào chặn RDP tới VM</td><td>IP flow verify (cho biết rule chặn)</td><td>Packet capture/flow logs tốn thời gian hơn</td></tr>
+<tr><td>Hai route 10.0.0.0/16 (UDR) và 10.0.1.0/24 (BGP); đích 10.0.1.5</td><td>Route BGP /24 thắng (longest prefix)</td><td>UDR ưu tiên chỉ khi prefix bằng nhau</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vnet-routing" class="exam-tips"><h3 id="exam-tips-vnet-routing">Tóm tắt</h3><div class="body">
+<ul><li>VNet regional, subnet trải zone; Azure giữ 5 IP mỗi subnet; subnet đặc biệt GatewaySubnet, AzureBastionSubnet (/26), AzureFirewallSubnet.</li>
+<li>Peering regional/global, không transitive, không trùng address space; gateway transit (hub) + use remote gateways (spoke); forwarded traffic cho NVA.</li>
+<li>Public IP Standard: static, secure by default, zone-redundant, Basic đã retire; public IP prefix.</li>
+<li>Outbound: NAT gateway khuyến nghị; VNet mới (API sau 31/03/2026) mặc định private subnet.</li>
+<li>UDR: longest prefix, rồi UDR &gt; BGP &gt; system; next hop Virtual appliance (bật IP forwarding), None, gateway, Internet.</li>
+<li>Troubleshoot: IP flow verify, next hop, effective routes/rules, connection troubleshoot/monitor, VNet flow logs.</li></ul>
+</div></aside>

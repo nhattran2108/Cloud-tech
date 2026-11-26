@@ -1,0 +1,142 @@
+<details class="topic" data-track="Microsoft Entra Agent ID: khái niệm và quản lý truy cập">
+<summary><span class="t-title">Microsoft Entra Agent ID: khái niệm và quản lý truy cập</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Agent identity</td><td>Danh tính trong Entra ID dành riêng cho AI agent; tách hoạt động của agent khỏi user/workload; thiết kế cho số lượng lớn và vòng đời ngắn</td></tr>
+<tr><td>Agent identity blueprint</td><td>Khuôn mẫu cấu hình và governance; quản lý credential cho các agent identity tạo từ nó; bản thân blueprint không truy cập resource</td></tr>
+<tr><td>Agent's user account (agent user)</td><td>User account đặc biệt 1-1 với agent identity khi agent cần mailbox, Teams, license như "nhân viên số"</td></tr>
+<tr><td>Sponsor / owner</td><td>Người chịu trách nhiệm về agent (ví dụ creator Copilot Studio được ghi là sponsor)</td></tr></tbody></table></div>
+<h3>Ba kiểu truy cập (quyết định cách gán quyền và CA)</h3>
+<ul><li><strong>On-behalf-of (delegated)</strong>: agent dùng quyền của user đã đăng nhập; token subject là user.</li>
+<li><strong>App-only (autonomous)</strong>: agent dùng quyền gán trực tiếp cho agent identity (Graph permission, Azure RBAC, Entra role, app role).</li>
+<li><strong>Agent user</strong>: agent đăng nhập bằng user account riêng của nó.</li></ul>
+<h3>Quản lý truy cập</h3>
+<ul><li>Xem tại Entra admin center → <strong>Agent identities</strong>; mọi đăng nhập được log là của AI agent.</li>
+<li>Least privilege: không gán role đặc quyền cao cho agent; dùng access package/access review (Entra ID Governance) cho quyền của agent; gỡ quyền khi retire agent để không còn credential/assignment mồ côi.</li>
+<li>Custom security attributes để phân loại agent và resource (ví dụ <code>AgentApproval=Approved</code>).</li>
+<li>License: Agent ID có cho mọi khách hàng Entra; mở rộng tính năng bảo mật Entra (CA, governance) cho agent cần <strong>Microsoft Agent 365</strong> (có trong Microsoft 365 E7).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Conditional Access cho agent">
+<summary><span class="t-title">Conditional Access cho agent</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu truy cập</th><th scope="col">Policy target</th></tr></thead><tbody>
+<tr><td>On-behalf-of user</td><td><strong>Users and groups</strong> (policy của user được đánh giá, kể cả token exchange OBO)</td></tr>
+<tr><td>App-only</td><td><strong>Agent identity</strong> hoặc <strong>agent identity blueprint</strong> (áp cho mọi agent tạo từ blueprint, kể cả tạo sau) hoặc custom security attributes</td></tr>
+<tr><td>Agent user</td><td>Assignment <strong>Agents → Agent users</strong> (policy "Users" không áp cho agent user)</td></tr></tbody></table></div>
+<ul><li>Điều kiện/kiểm soát hay dùng: block agent risk cao (Entra ID Protection cho agent), chỉ cho agent được phê duyệt (custom security attribute), yêu cầu compliant device cho agent user chạy trên Windows 365 for Agents (điều kiện Agent execution environments, preview).</li>
+<li>Giới hạn: CA không áp khi blueprint lấy token Graph để tạo agent identity; không áp khi agent dùng <strong>API key</strong> (bỏ qua Entra); không chạy khi tenant bật security defaults; policy target agent identity không áp cho agent user và ngược lại.</li>
+<li>License: Microsoft 365 E7, hoặc Microsoft Agent 365 + Entra ID P1/Microsoft 365 E3.</li></ul>
+<pre class="flow-diagram">Agent identity (blueprint "Finance-Agents", attribute Approved)
+   |  token request (client credentials)
+   v
+Entra ID ---&gt; CA: target = blueprint "Finance-Agents"
+   |           exclude: attribute AgentApproval = Approved
+   |           grant: Block
+   v
+Token chỉ phát cho agent đã được phê duyệt</pre>
+</div>
+</details>
+<details class="topic" data-track="Blast radius trong Defender XDR">
+<summary><span class="t-title">Blast radius trong Defender XDR</span></summary>
+<div class="body">
+<ul><li>Defender phát hiện mối đe dọa với agent do Agent 365 quản lý: jailbreak, indirect prompt injection (XPIA), malicious content propagation, secret leakage, evasion, LLM reconnaissance, truy cập user/IP đáng ngờ (preview).</li>
+<li>Alert được correlate thành incident; <strong>incident graph</strong> và <strong>blast radius analysis</strong> cho thấy agent, user, tool, resource liên quan và đường lan truyền khả dĩ để ưu tiên containment.</li>
+<li>Agent Copilot Studio, Foundry (đã publish) và declarative agent gửi observability mặc định; nền tảng khác dùng Agent 365 SDK.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Bảng advanced hunting</th><th scope="col">Dùng để</th></tr></thead><tbody>
+<tr><td><code>AgentsInfo</code></td><td>Inventory/cấu hình agent: identity, platform, owner</td></tr>
+<tr><td><code>CloudAppEvents</code></td><td>Hoạt động agent (tool invocation, truy cập dữ liệu) từ Agent 365 observability</td></tr>
+<tr><td><code>AlertInfo</code>, <code>AlertEvidence</code></td><td>Alert và entity liên quan</td></tr>
+<tr><td><code>BehaviorInfo</code>, <code>BehaviorEntities</code></td><td>Sự kiện audit/block của real-time protection</td></tr></tbody></table></div>
+<pre><code class="language-text">// KQL minh họa: alert có evidence là agent trong 7 ngày (kiểm tra schema thực tế trước khi dùng)
+AlertEvidence
+| where Timestamp &gt; ago(7d) and EntityType has "Agent"
+| join kind=inner (AlertInfo) on AlertId
+| project Timestamp, Title, Severity, AdditionalFields</code></pre>
+<p>Xử lý: disable agent identity hoặc block agent trong Registry, revoke quyền/credential, xoay secret bị lộ, rà soát dữ liệu agent đã truy cập (Purview).</p>
+</div>
+</details>
+<details class="topic" data-track="Guardrails trong Microsoft Foundry">
+<summary><span class="t-title">Guardrails trong Microsoft Foundry</span></summary>
+<div class="body">
+<ul><li><strong>Guardrail</strong> = tập hợp <strong>control</strong>; mỗi control gồm risk cần phát hiện, intervention point, action. Dựa trên classifier của Azure AI Content Safety.</li>
+<li>Intervention points: <strong>User input</strong>, <strong>Tool call</strong> (preview, chỉ agent), <strong>Tool response</strong> (preview, chỉ agent), <strong>Output</strong>.</li>
+<li>Risk: Hate, Sexual, Self-harm, Violence (blocking level Off/Low/Medium/High), <strong>User prompt attacks</strong> (jailbreak, Prompt Shields), <strong>Indirect attacks</strong> (prompt injection qua tài liệu/tool), protected material (text, code), PII (preview), Task adherence (preview), Groundedness và Spotlighting (preview, chỉ model).</li>
+<li>Action: Annotate (chỉ model) hoặc Annotate and block.</li>
+<li>Mặc định model dùng <strong>Microsoft.DefaultV2</strong>; agent không có guardrail riêng sẽ kế thừa guardrail của model deployment; guardrail gán cho agent <strong>ghi đè hoàn toàn</strong> guardrail của model.</li>
+<li>Hosted agent hỗ trợ <strong>network egress controls</strong> trong cùng guardrail (giới hạn kết nối outbound của agent).</li>
+<li>Tắt lọc output cho model sold by Azure cần được Microsoft phê duyệt (modified guardrails).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mối đe dọa</th><th scope="col">Control</th></tr></thead><tbody>
+<tr><td>User cố jailbreak system prompt</td><td>User prompt attacks ở User input, Annotate and block</td></tr>
+<tr><td>Email/tài liệu RAG chứa lệnh ẩn</td><td>Indirect attacks ở Tool response/User input</td></tr>
+<tr><td>Agent gửi dữ liệu cá nhân ra tool</td><td>PII ở Tool call</td></tr>
+<tr><td>Agent làm việc ngoài phạm vi được giao</td><td>Task adherence</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AI gateway trong API Management cho Foundry">
+<summary><span class="t-title">AI gateway trong API Management cho Foundry</span></summary>
+<div class="body">
+<ul><li>AI gateway là tập năng lực của API Management (không phải sản phẩm riêng) để quản lý model API (Foundry, Azure OpenAI, nhà cung cấp khác), MCP server và A2A agent API.</li>
+<li>Có thể <strong>tích hợp AI gateway trực tiếp vào Microsoft Foundry</strong> (preview): tạo mới hoặc liên kết APIM instance; đặt token quota/rate limit cho model deployment, đăng ký agent và MCP tool để quản trị tập trung.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Tính năng/policy</th></tr></thead><tbody>
+<tr><td>Không dùng API key tới backend model</td><td>Managed identity của APIM (<code>authentication-managed-identity</code>), gán role Foundry/Cognitive Services User</td></tr>
+<tr><td>Một app không được dùng hết TPM</td><td><code>llm-token-limit</code> theo counter-key (subscription, IP, claim)</td></tr>
+<tr><td>Theo dõi chi phí token theo team</td><td><code>llm-emit-token-metric</code> với dimension</td></tr>
+<tr><td>Kiểm duyệt prompt trước khi tới model</td><td><code>llm-content-safety</code> (Azure AI Content Safety)</td></tr>
+<tr><td>Xác thực client</td><td><code>validate-azure-ad-token</code>/<code>validate-jwt</code>, credential manager cho OAuth tới MCP</td></tr>
+<tr><td>Giảm gọi lặp</td><td><code>llm-semantic-cache-lookup</code>/<code>-store</code></td></tr>
+<tr><td>Chịu lỗi backend</td><td>Backend pool load balancing + circuit breaker</td></tr>
+<tr><td>Kiểm toán</td><td>Log prompt/completion tới Azure Monitor/Application Insights</td></tr></tbody></table></div>
+<pre><code class="language-xml">&lt;policies&gt;
+  &lt;inbound&gt;
+    &lt;base /&gt;
+    &lt;validate-azure-ad-token tenant-id="{{tenant-id}}"&gt;
+      &lt;client-application-ids&gt;&lt;application-id&gt;{{orders-app-id}}&lt;/application-id&gt;&lt;/client-application-ids&gt;
+    &lt;/validate-azure-ad-token&gt;
+    &lt;authentication-managed-identity resource="https://cognitiveservices.azure.com" /&gt;
+    &lt;llm-token-limit counter-key="@(context.Subscription.Id)" tokens-per-minute="5000" estimate-prompt-tokens="true" /&gt;
+    &lt;llm-emit-token-metric namespace="llm-metrics"&gt;
+      &lt;dimension name="API ID" value="@(context.Api.Id)" /&gt;
+    &lt;/llm-emit-token-metric&gt;
+  &lt;/inbound&gt;
+&lt;/policies&gt;</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Defender for AI Services và Data and AI security dashboard">
+<summary><span class="t-title">Defender for AI Services và Data and AI security dashboard</span></summary>
+<div class="body">
+<h3>Defender for AI Services (threat protection for AI, GA)</h3>
+<ul><li>Plan trong Cloud Workload Protection của Defender for Cloud; bật ở subscription (cần Owner hoặc quyền tương ứng).</li>
+<li>Phát hiện real-time với Azure OpenAI và Azure AI Model Inference: jailbreak, data leakage, data poisoning, credential theft…; tích hợp <strong>Prompt Shields</strong> và threat intelligence của Microsoft.</li>
+<li><strong>User prompt evidence</strong>: kèm đoạn prompt/response đáng ngờ vào alert (bật/tắt được); alert hiển thị trong Defender XDR để correlate.</li>
+<li>Hiện chỉ quét text token; có trial 30 ngày với giới hạn token.</li></ul>
+<h3>AI security posture (Defender CSPM)</h3>
+<ul><li>AI discovery (AI-BOM: model, SDK, dịch vụ AI), recommendation, attack path cho AI (ví dụ storage chứa dữ liệu grounding bị lộ Internet).</li></ul>
+<h3>Data and AI security dashboard</h3>
+<ul><li>Bật ở subscription; đầy đủ khi có Defender CSPM (+ sensitive data discovery), Defender for Storage, Defender for Databases, threat protection for AI.</li>
+<li>Phần <strong>AI closer look</strong>: AI discovery, AI threat protection (số prompt đã quét, alert theo severity), query security explorer (dữ liệu nhạy cảm dùng cho grounding, container dễ tổn thương cho AI), tài nguyên grounding lộ Internet.</li>
+<li>Role tối thiểu: <strong>Security explorer</strong>; subscription phải đăng ký resource provider <code>Microsoft.Security</code>.</li></ul>
+<pre><code class="language-bash">az security pricing create -n AI --tier Standard</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Chỉ agent được phê duyệt mới được lấy token tới API nội bộ, kể cả agent tạo sau</td><td>CA target agent identity blueprint/custom security attribute, block trừ agent Approved</td><td>Policy target "Users" không áp cho agent identity app-only.</td></tr>
+<tr><td>Agent đọc email thay mặt user phải tuân thủ MFA</td><td>CA trên user (OBO flow đánh giá policy của user)</td><td>Target agent identity không áp cho request OBO.</td></tr>
+<tr><td>Agent gọi API bằng API key, CA không có hiệu lực</td><td>Chuyển sang Entra token (agent identity); CA chỉ bảo vệ resource xác thực bằng Entra</td><td>Thêm CA policy không ảnh hưởng xác thực bằng key.</td></tr>
+<tr><td>Ngăn prompt injection ẩn trong tài liệu do tool trả về cho agent Foundry</td><td>Guardrail control Indirect attacks ở Tool response, Annotate and block, gán cho agent</td><td>Guardrail của model bị ghi đè khi agent có guardrail riêng; chỉ lọc User input là chưa đủ.</td></tr>
+<tr><td>Nhiều team dùng chung model Foundry, cần quota token và không phát key</td><td>APIM AI gateway: managed identity tới backend + llm-token-limit theo subscription</td><td>Đặt TPM trên deployment áp chung cho mọi app.</td></tr>
+<tr><td>Cần alert khi có jailbreak vào Azure OpenAI, xem prompt trong alert</td><td>Defender for AI Services + bật user prompt evidence</td><td>Defender CSPM chỉ posture, không threat detection runtime.</td></tr>
+<tr><td>Đánh giá ảnh hưởng khi một agent bị chiếm quyền</td><td>Incident graph/blast radius trong Defender XDR, hunting AgentsInfo + CloudAppEvents</td><td>Entra sign-in log không cho thấy tool và dữ liệu agent đã chạm.</td></tr>
+<tr><td>Xem tổng quan bảo vệ tài nguyên dữ liệu và AI, tài nguyên grounding lộ Internet</td><td>Data and AI security dashboard (Defender for Cloud)</td><td>Secure score không tách riêng rủi ro AI.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Agent ID: agent identity, blueprint, agent user, sponsor; OBO vs app-only vs agent user.</li>
+<li>CA cho agent: OBO → user policy; app-only → agent identity/blueprint/attribute; agent user → Agents assignment. API key bỏ qua CA.</li>
+<li>Defender XDR: alert + blast radius; AgentsInfo, CloudAppEvents, BehaviorInfo.</li>
+<li>Foundry guardrail: risk + intervention point (input, tool call, tool response, output) + action; agent guardrail ghi đè model; Microsoft.DefaultV2.</li>
+<li>AI gateway APIM: managed identity, llm-token-limit, llm-emit-token-metric, llm-content-safety, semantic cache; tích hợp Foundry (preview).</li>
+<li>Defender for AI Services (GA) + prompt evidence; Data and AI security dashboard cần Security explorer role.</li></ul></aside>

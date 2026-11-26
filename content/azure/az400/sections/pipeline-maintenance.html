@@ -1,0 +1,103 @@
+<details class="topic">
+<summary><span class="t-title">Giám sát sức khỏe pipeline</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chỉ số</th><th scope="col">Azure Pipelines</th><th scope="col">GitHub Actions</th></tr></thead><tbody><tr><td>Failure rate / pass rate</td><td>Tab <strong>Analytics</strong> của pipeline: pipeline pass rate, top failing tasks</td><td>Actions <strong>performance metrics</strong> (org/repo): failure rate theo workflow/job</td></tr>
+<tr><td>Duration</td><td>Pipeline duration report (xu hướng, task chậm nhất)</td><td>Workflow run time, job duration</td></tr>
+<tr><td>Queue time</td><td>Pool consumption report của agent pool</td><td>Queue time trong performance metrics</td></tr>
+<tr><td>Flaky test</td><td><strong>Flaky test detection</strong> (Project settings → Test management): system detection hoặc custom; test flaky không làm hỏng pass rate, có thể đánh dấu/bỏ đánh dấu thủ công</td><td>Re-run failed jobs, theo dõi qua báo cáo test của công cụ</td></tr>
+<tr><td>Chi phí</td><td>Parallel job đã mua, phút free tier</td><td>Actions <strong>usage metrics</strong> (phút theo repo/runner/OS), billing</td></tr></tbody></table></div>
+<ul><li>Test analytics: test fail nhiều nhất, test chậm nhất, xu hướng theo branch.</li>
+<li>Dashboard widget Build history, Deployment status; alert khi pipeline fail (notification, service hook, app Teams) — xem phần monitoring.</li>
+<li>Test flaky cần sửa hoặc cách ly (quarantine) — rerun tự động chỉ che giấu vấn đề.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tối ưu chi phí, thời gian, hiệu năng &amp; độ tin cậy</span></summary>
+<div class="body">
+<pre><code class="language-yaml">variables:
+  NUGET_PACKAGES: $(Pipeline.Workspace)/.nuget/packages
+steps:
+- checkout: self
+  fetchDepth: 1                     # shallow fetch
+- task: Cache@2
+  inputs:
+    key: 'nuget | "$(Agent.OS)" | **/packages.lock.json'
+    restoreKeys: |
+      nuget | "$(Agent.OS)"
+    path: $(NUGET_PACKAGES)
+- script: dotnet restore --locked-mode
+- script: dotnet build --no-restore
+  timeoutInMinutes: 20
+- task: AzureCLI@2
+  retryCountOnTaskFailure: 2        # retry bước hay lỗi mạng tạm thời
+  inputs:
+    azureSubscription: sc-dev-wif
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: az storage blob upload-batch -d web -s out --auth-mode login</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mục tiêu</th><th scope="col">Kỹ thuật</th></tr></thead><tbody><tr><td>Thời gian</td><td>Cache dependency (<code>Cache@2</code>, <code>actions/cache</code>), shallow fetch, chạy job song song/matrix, test slicing, Docker layer cache, incremental build, Test Impact Analysis</td></tr>
+<tr><td>Chi phí</td><td>Path filter, <code>batch: true</code>, hủy run thừa (<code>concurrency cancel-in-progress</code>; <code>pr.autoCancel</code> của Azure Pipelines cho PR GitHub/Bitbucket), dùng Linux thay Windows/macOS khi được, agent vừa đủ, giảm kích thước artifact, retention ngắn</td></tr>
+<tr><td>Hiệu năng</td><td>Managed DevOps Pools stateful (giữ cache trên agent), larger runner cho build nặng, đặt agent gần dependency</td></tr>
+<tr><td>Độ tin cậy</td><td>Ghim version tool/action/template, lock file, retry có kiểm soát, timeout, agent ephemeral sạch, sửa test flaky</td></tr></tbody></table></div>
+<h3>Concurrency</h3>
+<ul><li>Azure: số job chạy cùng lúc bị giới hạn bởi <strong>parallel job</strong> của org; queue time tăng → mua thêm hoặc tối ưu; <code>maxParallel</code> trong matrix để không chiếm hết slot.</li>
+<li>Deploy: exclusive lock / <code>lockBehavior</code> (Azure), <code>concurrency</code> group (GitHub) để chỉ một deploy vào một environment.</li>
+<li>Cân bằng: thêm song song giảm thời gian nhưng tăng chi phí; đo trước bằng pool consumption/usage metrics.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Retention cho pipeline artifact &amp; dependency</span></summary>
+<div class="body">
+<h3>Azure Pipelines</h3>
+<ul><li>Cấu hình ở <strong>Project settings → Pipelines → Settings</strong>: số ngày giữ artifacts/symbols/attachments, số ngày giữ run, số ngày giữ PR run, số run gần nhất giữ cho mỗi pipeline. Azure DevOps Services <strong>không còn retention riêng từng pipeline</strong>.</li>
+<li>"Số run gần nhất" với Azure Repos tính riêng cho default branch và từng branch có policy; chỉ giữ run succeeded/partially succeeded.</li>
+<li>Run bị xóa khi: quá số ngày, không nằm trong N run gần nhất, không được đánh dấu giữ vĩnh viễn, không bị release giữ. Policy xử lý mỗi ngày một lần.</li>
+<li><strong>Retention lease</strong>: giữ run cụ thể lâu hơn (ví dụ run đã deploy prod) qua Lease API trong pipeline; hoặc "Retain" thủ công trên run.</li>
+<li>Muốn lưu lâu hơn giới hạn: copy output ra storage riêng (Copy files task) — dữ liệu publish dưới dạng build artifact vẫn bị dọn.</li>
+<li>Retention của run không áp cho package trong feed (NuGet, npm, Universal); feed có retention riêng (số version tối đa, giữ version được tải gần đây).</li>
+<li>Classic release: release retention (số ngày, số release tối thiểu mỗi stage); test result theo test retention.</li></ul>
+<pre><code class="language-bash"># Giữ run hiện tại 365 ngày (chạy trong pipeline, dùng System.AccessToken)
+curl -s -X POST -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
+  "$(System.CollectionUri)$(System.TeamProject)/_apis/build/retention/leases?api-version=7.1" \
+  -d '[{"daysValid":365,"definitionId":$(System.DefinitionId),"runId":$(Build.BuildId),"ownerId":"User:$(Build.RequestedForId)","protectPipeline":false}]'</code></pre>
+<h3>GitHub &amp; registry</h3>
+<ul><li>Artifact và log của Actions có số ngày giữ mặc định ở cấp repo/org/enterprise; ghi đè từng artifact bằng <code>retention-days</code> của <code>actions/upload-artifact</code>.</li>
+<li>GitHub Packages: xóa version cũ bằng workflow định kỳ; ACR: retention policy cho manifest untagged, <code>acr purge</code> theo lịch.</li>
+<li>Cache: GitHub tự loại cache ít dùng khi vượt hạn mức dung lượng.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Migrate classic pipeline sang YAML</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Classic</th><th scope="col">YAML tương ứng</th></tr></thead><tbody><tr><td>Build pipeline (designer)</td><td>File <code>azure-pipelines.yml</code> — dùng <strong>Export to YAML</strong> (chỉ có cho classic build)</td></tr>
+<tr><td>Release pipeline + stages</td><td>Multi-stage YAML, stage deploy dùng <strong>deployment job</strong> (classic release không export YAML — chuyển từng task bằng "View YAML")</td></tr>
+<tr><td>Deployment group</td><td><strong>Environment</strong> với Virtual machine resource</td></tr>
+<tr><td>Pre/post-deployment approval</td><td>Approvals check trên environment</td></tr>
+<tr><td>Gates</td><td>Checks (Invoke REST API/Azure Function, Query Azure Monitor alerts...)</td></tr>
+<tr><td>Task group</td><td>Step template (hoặc job template)</td></tr>
+<tr><td>Artifact trigger / build completion trigger</td><td><code>resources.pipelines</code> trigger</td></tr>
+<tr><td>Biến pipeline trong UI</td><td><code>variables</code> trong YAML hoặc variable trong pipeline settings; variable group giữ nguyên</td></tr>
+<tr><td>Schedule theo múi giờ org</td><td><code>schedules</code> cron theo <strong>UTC</strong></td></tr>
+<tr><td>Retention từng release pipeline</td><td>Retention ở project settings + retention lease</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Kiểm kê classic pipeline, task group, variable, service connection</div><div class="arrow">↓</div><div class="node">Export to YAML (build) / View YAML từng task (release)</div><div class="arrow">↓</div><div class="node">Tạo template dùng chung, environment + check thay approval/gate</div><div class="arrow">↓</div><div class="node">Chạy song song, so sánh kết quả, chuyển trigger</div><div class="arrow">↓</div><div class="node">Vô hiệu hóa classic; tắt tạo classic pipeline mới ở org/project settings</div></div>
+<ul><li>Lợi ích YAML: version cùng code, review qua PR, template, chạy theo branch, environment/check thống nhất.</li>
+<li>Org/project có thiết lập <em>Disable creation of classic build pipelines</em> và <em>classic release pipelines</em> để chặn tạo mới.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Pass rate thấp do vài test lúc pass lúc fail</td><td>Bật flaky test detection, cách ly và sửa test</td><td>Tăng retry che giấu lỗi, kéo dài thời gian</td></tr>
+<tr><td>Restore npm mất 5 phút mỗi build</td><td><code>Cache@2</code> với key theo lock file</td><td>Self-hosted mới chưa chắc nhanh hơn, tốn vận hành</td></tr>
+<tr><td>Run deploy prod phải giữ 2 năm cho audit</td><td>Retention lease (hoặc Retain) trên run đó</td><td>Retention từng pipeline không còn hỗ trợ; tăng retention project ảnh hưởng mọi run</td></tr>
+<tr><td>Chi phí lưu trữ artifact quá lớn</td><td>Giảm số ngày giữ artifact trong project settings, <code>retention-days</code> ngắn ở GitHub</td><td>Xóa tay từng run không bền vững</td></tr>
+<tr><td>Classic release dùng deployment group và gate Azure Monitor</td><td>YAML deployment job + environment VM resource + check Query Azure Monitor alerts</td><td>Không có Export to YAML cho classic release</td></tr>
+<tr><td>Hàng đợi job dài vào giờ cao điểm</td><td>Xem pool consumption report, mua thêm parallel job hoặc tối ưu song song</td><td>Thêm agent self-hosted không giúp nếu đã chạm số parallel job</td></tr>
+<tr><td>Bước upload đôi khi lỗi mạng tạm thời</td><td><code>retryCountOnTaskFailure</code></td><td><code>continueOnError</code> bỏ qua lỗi thật</td></tr>
+<tr><td>Ngăn team tạo thêm pipeline classic</td><td>Bật Disable creation of classic pipelines</td><td>Quy định bằng văn bản không ép buộc</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Health: pipeline analytics (pass rate, duration), test analytics, flaky test detection, pool consumption, GitHub usage/performance metrics.</li>
+<li>Tối ưu: cache, shallow fetch, song song, path filter, hủy run thừa, MDP stateful, retry/timeout, ghim version.</li>
+<li>Retention ở project settings (không per-pipeline), retention lease, Copy files để giữ lâu; feed/ACR/GitHub có retention riêng.</li>
+<li>Migrate: Export to YAML (build), release → deployment job + environment + check, task group → template, schedule UTC.</li></ul></aside>

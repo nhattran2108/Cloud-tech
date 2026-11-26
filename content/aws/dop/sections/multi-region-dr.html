@@ -1,0 +1,112 @@
+<details class="topic" data-track="Chiến lược DR: RTO, RPO &amp; 4 mô hình">
+<summary><span class="t-title">Chiến lược DR: RTO, RPO &amp; 4 mô hình</span></summary>
+<div class="body">
+<h3>Định nghĩa</h3>
+<ul><li><strong>RPO</strong>: lượng dữ liệu tối đa chấp nhận mất (tính ngược từ lúc sự cố). Quyết định bởi tần suất backup/độ trễ replication.</li>
+<li><strong>RTO</strong>: thời gian tối đa để phục hồi dịch vụ. Quyết định bởi mức hạ tầng dựng sẵn và mức tự động hóa failover.</li></ul>
+<h3>So sánh 4 mô hình</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Region DR có gì</th><th scope="col">RPO / RTO</th><th scope="col">Chi phí</th></tr></thead><tbody><tr><td>Backup &amp; restore</td><td>Chỉ có backup (snapshot, AWS Backup copy, IaC template)</td><td>Giờ / giờ (tới ngày)</td><td>Thấp nhất</td></tr>
+<tr><td>Pilot light</td><td>Dữ liệu replicate liên tục; compute tắt hoặc chưa tạo, dựng bằng IaC khi cần</td><td>Giây–phút / chục phút</td><td>Thấp</td></tr>
+<tr><td>Warm standby</td><td>Bản thu nhỏ chạy đầy đủ, nhận được traffic; scale lên khi failover</td><td>Giây / phút</td><td>Trung bình</td></tr>
+<tr><td>Multi-site active/active</td><td>Hai (hoặc nhiều) Region cùng phục vụ</td><td>Gần 0 / gần 0</td><td>Cao nhất</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Pilot light                        Warm standby
+Primary: ALB + ASG(10) + Aurora    Primary: ALB + ASG(10) + Aurora
+DR:      Aurora secondary          DR:      ALB + ASG(2) + Aurora secondary
+         (ASG = 0 / chưa tạo)                → failover: scale ASG lên 10</code></pre>
+<h3>Nguyên tắc thiết kế failover</h3>
+<ul><li>Failover nên dựa vào <strong>data plane</strong> (Route 53 health check, ARC routing control), tránh phụ thuộc control plane của Region đang lỗi.</li>
+<li>Mọi thứ phải có sẵn ở Region DR: AMI, image ECR, secret, KMS key, parameter, quota đủ lớn.</li>
+<li>Diễn tập thường xuyên (game day, FIS); runbook tự động hóa; quyết định failover thường do con người phê duyệt để tránh "flapping".</li>
+<li>Failback: đồng bộ ngược dữ liệu trước khi chuyển về.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Sao chép dữ liệu đa Region">
+<summary><span class="t-title">Sao chép dữ liệu đa Region</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Cơ chế</th><th scope="col">Lưu ý thi</th></tr></thead><tbody><tr><td>Aurora Global Database</td><td>Replication lưu trữ bất đồng bộ, độ trễ thường dưới 1 giây; secondary Region đọc được</td><td>Switchover (có kế hoạch, không mất dữ liệu) và failover (sự cố, có thể mất dữ liệu chưa replicate); write forwarding cho secondary</td></tr>
+<tr><td>RDS cross-Region read replica</td><td>Replication bất đồng bộ</td><td>Promote thành standalone khi DR (thủ công)</td></tr>
+<tr><td>DynamoDB global tables</td><td>Multi-active, ghi ở mọi Region</td><td>Mặc định eventual consistency, last writer wins; có tùy chọn multi-Region strong consistency</td></tr>
+<tr><td>S3 Cross-Region Replication</td><td>Replicate object mới (cần versioning cả hai bên); Batch Replication cho object cũ</td><td>S3 Replication Time Control: SLA 99.99% object trong 15 phút + metric; Multi-Region Access Points có failover control</td></tr>
+<tr><td>EBS / AMI</td><td>Copy snapshot/AMI cross-Region (có thể tự động bằng Data Lifecycle Manager hoặc AWS Backup)</td><td>AMI là theo Region</td></tr>
+<tr><td>ECR</td><td>Replication cross-Region/account</td><td>Image phải có trước khi failover</td></tr>
+<tr><td>Secrets Manager</td><td>Replica secret sang Region khác</td><td>Rotation ở primary tự đồng bộ</td></tr>
+<tr><td>KMS</td><td>Multi-Region key (cùng key ID, key material)</td><td>Giải mã dữ liệu replicate mà không cần gọi Region gốc</td></tr>
+<tr><td>ElastiCache Global Datastore, DocumentDB global cluster</td><td>Replication cross-Region</td><td>Tương tự Aurora global</td></tr></tbody></table></div>
+<h3>AWS Backup</h3>
+<ul><li>Backup plan (lịch, retention, lifecycle cold storage) gán resource bằng tag; quản lý tập trung bằng backup policy của Organizations.</li>
+<li><strong>Copy job</strong> cross-Region và cross-account để chống mất Region và chống account bị chiếm quyền.</li>
+<li><strong>Vault Lock</strong> (governance/compliance mode) chống xóa backup; logically air-gapped vault cho cô lập mạnh hơn.</li>
+<li>Restore testing: tự động thử restore định kỳ để chứng minh RTO.</li></ul>
+<h3>AWS Elastic Disaster Recovery (DRS)</h3>
+<div class="flow"><div class="node">Agent replication trên server nguồn (on-premises, cloud khác, EC2 Region khác)</div>
+<div class="arrow">↓</div>
+<div class="node">Replicate block-level liên tục vào staging area (EC2 nhỏ + EBS giá rẻ) ở Region đích</div>
+<div class="arrow">↓</div>
+<div class="node">Drill hoặc recovery: launch instance từ point-in-time (RPO giây, RTO phút)</div>
+<div class="arrow">↓</div>
+<div class="node">Failback về nguồn khi sự cố kết thúc</div></div>
+<p>DRS phù hợp server stateful/lift-and-shift; ứng dụng cloud-native ưu tiên IaC + replication dịch vụ managed.</p>
+</div>
+</details>
+<details class="topic" data-track="Định tuyến failover: Route 53, Global Accelerator, ARC">
+<summary><span class="t-title">Định tuyến failover: Route 53, Global Accelerator, ARC</span></summary>
+<div class="body">
+<h3>Route 53</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Routing policy</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Failover (primary/secondary)</td><td>Active/passive theo health check</td></tr>
+<tr><td>Latency</td><td>Active/active, gửi user tới Region nhanh nhất</td></tr>
+<tr><td>Weighted</td><td>Chia tỉ lệ, chuyển dần traffic giữa Region</td></tr>
+<tr><td>Geolocation / Geoproximity</td><td>Theo vị trí người dùng, yêu cầu pháp lý</td></tr></tbody></table></div>
+<p>Health check: endpoint (HTTP/HTTPS/TCP, string matching), calculated (kết hợp nhiều health check), hoặc theo CloudWatch alarm (cho resource private). DNS TTL thấp để client chuyển nhanh.</p>
+<h3>Global Accelerator</h3>
+<p>Hai anycast IP tĩnh, traffic đi mạng AWS; endpoint group theo Region với traffic dial và health check; failover trong vài chục giây, không phụ thuộc cache DNS của client.</p>
+<h3>Amazon Application Recovery Controller (ARC)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Routing control</td><td>Công tắc ON/OFF gắn với Route 53 health check; điều khiển qua cluster endpoint ở 5 Region (data plane, độ sẵn sàng cao)</td></tr>
+<tr><td>Safety rule</td><td>Assertion rule (ví dụ luôn có ít nhất một cell ON), gating rule (công tắc tổng)</td></tr>
+<tr><td>Zonal shift / zonal autoshift</td><td>Rút traffic khỏi một AZ cho ALB/NLB, ASG, EKS...; autoshift do AWS tự thực hiện khi phát hiện AZ suy giảm</td></tr>
+<tr><td>Region switch</td><td>Plan điều phối failover/switchover đa Region (thứ tự bước: scale compute, promote database, đổi routing...), có plan evaluation kiểm tra sẵn sàng</td></tr>
+<tr><td>Readiness check</td><td>Đóng với khách hàng mới (từ 2026); AWS khuyến nghị dùng Region switch thay thế</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Sự cố Region A
+  → Operator bật routing control "RegionB = ON", "RegionA = OFF" (qua cluster endpoint)
+  → Route 53 health check gắn routing control đổi trạng thái
+  → Failover record trả về endpoint Region B
+  (Hoặc: Region switch plan thực thi toàn bộ chuỗi bước)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="CI/CD &amp; kiểm thử khả năng phục hồi đa Region">
+<summary><span class="t-title">CI/CD &amp; kiểm thử khả năng phục hồi đa Region</span></summary>
+<div class="body">
+<h3>Pipeline đa Region</h3>
+<ul><li>Một pipeline với deploy action có thuộc tính <code>region</code> + artifact store ở từng Region; hoặc CloudFormation StackSets action; hoặc CDK Pipelines <code>addWave</code>.</li>
+<li>Triển khai theo wave: một Region trước, bake time + alarm, rồi các Region còn lại; tránh deploy đồng thời mọi Region.</li>
+<li>Giữ hạ tầng hai Region giống nhau bằng IaC; khác biệt chỉ ở parameter.</li></ul>
+<h3>Kiểm thử &amp; đánh giá</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>AWS Fault Injection Service (FIS)</td><td>Experiment template: dừng instance, tăng CPU, ngắt mạng, mô phỏng AZ power interruption, pause replication cross-Region; stop condition = CloudWatch alarm</td></tr>
+<tr><td>AWS Resilience Hub</td><td>Khai báo mục tiêu RTO/RPO, đánh giá ứng dụng (từ CloudFormation, Terraform, resource group), đề xuất cải thiện, tích hợp pipeline</td></tr>
+<tr><td>AWS Backup restore testing</td><td>Chứng minh restore được trong RTO</td></tr>
+<tr><td>DRS drill</td><td>Launch thử không ảnh hưởng replication</td></tr></tbody></table></div>
+<h3>Quan sát sức khỏe đa Region</h3>
+<p>CloudWatch Synthetics canary ở mỗi Region kiểm tra endpoint; Route 53 health check theo alarm của canary; dashboard cross-Region. AWS Health event (ví dụ sự cố dịch vụ ở Region) vào EventBridge để kích hoạt runbook.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>RPO vài giây, RTO dưới 1 giờ, chi phí thấp nhất có thể</td><td>Pilot light: Aurora Global Database + IaC dựng compute khi cần</td><td>Warm standby đắt hơn; backup &amp; restore không đạt RPO</td></tr>
+<tr><td>RTO vài phút, Region DR phải nhận traffic ngay</td><td>Warm standby + Route 53 failover / ARC</td><td>Pilot light cần thời gian dựng compute</td></tr>
+<tr><td>Ứng dụng ghi ở nhiều Region đồng thời, user toàn cầu</td><td>DynamoDB global tables + Route 53 latency routing</td><td>Aurora global chỉ một Region ghi chính</td></tr>
+<tr><td>Cần SLA thời gian replicate S3 và metric theo dõi</td><td>S3 Replication Time Control</td><td>CRR thường không có SLA</td></tr>
+<tr><td>Server on-premises stateful cần DR lên AWS, RPO giây</td><td>AWS Elastic Disaster Recovery</td><td>AWS Backup không replicate liên tục block-level từ on-premises</td></tr>
+<tr><td>Failover phải hoạt động kể cả khi control plane Region chính lỗi</td><td>ARC routing control (data plane, 5 cluster endpoint) + Route 53 health check</td><td>Sửa record Route 53 qua API control plane kém tin cậy hơn</td></tr>
+<tr><td>Điều phối nhiều bước failover (scale ECS, promote Aurora, đổi DNS) có kiểm tra sẵn sàng</td><td>ARC Region switch plan</td><td>Readiness check không nhận khách hàng mới</td></tr>
+<tr><td>Backup phải chống bị xóa kể cả bởi admin, giữ ở account khác</td><td>AWS Backup cross-account copy + Vault Lock (compliance mode)</td><td>Snapshot thường có thể bị xóa</td></tr>
+<tr><td>Dữ liệu mã hóa KMS replicate sang Region DR, cần giải mã khi Region gốc mất</td><td>KMS multi-Region key</td><td>Key đơn Region không dùng được ở Region khác</td></tr>
+<tr><td>Kiểm chứng ứng dụng chịu được mất một AZ, tự dừng nếu ảnh hưởng khách hàng</td><td>FIS experiment với stop condition là CloudWatch alarm</td><td>Tắt instance thủ công không có guardrail</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-multi-region-dr" class="exam-tips"><h3 id="exam-tips-multi-region-dr">Tóm tắt</h3><div class="body">
+<ul><li>Backup &amp; restore → pilot light → warm standby → active/active: RTO/RPO giảm, chi phí tăng.</li>
+<li>Replication: Aurora Global (switchover/failover), DynamoDB global tables, S3 CRR + RTC, ECR/AMI/secret/KMS multi-Region.</li>
+<li>AWS Backup: cross-Region/account copy, Vault Lock; DRS cho server replicate block-level.</li>
+<li>Failover: Route 53 health check, Global Accelerator, ARC routing control, zonal shift, Region switch.</li>
+<li>Diễn tập bằng FIS, đánh giá bằng Resilience Hub; deploy đa Region theo wave.</li></ul>
+</div></aside>

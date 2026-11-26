@@ -1,0 +1,267 @@
+<details class="topic" data-track="Amazon SQS">
+<summary><span class="t-title">Amazon SQS</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon SQS (Simple Queue Service) là Managed Message Queue, giúp tách biệt Producer và Consumer, xử lý bất đồng bộ và lưu công việc chờ xử lý khi traffic tăng đột biến.</p>
+<pre class="flow-diagram"><code class="language-text">Cách hoạt động
+Producer → SendMessage → SQS Queue
+                             ↓ ReceiveMessage
+                          Consumer
+                             ↓
+                          Xử lý
+                          ├── Thành công → DeleteMessage
+                          └── Thất bại   → Retry → DLQ</code></pre>
+<p>Producer và Consumer có thể Scale độc lập.</p>
+<h3>Visibility Timeout &amp; Dead-Letter Queue</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Visibility Timeout</td><td>Tạm ẩn Message sau khi Consumer nhận.</td></tr>
+<tr><td>DeleteMessage</td><td>Xóa Message sau khi xử lý thành công.</td></tr>
+<tr><td>Dead-Letter Queue (DLQ)</td><td>Lưu Message xử lý thất bại nhiều lần.</td></tr>
+<tr><td>maxReceiveCount</td><td>Số lần nhận Message trước khi chuyển sang DLQ.</td></tr></tbody></table></div>
+<p>Visibility Timeout mặc định 30 giây, tối đa 12 giờ.</p>
+<pre class="flow-diagram"><code class="language-text">Timeout quá ngắn → Dễ xử lý trùng
+Timeout quá dài  → Retry chậm khi Consumer lỗi</code></pre>
+<h3>SQS Standard vs FIFO</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard</th><th scope="col">FIFO</th></tr></thead><tbody><tr><td>Throughput</td><td>Rất cao</td><td>Có giới hạn</td></tr>
+<tr><td>Delivery</td><td>At-least-once</td><td>Hỗ trợ Deduplication</td></tr>
+<tr><td>Ordering</td><td>Best-effort</td><td>Đúng thứ tự trong Message Group</td></tr>
+<tr><td>Queue Name</td><td>Tùy chọn</td><td>Kết thúc bằng .fifo</td></tr>
+<tr><td>Dùng khi</td><td>Background Job, Async Processing</td><td>Xử lý đơn hàng theo thứ tự</td></tr></tbody></table></div>
+<p>FIFO sử dụng MessageGroupId để phân nhóm xử lý và MessageDeduplicationId hoặc Content-based Deduplication để chống gửi trùng trong 5 phút.</p>
+<pre class="flow-diagram"><code class="language-text">FIFO Queue
+├── Customer A → Message 1 → 2 → 3
+└── Customer B → Message 1 → 2 → 3</code></pre>
+<p>Các Group khác nhau có thể xử lý song song. Consumer vẫn cần Idempotency để tránh xử lý nghiệp vụ trùng lặp.</p>
+<h3>Message Retention &amp; Polling</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Message Retention</td><td>Mặc định 4 ngày, cấu hình từ 1 phút đến 14 ngày.</td></tr>
+<tr><td>Short Polling</td><td>Trả kết quả ngay, có thể nhận Empty Response.</td></tr>
+<tr><td>Long Polling</td><td>Chờ Message tối đa 20 giây, giảm API Call và chi phí.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Consumer Scaling
+SQS Queue → CloudWatch Metric → ASG / Lambda
+                                      ↓
+                               Scale Consumers</code></pre>
+<ul><li>ApproximateNumberOfMessagesVisible: Số Message đang chờ xử lý.</li>
+<li>Backlog per Instance: Số Message đang chờ chia cho số Worker, phù hợp Target Tracking Scaling.</li></ul>
+<h3>Security</h3>
+<p>SQS hỗ trợ HTTPS/TLS, SSE-SQS và SSE-KMS.</p>
+<pre class="flow-diagram"><code class="language-text">IAM Policy quản lý quyền gọi SQS API; Queue Policy cho phép AWS Service hoặc Account khác truy cập Queue, ví dụ SNS → SQS hoặc S3 → SQS.</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Amazon SNS">
+<summary><span class="t-title">Amazon SNS</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon SNS (Simple Notification Service) là dịch vụ Pub/Sub Messaging, chủ động gửi một Message đến nhiều Subscriber (Fan-out).</p>
+<pre class="flow-diagram"><code class="language-text">Publisher → SNS Topic
+              ├── SQS
+              ├── Lambda
+              ├── Data Firehose
+              ├── HTTP/HTTPS
+              └── Email / SMS / Mobile Push</code></pre>
+<pre class="flow-diagram"><code class="language-text">SNS Fan-out + SQS
+Order Created → SNS Topic
+                 ├── Payment Queue   → Payment Worker
+                 ├── Shipping Queue  → Shipping Worker
+                 └── Analytics Queue → Analytics Worker</code></pre>
+<p>SNS phân phối Event; SQS lưu Message, hỗ trợ Buffer và Retry để mỗi hệ thống xử lý theo tốc độ riêng.</p>
+<p>Queue Policy cần cho phép SNS thực hiện sqs:SendMessage.</p>
+<h3>Subscription Filter Policy</h3>
+<p>Cho phép Subscriber chỉ nhận những Message đáp ứng điều kiện dựa trên Message Attributes hoặc Message Body.</p>
+<pre class="flow-diagram"><code class="language-text">SNS Topic
+├── Status = Placed    → Shipping Queue
+└── Status = Cancelled → Cancellation Queue</code></pre>
+<p>Không cần tạo Topic riêng cho mỗi loại Event.</p>
+<h3>SNS Standard vs FIFO</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard Topic</th><th scope="col">FIFO Topic</th></tr></thead><tbody><tr><td>Ordering</td><td>Best-effort</td><td>Theo MessageGroupId</td></tr>
+<tr><td>Deduplication</td><td>Không đảm bảo</td><td>Trong cửa sổ 5 phút</td></tr>
+<tr><td>Dùng khi</td><td>Notification, Fan-out thông thường</td><td>Fan-out cần giữ thứ tự</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Producer</span>
+<span class="arrow">→</span>
+<span class="node">SNS FIFO</span>
+<span class="arrow">→</span>
+<span class="node">SQS FIFO</span>
+<span class="arrow">→</span>
+<span class="node">Consumer</span></div>
+<h3>Security &amp; Permissions</h3>
+<p>SNS hỗ trợ HTTPS/TLS, SSE-KMS, IAM Policy và Topic Policy.</p>
+<p>Khi SNS gọi Lambda, Lambda Resource Policy cần cho phép:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Giá trị</th></tr></thead><tbody><tr><td>Action</td><td>lambda:InvokeFunction</td></tr>
+<tr><td>Principal</td><td>sns.amazonaws.com</td></tr>
+<tr><td>SourceArn</td><td>ARN của SNS Topic</td></tr></tbody></table></div>
+<p>Các dịch vụ thường gửi Notification qua SNS: CloudWatch Alarm, S3, AWS Budgets, Auto Scaling và RDS Events.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Kinesis Data Streams">
+<summary><span class="t-title">Amazon Kinesis Data Streams</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Kinesis Data Streams (KDS) là dịch vụ thu thập và lưu trữ Streaming Data theo thời gian thực, cho phép nhiều Consumer đọc độc lập và Replay dữ liệu.</p>
+<pre class="flow-diagram"><code class="language-text">Producers (IoT / Logs / Clickstream)
+        ↓ Partition Key
+Kinesis Data Streams
+├── Shard A
+├── Shard B
+└── Shard C
+        ↓
+Lambda / KCL / Flink / Firehose</code></pre>
+<h3>Shard &amp; Partition Key</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Shard</td><td>Đơn vị lưu trữ và xử lý Stream.</td></tr>
+<tr><td>Partition Key</td><td>Xác định Record được đưa vào Shard nào.</td></tr>
+<tr><td>Sequence Number</td><td>Xác định vị trí Record trong Shard.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Customer A → Partition Key A → Shard 1
+Customer B → Partition Key B → Shard 2</code></pre>
+<p>Ordering được duy trì trong từng Shard, không phải toàn bộ Stream. Muốn giữ thứ tự gửi, sử dụng PutRecord tuần tự thay vì PutRecords.</p>
+<p>Hot Shard: Quá nhiều Record tập trung vào một Shard do Partition Key phân bố không đều.</p>
+<h3>Capacity Modes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Provisioned</td><td>Người dùng quản lý số lượng Shard.</td></tr>
+<tr><td>On-Demand Standard</td><td>AWS tự động điều chỉnh Capacity.</td></tr>
+<tr><td>On-Demand Advantage</td><td>Tối ưu cho workload streaming lớn, hỗ trợ cấu hình Warm Throughput.</td></tr></tbody></table></div>
+<p>AWS hiện phân chia On-Demand thành Standard và Advantage. </p>
+<p>Amazon Kinesis Data Streams+1</p>
+<h3>Shard Throughput</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thao tác</th><th scope="col">Capacity mỗi Shard</th></tr></thead><tbody><tr><td>Write</td><td>1 MB/s, tối đa 1.000 Records/s</td></tr>
+<tr><td>Read</td><td>2 MB/s</td></tr>
+<tr><td>Shared Consumer</td><td>5 GetRecords TPS</td></tr></tbody></table></div>
+<h3>Shared Consumer vs Enhanced Fan-Out</h3>
+<p>Shared Consumer:</p>
+<pre class="flow-diagram"><code class="language-text">Shard (2 MB/s)
+├── Consumer A ──┐
+├── Consumer B ──┼── Chia sẻ 2 MB/s
+└── Consumer C ──┘</code></pre>
+<p>Enhanced Fan-Out:</p>
+<pre class="flow-diagram"><code class="language-text">Shard
+├── Consumer A → 2 MB/s riêng
+├── Consumer B → 2 MB/s riêng
+└── Consumer C → 2 MB/s riêng</code></pre>
+<p>Enhanced Fan-Out (EFO): Mỗi Registered Consumer có Throughput đọc riêng 2 MB/s/Shard, không cạnh tranh với Consumer khác.</p>
+<h3>Retention &amp; Replay</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thông số</th><th scope="col">Giá trị</th></tr></thead><tbody><tr><td>Default Retention</td><td>24 giờ</td></tr>
+<tr><td>Maximum Retention</td><td>365 ngày</td></tr>
+<tr><td>Maximum Record Size</td><td>10 MiB khi được cấu hình hỗ trợ</td></tr></tbody></table></div>
+<p>Record lớn đến 10 MiB sử dụng Burst Capacity, không làm tăng giới hạn Write Throughput duy trì của Shard. </p>
+<p>Amazon Kinesis Data Streams+1</p>
+<p>Consumer đọc Record không làm Record bị xóa. Nhiều Consumer có thể đọc lại dữ liệu trong Retention Period.</p>
+<h3>KPL &amp; KCL</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Library</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>KPL – Kinesis Producer Library</td><td>Tối ưu việc gửi Record từ Producer.</td></tr>
+<tr><td>KCL – Kinesis Client Library</td><td>Quản lý Shard, Consumer Worker và Checkpoint.</td></tr></tbody></table></div>
+<p>Checkpoint giúp Consumer tiếp tục xử lý từ vị trí đã lưu sau khi Restart.</p>
+<p>Kinesis hỗ trợ TLS, KMS Encryption, IAM, Resource Policy và VPC Endpoint.</p>
+<h3>[Ngừng hỗ trợ] Amazon Kinesis Data Analytics for SQL Applications</h3>
+<p>AWS đã kết thúc hỗ trợ từ 27/01/2026. Dịch vụ thay thế được khuyến nghị là Amazon Managed Service for Apache Flink. </p>
+<p>Amazon Web Services</p>
+<div class="flow"><div class="node">Kinesis Data Streams</div>
+<div class="arrow">↓</div>
+<div class="node">Managed Service for Apache Flink</div>
+<div class="arrow">↓</div>
+<div class="node">Real-time Analytics</div></div>
+<p>Lưu ý: Kinesis Data Streams vẫn hoạt động bình thường.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Data Firehose">
+<summary><span class="t-title">Amazon Data Firehose</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Data Firehose là Managed Streaming Delivery Service, tự động chuyển Streaming Data đến Storage hoặc Analytics Destination mà không cần quản lý Shard và Consumer.</p>
+<p>Tên cũ là Amazon Kinesis Data Firehose, được đổi tên từ tháng 02/2024, không phải dịch vụ bị ngừng hỗ trợ. </p>
+<p>AWS</p>
+<pre class="flow-diagram"><code class="language-text">Application / Logs / Kinesis Data Streams
+        ↓
+Amazon Data Firehose
+        ↓ Buffer
+        ↓ Lambda Transformation (Optional)
+        ├── S3
+        ├── Redshift
+        ├── OpenSearch
+        └── HTTP Endpoint</code></pre>
+<h3>Các tính năng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Buffering</td><td>Gom dữ liệu theo thời gian hoặc dung lượng trước khi Delivery.</td></tr>
+<tr><td>Lambda Transformation</td><td>Biến đổi Record trước khi chuyển đến Destination.</td></tr>
+<tr><td>Format Conversion</td><td>Chuyển JSON sang Parquet/ORC, sử dụng Glue Data Catalog.</td></tr>
+<tr><td>Compression</td><td>Giảm dung lượng lưu trữ và chi phí phân tích.</td></tr>
+<tr><td>S3 Backup</td><td>Lưu toàn bộ hoặc Record lỗi tùy Destination và cấu hình.</td></tr>
+<tr><td>Retry</td><td>Thử gửi lại khi Destination gặp sự cố.</td></tr></tbody></table></div>
+<p>Khi chuyển dữ liệu vào Redshift, Firehose sử dụng S3 làm Staging trước khi thực hiện COPY.</p>
+<div class="flow flow-h"><span class="node">Firehose</span>
+<span class="arrow">→</span>
+<span class="node">S3 Staging</span>
+<span class="arrow">→</span>
+<span class="node">Redshift COPY</span></div>
+<p>Firehose hoạt động Near Real-time, một số Destination hỗ trợ Zero Buffering, nhưng không cung cấp khả năng Replay Stream như Kinesis Data Streams.</p>
+<p>Dùng khi: Thu thập Logs, Clickstream hoặc Metrics rồi tự động lưu vào S3, Redshift hoặc OpenSearch.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon MQ">
+<summary><span class="t-title">Amazon MQ</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon MQ là Managed Message Broker hỗ trợ Apache ActiveMQ và RabbitMQ, phù hợp migrate ứng dụng đang sử dụng các giao thức Messaging truyền thống lên AWS.</p>
+<div class="flow"><div class="node">Existing Application</div>
+<div class="arrow">↓ Native Protocol / Library</div>
+<div class="node">Amazon MQ Broker</div>
+<div class="arrow">↓ Queue / Topic</div>
+<div class="node">Consumer</div></div>
+<h3>Broker Engines</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Engine</th><th scope="col">Protocol / API</th></tr></thead><tbody><tr><td>ActiveMQ</td><td>JMS API, AMQP, MQTT, STOMP, OpenWire, WSS.</td></tr>
+<tr><td>RabbitMQ</td><td>AMQP, Exchange, Binding và Routing.</td></tr></tbody></table></div>
+<h3>High Availability</h3>
+<p>Ví dụ với ActiveMQ Active/Standby Deployment:</p>
+<h3>AZ A                 AZ B</h3>
+<pre class="flow-diagram"><code class="language-text">Active Broker        Standby Broker
+      └────────┬──────────┘
+          Shared EFS</code></pre>
+<div class="flow flow-h"><span class="node">Active lỗi</span>
+<span class="arrow">→</span>
+<span class="node">Standby tiếp quản</span>
+<span class="arrow">→</span>
+<span class="node">Client reconnect</span></div>
+<p>RabbitMQ có kiến trúc HA riêng dựa trên Cluster Deployment.</p>
+<h3>Security &amp; Capacity</h3>
+<ul><li>VPC và Security Group kiểm soát kết nối Broker.</li>
+<li>Sử dụng Broker Credentials và cơ chế phân quyền của từng Engine.</li>
+<li>IAM chủ yếu quản lý AWS API như Create/Delete/Configure Broker.</li>
+<li>Hỗ trợ TLS và KMS-backed Encryption.</li></ul>
+<p>Amazon MQ vẫn cần quan tâm đến Broker Size, Storage, Connection Limit và Throughput.</p>
+<p>Dùng khi: Lift-and-shift ứng dụng ActiveMQ/RabbitMQ hiện có mà không muốn viết lại Messaging Logic sang SQS/SNS.</p>
+</div>
+</details>
+<details class="topic" data-track="SQS vs SNS vs Kinesis vs Firehose vs MQ">
+<summary><span class="t-title">SQS vs SNS vs Kinesis vs Firehose vs MQ</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Mô hình</th><th scope="col">Đặc điểm chính</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>SQS</td><td>Queue / Pull</td><td>Buffer, Retry, DLQ</td><td>Async Job Processing</td></tr>
+<tr><td>SNS</td><td>Pub/Sub / Push</td><td>Fan-out, Filter Policy</td><td>Notification, nhiều Subscriber</td></tr>
+<tr><td>Kinesis Data Streams</td><td>Streaming</td><td>Retention, Replay, nhiều Consumer</td><td>Real-time Analytics, IoT</td></tr>
+<tr><td>Data Firehose</td><td>Managed Delivery</td><td>Buffer, Transform, Delivery</td><td>Đưa Logs/Data vào S3, Redshift</td></tr>
+<tr><td>Amazon MQ</td><td>Message Broker</td><td>ActiveMQ/RabbitMQ Compatibility</td><td>Legacy Application Migration</td></tr></tbody></table></div>
+<h3>So sánh giới hạn dữ liệu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Kích thước tối đa</th></tr></thead><tbody><tr><td>DynamoDB Item</td><td>400 KB</td></tr>
+<tr><td>SQS Message</td><td>1 MiB</td></tr>
+<tr><td>SNS Message</td><td>Mặc định 256 KiB, có thể tăng lên 1 MiB</td></tr>
+<tr><td>Kinesis Record</td><td>10 MiB khi được cấu hình hỗ trợ</td></tr></tbody></table></div>
+<p>SQS và SNS có thể sử dụng Extended Client Library để lưu Payload lớn trong S3 và chỉ gửi Reference. SNS Message trên 256 KiB có giới hạn về loại Subscriber được hỗ trợ. </p>
+<p>Amazon Simple Queue Service+3</p>
+<h3>Các kiến trúc phổ biến</h3>
+<pre class="flow-diagram"><code class="language-text">Async Background Jobs
+Application → SQS → Workers</code></pre>
+<pre class="flow-diagram"><code class="language-text">Event Fan-out
+Application → SNS
+               ├── SQS A → Payment
+               ├── SQS B → Shipping
+               └── SQS C → Analytics</code></pre>
+<pre class="flow-diagram"><code class="language-text">Real-time Processing + Long-term Storage
+Producers → Kinesis Data Streams
+              ├── Lambda / Flink → Real-time Processing
+              └── Data Firehose  → S3 Data Lake</code></pre>
+<pre class="flow-diagram"><code class="language-text">Legacy Messaging
+Existing ActiveMQ / RabbitMQ App → Amazon MQ</code></pre>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-sqssnskinesisactivemq" class="exam-tips"><h3 id="exam-tips-sqssnskinesisactivemq">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>SQS</td><td>Lưu công việc để Consumer xử lý dần.</td></tr>
+<tr><td>SNS</td><td>Gửi một Event đến nhiều Subscriber.</td></tr>
+<tr><td>SQS FIFO</td><td>Giữ thứ tự theo MessageGroupId.</td></tr>
+<tr><td>SNS + SQS</td><td>Fan-out kết hợp Buffer và Retry.</td></tr>
+<tr><td>Kinesis Data Streams</td><td>Real-time Streaming, Retention và Replay.</td></tr>
+<tr><td>Enhanced Fan-Out</td><td>2 MB/s/Shard riêng cho mỗi Consumer.</td></tr>
+<tr><td>Data Firehose</td><td>Tự động chuyển Streaming Data đến Destination.</td></tr>
+<tr><td>Amazon MQ</td><td>Managed ActiveMQ/RabbitMQ, giữ tương thích Messaging truyền thống.</td></tr></tbody></table></div>
+</div></aside>

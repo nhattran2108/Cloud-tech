@@ -1,0 +1,129 @@
+<details class="topic" data-track="Chọn phương án kết nối hybrid &amp; multicloud">
+<summary><span class="t-title">Chọn phương án kết nối hybrid &amp; multicloud</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương án</th><th scope="col">Băng thông</th><th scope="col">Đặc điểm</th><th scope="col">Khi nào chọn</th></tr></thead><tbody>
+<tr><td>Dedicated Interconnect</td><td>Circuit 10/100/400 Gbps, bundle 1–8 circuit (tới 3,2 Tbps với 8 × 400G)</td><td>Kết nối vật lý tại colocation của Google; LACP bắt buộc; không mã hóa mặc định</td><td>Băng thông lớn, ổn định, có thiết bị tại colocation</td></tr>
+<tr><td>Partner Interconnect</td><td>VLAN attachment 50 Mbps – 50 Gbps</td><td>Qua service provider (Layer 2 hoặc Layer 3); dùng pairing key</td><td>Không có mặt tại colocation, cần băng thông nhỏ/vừa</td></tr>
+<tr><td>Cross-Cloud Interconnect</td><td>AWS/OCI: 10/100/400G; Azure/Alibaba: 10/100G</td><td>Kết nối vật lý Google ↔ cloud khác, Google cấp cổng phía Google, bạn mua cổng phía cloud kia</td><td>Multicloud băng thông cao, latency thấp</td></tr>
+<tr><td>HA VPN</td><td>Mỗi tunnel tới 250.000 pps (≈ 1–3 Gbps)</td><td>IPsec qua Internet (hoặc qua Interconnect); SLA 99,99%</td><td>Băng thông vừa, triển khai nhanh, cần mã hóa, branch office, multicloud chi phí thấp</td></tr>
+<tr><td>Router appliance (NCC) / SD-WAN</td><td>Theo VM</td><td>NVA chạy BGP với Cloud Router</td><td>Đã có SD-WAN, muốn dùng VPC làm WAN backbone</td></tr>
+<tr><td>Direct / Carrier Peering</td><td>—</td><td>Tới edge Google cho dịch vụ public (Workspace, API public); không tạo route trong VPC; không SLA</td><td>Chủ yếu Google Workspace; không dùng để vào VPC</td></tr>
+</tbody></table></div>
+<h3>Direct Peering vs Verified Peering Provider</h3>
+<ul>
+<li><strong>Direct Peering</strong>: peering BGP với mạng biên Google ở hơn 100 location; “nằm ngoài Google Cloud”, không tạo custom route trong VPC, <strong>không SLA</strong>. Phải đáp ứng yêu cầu peering kỹ thuật của Google.</li>
+<li><strong>Verified Peering Provider (VPP)</strong>: Google khuyến nghị cho khách Cloud muốn tới mọi tài nguyên public của Google qua ISP đã xác minh mà không cần tự đáp ứng yêu cầu Direct Peering.</li>
+<li>Muốn truy cập Google Cloud (VPC) có SLA → Dedicated/Partner Interconnect, không phải Direct Peering.</li>
+</ul>
+<h3>Ràng buộc bảo mật &amp; băng thông</h3>
+<ul>
+<li>Interconnect không mã hóa mặc định → thêm <strong>MACsec</strong> (L2, hop-by-hop tới edge router Google) hoặc <strong>HA VPN over Cloud Interconnect</strong> (IPsec L3), hoặc TLS ở tầng ứng dụng.</li>
+<li>Cần &gt; vài Gbps qua VPN: thêm tunnel/gateway và dùng ECMP active/active; nếu vẫn thiếu → Interconnect.</li>
+<li><strong>So với AWS:</strong> Dedicated Interconnect ~ Direct Connect dedicated; Partner Interconnect ~ hosted connection; VLAN attachment ~ VIF; Cloud Router ~ BGP phía VGW/DXGW; Cross-Cloud Interconnect là kết nối vật lý trực tiếp tới AWS/Azure/OCI/Alibaba.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="HA &amp; DR đa region: dynamic routing mode">
+<summary><span class="t-title">HA &amp; DR đa region: dynamic routing mode</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dynamic routing mode</th><th scope="col">Route học từ on-prem</th><th scope="col">Route quảng bá ra on-prem (mặc định)</th></tr></thead><tbody>
+<tr><td>Regional (mặc định)</td><td>Chỉ áp dụng cho VM cùng region với Cloud Router</td><td>Chỉ subnet trong region của Cloud Router</td></tr>
+<tr><td>Global</td><td>Áp dụng cho mọi region; region khác cộng thêm <em>inter-region cost</em></td><td>Subnet mọi region; subnet region khác MED = base priority + inter-region cost</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">On-prem DC1 ── Interconnect (metro A) ── VLAN att ── Cloud Router us-east4 ─┐
+On-prem DC2 ── Interconnect (metro B) ── VLAN att ── Cloud Router us-west2 ─┤ VPC (global routing)
+                                                                            ├─ subnet us-east4
+                                                                            ├─ subnet us-west2
+                                                                            └─ subnet europe-west1
+Mất kết nối ở us-east4 → VM us-east4 vẫn tới on-prem qua Cloud Router us-west2
+(route có priority kém hơn do inter-region cost)</code></pre>
+<ul>
+<li>Topology 99,99% của Interconnect yêu cầu global routing khi Cloud Router đặt ở 2 region.</li>
+<li>Thiết kế active/passive giữa 2 region: on-prem quảng bá cùng prefix, dùng MED khác nhau; phía Google đặt base priority (MED) khác nhau cho từng BGP session.</li>
+<li>Đổi routing mode: <code>gcloud compute networks update NET --bgp-routing-mode=global</code>.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Truy cập nhiều VPC &amp; dịch vụ Google từ on-prem">
+<summary><span class="t-title">Truy cập nhiều VPC &amp; dịch vụ Google từ on-prem</span></summary>
+<div class="body">
+<h3>Từ on-prem tới nhiều VPC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Cách làm</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>Shared VPC</td><td>Hybrid kết nối vào host project; mọi service project dùng chung</td><td>Đơn giản nhất; một VPC nên không cần transit.</td></tr>
+<tr><td>Hub VPC + VPC Network Peering</td><td>Interconnect/VPN vào hub; spoke peer với hub; hub export custom routes, spoke import</td><td>Spoke học route on-prem qua peering; on-prem cần Cloud Router hub quảng bá custom range của spoke. Không transitive spoke ↔ spoke.</td></tr>
+<tr><td>Network Connectivity Center</td><td>VPC spoke + hybrid spoke (VLAN attachment/VPN/Router appliance) trên cùng hub</td><td>Transit đầy đủ, mesh hoặc star; filter route.</td></tr>
+<tr><td>HA VPN giữa VPC</td><td>Mỗi VPC có Cloud Router riêng</td><td>Transitive qua BGP nhưng giới hạn băng thông VPN.</td></tr>
+</tbody></table></div>
+<h3>Truy cập Google APIs (kể cả Vertex AI) riêng tư từ on-prem</h3>
+<ol>
+<li>Chọn VIP: <code>private.googleapis.com</code> (199.36.153.8/30) hoặc <code>restricted.googleapis.com</code> (199.36.153.4/30, chỉ dịch vụ hỗ trợ VPC Service Controls), <em>hoặc</em> một PSC endpoint cho Google APIs với IP nội bộ do bạn chọn.</li>
+<li>Cloud Router quảng bá dải VIP (custom advertisement) qua Interconnect/VPN.</li>
+<li>DNS on-prem: forward <code>googleapis.com</code> (và domain liên quan) tới inbound server policy của Cloud DNS hoặc tạo zone trỏ CNAME tới VIP.</li>
+</ol>
+<h3>Managed service (Cloud SQL, Memorystore…) từ on-prem</h3>
+<ul>
+<li><strong>Private services access</strong> (peering với VPC của Google): export custom routes trên peering <code>servicenetworking</code> và quảng bá allocated range từ Cloud Router.</li>
+<li><strong>PSC</strong>: endpoint là một IP trong VPC của bạn → chỉ cần route tới subnet đó; không phụ thuộc dải producer.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Không gian IP hybrid, DNS hybrid, MTU &amp; mã hóa">
+<summary><span class="t-title">Không gian IP hybrid, DNS hybrid, MTU &amp; mã hóa</span></summary>
+<div class="body">
+<h3>IP giữa on-prem và cloud</h3>
+<ul>
+<li>Giữ chỗ dải on-prem bằng internal range <code>EXTERNAL_TO_VPC</code>; quy hoạch summary theo region để quảng bá ít prefix.</li>
+<li>Dải trùng không tránh được: <strong>Private NAT (Hybrid NAT)</strong> để VPC đi ra on-prem qua Interconnect/VPN bằng dải NAT không trùng; chiều vào dùng PSC/LB.</li>
+</ul>
+<h3>DNS hybrid</h3>
+<pre class="flow-diagram"><code class="language-text">VM → metadata server (169.254.169.254) → Cloud DNS
+   corp.example.com  → forwarding zone → DNS on-prem (nguồn 35.199.192.0/19, qua VPN/IC)
+On-prem → inbound server policy (IP trong subnet VPC) → private zone gcp.example.com
+Service project VPC → DNS peering zone → hub VPC (nơi có forwarding zone)</code></pre>
+<ul>
+<li>On-prem phải route ngược về 35.199.192.0/19 qua kết nối hybrid (Cloud Router quảng bá dải này).</li>
+<li>Cross-project binding: service project sở hữu zone, gắn vào Shared VPC của host project.</li>
+<li>Chi tiết ở section Cloud DNS.</li>
+</ul>
+<h3>MTU hybrid</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kết nối</th><th scope="col">MTU</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>VLAN attachment</td><td>1.440 / 1.460 / 1.500 / 8.896</td><td>Mọi attachment nối cùng VPC nên cùng MTU = VPC MTU. Jumbo 8.896 chỉ trên attachment không mã hóa.</td></tr>
+<tr><td>Cloud VPN</td><td>Gateway MTU 1.460</td><td>Payload (AES-GCM, IPv4) 1.406; NAT-T trừ thêm 8 byte. Peer phải fragment trước khi mã hóa.</td></tr>
+<tr><td>HA VPN over Cloud Interconnect</td><td>Gateway MTU 1.440</td><td>Payload (AES-GCM, IPv4) 1.386.</td></tr>
+</tbody></table></div>
+<h3>Mã hóa trên Interconnect</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">MACsec for Cloud Interconnect</th><th scope="col">HA VPN over Cloud Interconnect</th></tr></thead><tbody>
+<tr><td>Lớp</td><td>L2, router on-prem ↔ edge router Google</td><td>L3 IPsec, tới HA VPN gateway trong region</td></tr>
+<tr><td>Hiệu năng</td><td>Line-rate, không thêm overhead đáng kể</td><td>Giới hạn theo tunnel (250k pps/tunnel)</td></tr>
+<tr><td>Phạm vi</td><td>Dedicated (10/100/400G); Partner chỉ đoạn Google ↔ edge provider</td><td>Dedicated và Partner (encrypted VLAN attachment)</td></tr>
+<tr><td>Chi phí</td><td>Không tính thêm</td><td>Phí HA VPN tunnel</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cần 20 Gbps tới GCP, không có router tại colocation của Google, triển khai nhanh</td><td>Partner Interconnect</td><td>Dedicated cần thiết bị tại colocation. VPN 20 Gbps cần quá nhiều tunnel.</td></tr>
+<tr><td>Nối GCP với AWS, băng thông 100 Gbps, latency ổn định</td><td>Cross-Cloud Interconnect</td><td>HA VPN giới hạn theo tunnel và đi Internet. Bẫy: Dedicated Interconnect (dành cho on-prem).</td></tr>
+<tr><td>Chỉ cần truy cập Google Workspace từ văn phòng, không cần VPC</td><td>Direct Peering hoặc qua Verified Peering Provider</td><td>Interconnect phục vụ VPC; Direct Peering không SLA, không tạo route VPC.</td></tr>
+<tr><td>Interconnect ở us-east4 bị mất, VM ở us-east4 vẫn phải tới on-prem qua Interconnect us-west2</td><td>Bật global dynamic routing mode</td><td>Regional mode chỉ áp route cho region của Cloud Router.</td></tr>
+<tr><td>Yêu cầu mã hóa toàn bộ traffic qua Dedicated Interconnect 100 Gbps, không giảm thông lượng</td><td>MACsec for Cloud Interconnect</td><td>HA VPN over Interconnect giới hạn mỗi tunnel. MACsec là hop-by-hop L2 — nếu đề đòi “end-to-end” thì cần thêm IPsec/TLS.</td></tr>
+<tr><td>On-prem cần gọi Cloud Storage/BigQuery riêng tư, chặn exfiltration</td><td>restricted.googleapis.com qua Interconnect + VPC Service Controls</td><td>private.googleapis.com không giới hạn dịch vụ theo perimeter.</td></tr>
+<tr><td>On-prem không truy cập được Cloud SQL (private IP) dù đã có Interconnect</td><td>Export custom routes trên peering servicenetworking + Cloud Router quảng bá allocated range</td><td>Private services access là peering, mặc định không chia sẻ route on-prem.</td></tr>
+<tr><td>Gói lớn bị drop qua HA VPN over Interconnect dù attachment MTU 1.500</td><td>Đặt MTU on-prem/VM phù hợp 1.440 (gateway MTU) và bật MSS clamping</td><td>Encrypted attachment không hỗ trợ jumbo; IPsec thêm overhead.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-hybrid-design" class="exam-tips"><h3 id="exam-tips-hybrid-design">Tóm tắt</h3><div class="body">
+<ul>
+<li>Dedicated (10/100/400G, ≤ 8 circuit), Partner (50 Mbps–50 Gbps/attachment), Cross-Cloud (AWS/Azure/OCI/Alibaba), HA VPN (250k pps/tunnel).</li>
+<li>Direct Peering/VPP cho dịch vụ public Google, không SLA, không route VPC.</li>
+<li>Global dynamic routing cho DR đa region; region khác cộng inter-region cost vào MED.</li>
+<li>Nhiều VPC từ on-prem: Shared VPC, hub + peering (export/import custom routes), NCC.</li>
+<li>API riêng tư từ on-prem: quảng bá 199.36.153.8/30 hoặc .4/30 (hoặc PSC endpoint) + DNS.</li>
+<li>DNS hybrid: forwarding zone (nguồn 35.199.192.0/19), inbound server policy, DNS peering, cross-project binding.</li>
+<li>MTU: attachment 1.440/1.460/1.500/8.896; VPN 1.460; VPN over IC 1.440.</li>
+<li>Mã hóa: MACsec (L2, line-rate) vs HA VPN over Interconnect (IPsec, giới hạn tunnel).</li>
+</ul>
+</div></aside>

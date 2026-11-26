@@ -1,0 +1,147 @@
+<details class="topic" data-track="Bản đồ chiến lược triển khai">
+<summary><span class="t-title">Bản đồ chiến lược triển khai</span></summary>
+<div class="body">
+<h3>So sánh tổng quát</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Downtime</th><th scope="col">Capacity khi deploy</th><th scope="col">Tốc độ rollback</th><th scope="col">Chi phí thêm</th></tr></thead><tbody><tr><td>All-at-once (in-place)</td><td>Có</td><td>Giảm về 0</td><td>Chậm (deploy lại bản cũ)</td><td>Không</td></tr>
+<tr><td>Rolling</td><td>Không (nếu đủ instance)</td><td>Giảm một batch</td><td>Chậm</td><td>Không</td></tr>
+<tr><td>Rolling with additional batch</td><td>Không</td><td>Giữ nguyên 100%</td><td>Chậm</td><td>Ít (một batch)</td></tr>
+<tr><td>Immutable</td><td>Không</td><td>Tăng gấp đôi tạm thời</td><td>Nhanh (xóa instance mới)</td><td>Cao trong lúc deploy</td></tr>
+<tr><td>Blue/green</td><td>Không</td><td>Hai môi trường đầy đủ</td><td>Rất nhanh (chuyển traffic lại)</td><td>Cao</td></tr>
+<tr><td>Canary</td><td>Không</td><td>Phần nhỏ traffic sang bản mới, rồi toàn bộ</td><td>Nhanh</td><td>Tùy nền tảng</td></tr>
+<tr><td>Linear</td><td>Không</td><td>Tăng đều theo bước</td><td>Nhanh</td><td>Tùy nền tảng</td></tr></tbody></table></div>
+<p>Canary: 2 bước (ví dụ 10% → 100% sau 5 phút). Linear: nhiều bước bằng nhau (10% mỗi phút). Cả hai cần <strong>tín hiệu sức khỏe</strong> (CloudWatch alarm, hook test) để tự rollback, nếu không chỉ là chuyển traffic chậm.</p>
+<h3>Chọn theo yêu cầu đề</h3>
+<ul><li>"Không downtime, rollback nhanh nhất" → blue/green.</li>
+<li>"Giảm rủi ro, chỉ một phần nhỏ người dùng bị ảnh hưởng" → canary + alarm.</li>
+<li>"Không tăng chi phí, chấp nhận giảm capacity" → rolling.</li>
+<li>"Giữ nguyên capacity, chi phí thấp" → rolling with additional batch.</li>
+<li>"Instance mới hoàn toàn, tránh drift cấu hình, rollback an toàn" → immutable.</li>
+<li>"Bật/tắt tính năng không cần deploy lại code" → feature flag (AppConfig).</li></ul>
+<h3>Thay đổi database</h3>
+<p>Blue/green không tự giải quyết schema. Dùng thay đổi tương thích ngược (expand/contract): thêm cột trước, deploy code dùng được cả hai, xóa phần cũ ở release sau.</p>
+</div>
+</details>
+<details class="topic" data-track="CodeDeploy: deployment configuration &amp; rollback">
+<summary><span class="t-title">CodeDeploy: deployment configuration &amp; rollback</span></summary>
+<div class="body">
+<h3>Deployment configuration có sẵn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Platform</th><th scope="col">Config</th><th scope="col">Hành vi</th></tr></thead><tbody><tr><td>EC2/On-Premises</td><td>CodeDeployDefault.OneAtATime (mặc định)</td><td>Từng instance; thất bại ngay khi một instance (trừ instance cuối) lỗi</td></tr>
+<tr><td>EC2/On-Premises</td><td>CodeDeployDefault.HalfAtATime</td><td>Tối đa nửa số instance mỗi lần; thành công nếu ≥ một nửa thành công</td></tr>
+<tr><td>EC2/On-Premises</td><td>CodeDeployDefault.AllAtOnce</td><td>Tất cả cùng lúc; thành công nếu ≥ 1 instance thành công</td></tr>
+<tr><td>ECS</td><td>ECSCanary10Percent5Minutes / 15Minutes</td><td>10% trước, 90% còn lại sau 5 / 15 phút</td></tr>
+<tr><td>ECS</td><td>ECSLinear10PercentEvery1Minutes / 3Minutes</td><td>10% mỗi 1 / 3 phút</td></tr>
+<tr><td>ECS</td><td>ECSAllAtOnce</td><td>Chuyển toàn bộ ngay (duy nhất hỗ trợ NLB)</td></tr>
+<tr><td>Lambda</td><td>LambdaCanary10Percent5/10/15/30Minutes</td><td>10% trước, phần còn lại sau N phút</td></tr>
+<tr><td>Lambda</td><td>LambdaLinear10PercentEvery1Minute/2/3/10Minutes</td><td>10% mỗi N phút</td></tr>
+<tr><td>Lambda</td><td>LambdaAllAtOnce</td><td>Chuyển toàn bộ ngay</td></tr></tbody></table></div>
+<p>Custom config EC2: đặt <strong>minimum healthy hosts</strong> (số hoặc %) và tùy chọn <strong>zonal configuration</strong> (deploy lần lượt từng AZ, minimum healthy hosts per zone). Zonal config không có sẵn trong config mặc định, phải tự tạo.</p>
+<h3>Automatic rollback</h3>
+<ul><li>Điều kiện: deployment failed, hoặc <strong>CloudWatch alarm</strong> gắn với deployment group chuyển ALARM.</li>
+<li>Rollback = CodeDeploy tạo <strong>deployment mới</strong> với revision thành công gần nhất (deployment ID mới), không phải "khôi phục snapshot".</li>
+<li>Blue/green EC2: rollback chuyển traffic về original instances nếu chúng chưa bị terminate.</li>
+<li>Có thể dừng deployment thủ công kèm rollback.</li></ul>
+<h3>EC2 blue/green với Auto Scaling</h3>
+<div class="flow"><div class="node">CodeDeploy copy ASG gốc → tạo replacement ASG (cùng launch template)</div>
+<div class="arrow">↓</div>
+<div class="node">Cài revision lên replacement instances, chạy hooks</div>
+<div class="arrow">↓</div>
+<div class="node">Reroute traffic ngay hoặc chờ thao tác thủ công (tối đa thời gian cấu hình)</div>
+<div class="arrow">↓</div>
+<div class="node">Original instances: BlockTraffic → terminate sau wait time (hoặc giữ lại)</div></div>
+<h3>CodeDeploy + Auto Scaling in-place</h3>
+<ul><li>CodeDeploy đăng ký lifecycle hook vào ASG: instance mới scale-out tự nhận revision thành công gần nhất trước khi InService.</li>
+<li>Nếu scale-out xảy ra <em>trong lúc</em> deploy, instance mới có thể nhận revision cũ; CodeDeploy tạo follow-up deployment. Khuyến nghị tạm suspend scaling khi deploy.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="ECS &amp; Lambda: rolling, blue/green, canary">
+<summary><span class="t-title">ECS &amp; Lambda: rolling, blue/green, canary</span></summary>
+<div class="body">
+<h3>ECS deployment controller</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu</th><th scope="col">Cách hoạt động</th><th scope="col">Rollback</th></tr></thead><tbody><tr><td>ECS rolling update</td><td>Thay task theo <code>minimumHealthyPercent</code> / <code>maximumPercent</code></td><td>Deployment circuit breaker (rollback khi task không đạt steady state) và/hoặc CloudWatch alarm</td></tr>
+<tr><td>ECS native blue/green, linear, canary</td><td>ECS tự quản lý hai service revision, chuyển traffic qua ALB/NLB listener rules hoặc Service Connect; có bake time và lifecycle hook (Lambda)</td><td>Tự động khi alarm/hook fail; rollback tức thì trong bake time</td></tr>
+<tr><td>CODE_DEPLOY (task set)</td><td>CodeDeploy tạo replacement task set, test listener, chuyển traffic canary/linear/all-at-once</td><td>CodeDeploy auto rollback theo alarm/hook</td></tr>
+<tr><td>EXTERNAL</td><td>Công cụ bên thứ ba quản lý task set</td><td>Do công cụ quản lý</td></tr></tbody></table></div>
+<h4>Lifecycle stage của ECS native blue/green</h4>
+<div class="flow"><div class="node">RECONCILE_SERVICE → PRE_SCALE_UP → SCALE_UP → POST_SCALE_UP</div>
+<div class="arrow">↓</div>
+<div class="node">TEST_TRAFFIC_SHIFT → POST_TEST_TRAFFIC_SHIFT</div>
+<div class="arrow">↓</div>
+<div class="node">PRE_PRODUCTION_TRAFFIC_SHIFT → PRODUCTION_TRAFFIC_SHIFT → POST_PRODUCTION_TRAFFIC_SHIFT</div>
+<div class="arrow">↓</div>
+<div class="node">BAKE_TIME → CLEAN_UP (blue scale về 0)</div></div>
+<ul><li>SCALE_UP, BAKE_TIME, CLEAN_UP không gắn hook được. Hook Lambda trả IN_PROGRESS / SUCCEEDED / FAILED; FAILED → rollback.</li>
+<li>Bake time: blue và green cùng chạy sau khi chuyển traffic, cho phép quay lại blue tức thì.</li>
+<li>Blue/green native chuyển 100% một lần; muốn chuyển dần dùng kiểu linear hoặc canary của ECS.</li>
+<li>Trong thời gian deploy, tài nguyên gần như gấp đôi.</li></ul>
+<h3>Lambda: alias &amp; traffic shifting</h3>
+<div class="flow flow-h"><span class="node">Publish version 6</span>
+<span class="arrow">→</span>
+<span class="node">Alias live: v5 90% / v6 10%</span>
+<span class="arrow">→</span>
+<span class="node">Alarm OK sau N phút</span>
+<span class="arrow">→</span>
+<span class="node">Alias live: v6 100%</span></div>
+<ul><li>Client phải gọi qua <strong>alias</strong> (hoặc ARN có qualifier), không gọi <code>$LATEST</code>.</li>
+<li>SAM: <code>AutoPublishAlias</code> + <code>DeploymentPreference</code> (Type, Alarms, Hooks PreTraffic/PostTraffic) sinh CodeDeploy application/deployment group tự động.</li>
+<li>API Gateway REST API có <strong>canary release</strong> ở cấp stage (tỉ lệ % request tới deployment mới, biến stage riêng).</li></ul>
+<pre><code class="language-yaml">MyFunction:
+  Type: AWS::Serverless::Function
+  Properties:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Type: Canary10Percent5Minutes
+      Alarms:
+        - !Ref ErrorsAlarm
+      Hooks:
+        PreTraffic: !Ref PreTrafficHookFn
+        PostTraffic: !Ref PostTrafficHookFn</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Elastic Beanstalk, CloudFormation UpdatePolicy &amp; AppConfig">
+<summary><span class="t-title">Elastic Beanstalk, CloudFormation UpdatePolicy &amp; AppConfig</span></summary>
+<div class="body">
+<h3>Elastic Beanstalk deployment policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Đặc điểm</th><th scope="col">Khi lỗi</th></tr></thead><tbody><tr><td>All at once</td><td>Nhanh nhất, có downtime</td><td>Deploy lại bản cũ</td></tr>
+<tr><td>Rolling</td><td>Theo batch, giảm capacity</td><td>Một phần instance chạy bản mới, phải rolling lại</td></tr>
+<tr><td>Rolling with additional batch</td><td>Thêm batch mới trước, giữ capacity</td><td>Như rolling</td></tr>
+<tr><td>Immutable</td><td>ASG tạm thời với instance mới, chuyển vào ASG gốc khi healthy</td><td>Terminate instance mới, bản cũ không bị đụng</td></tr>
+<tr><td>Traffic splitting</td><td>Canary: % traffic tới instance mới trong thời gian đánh giá</td><td>Chuyển traffic về bản cũ</td></tr>
+<tr><td>Blue/green (ngoài policy)</td><td>Clone environment, deploy, <strong>Swap environment URLs</strong> (CNAME)</td><td>Swap lại; DNS TTL ảnh hưởng thời gian chuyển</td></tr></tbody></table></div>
+<p>RDS tạo bên trong environment bị xóa theo environment: production nên tách RDS ra ngoài. Tùy biến: <code>.ebextensions/*.config</code>, platform hooks <code>.platform/hooks/prebuild|predeploy|postdeploy</code>.</p>
+<h3>CloudFormation UpdatePolicy cho Auto Scaling group</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Hành vi</th></tr></thead><tbody><tr><td>AutoScalingRollingUpdate</td><td>Thay instance theo batch (<code>MaxBatchSize</code>, <code>MinInstancesInService</code>, <code>PauseTime</code>, <code>WaitOnResourceSignals</code>)</td></tr>
+<tr><td>AutoScalingReplacingUpdate (<code>WillReplace: true</code>)</td><td>Tạo ASG mới hoàn toàn; lỗi thì xóa ASG mới, giữ ASG cũ (immutable)</td></tr>
+<tr><td>AutoScalingInstanceRefresh (07/2026)</td><td>CloudFormation kích hoạt Instance Refresh khi update cần thay instance; hỗ trợ alarm, checkpoint, bake time; rollback qua stack rollback</td></tr>
+<tr><td>AutoScalingScheduledAction</td><td>Tránh ghi đè min/max/desired do scheduled action</td></tr></tbody></table></div>
+<p>Kết hợp <code>CreationPolicy</code> / <code>WaitOnResourceSignals</code> với <code>cfn-signal</code> để chỉ coi instance thành công khi ứng dụng đã sẵn sàng (xem phần CloudFormation).</p>
+<h3>Rollback trigger của CloudFormation</h3>
+<p>Stack có thể khai báo tối đa 5 CloudWatch alarm làm rollback trigger và thời gian theo dõi (0–180 phút) sau khi tạo/cập nhật. Alarm chuyển ALARM trong thời gian đó → stack rollback.</p>
+<h3>AppConfig: deploy cấu hình &amp; feature flag</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Strategy có sẵn</th><th scope="col">Hành vi</th></tr></thead><tbody><tr><td>AppConfig.Linear20PercentEvery6Minutes</td><td>20% mỗi 6 phút trong 30 phút, bake 30 phút (khuyến nghị production)</td></tr>
+<tr><td>AppConfig.Canary10Percent20Minutes</td><td>Tăng theo hàm mũ, growth 10%, trong 20 phút, bake 10 phút</td></tr>
+<tr><td>AppConfig.AllAtOnce</td><td>Ngay lập tức, bake 10 phút</td></tr>
+<tr><td>AppConfig.Linear50PercentEvery30Seconds</td><td>Chỉ dùng thử nghiệm/demo</td></tr></tbody></table></div>
+<p>Alarm trong bake time → AppConfig tự rollback cấu hình. Validator (JSON Schema hoặc Lambda) chặn cấu hình sai trước khi deploy. CloudWatch Evidently đã ngừng hỗ trợ (10/2025); feature flag/experiment dùng AppConfig.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Lambda mới: chỉ 10% request trong 10 phút, tự quay lại nếu lỗi tăng</td><td>SAM AutoPublishAlias + DeploymentPreference Canary10Percent10Minutes + Alarms</td><td>Linear chuyển nhiều bước; không có alarm thì không tự rollback</td></tr>
+<tr><td>ECS trên ALB, cần test bản mới bằng test listener trước khi nhận traffic thật</td><td>Blue/green (ECS native hoặc CodeDeploy) với test listener + hook AfterAllowTestTraffic / POST_TEST_TRAFFIC_SHIFT</td><td>Rolling update không có test traffic</td></tr>
+<tr><td>ECS rolling update bị kẹt vì task liên tục fail health check</td><td>Bật deployment circuit breaker với rollback</td><td>Không có circuit breaker, ECS cố khởi động task mãi</td></tr>
+<tr><td>Beanstalk: không downtime, giữ 100% capacity, chi phí thấp nhất</td><td>Rolling with additional batch</td><td>Immutable an toàn hơn nhưng tốn gấp đôi tạm thời; Rolling giảm capacity</td></tr>
+<tr><td>Beanstalk: lỗi deploy không được ảnh hưởng instance đang chạy, rollback nhanh</td><td>Immutable</td><td>Rolling để lại môi trường lẫn hai phiên bản</td></tr>
+<tr><td>Beanstalk cần đổi platform major version / thay đổi không tương thích</td><td>Blue/green: clone environment + Swap environment URLs</td><td>Deployment policy chỉ áp cho phiên bản ứng dụng trong cùng environment</td></tr>
+<tr><td>EC2 deploy phải luôn giữ ít nhất 75% instance healthy, deploy lần lượt theo AZ</td><td>Custom deployment config: minimum healthy hosts 75% + zonal configuration</td><td>Config mặc định không hỗ trợ zonal</td></tr>
+<tr><td>Đổi cấu hình (timeout, feature flag) cho hàng nghìn host không redeploy, tự rollback khi lỗi</td><td>AppConfig với deployment strategy + CloudWatch alarm</td><td>Parameter Store không có triển khai dần và rollback tự động</td></tr>
+<tr><td>Update CloudFormation stack, rollback nếu alarm lỗi 5xx tăng trong 15 phút sau update</td><td>Rollback configuration (rollback trigger + monitoring time)</td><td>Bẫy: dùng Lambda poll alarm rồi gọi cancel-update-stack</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-deployment-strategies" class="exam-tips"><h3 id="exam-tips-deployment-strategies">Tóm tắt</h3><div class="body">
+<ul><li>Downtime chấp nhận được → all-at-once; giữ capacity → rolling with additional batch; an toàn → immutable; rollback tức thì → blue/green; giảm phạm vi ảnh hưởng → canary/linear + alarm.</li>
+<li>CodeDeploy rollback = deployment mới với revision tốt gần nhất; kích hoạt bởi failure hoặc CloudWatch alarm.</li>
+<li>ECS: rolling + circuit breaker; native blue/green/linear/canary có bake time + lifecycle hook; hoặc CODE_DEPLOY task set.</li>
+<li>Lambda: alias weighted + CodeDeploy (SAM DeploymentPreference) với PreTraffic/PostTraffic hook.</li>
+<li>Cấu hình runtime và feature flag: AppConfig (strategy, bake time, rollback theo alarm).</li></ul>
+</div></aside>

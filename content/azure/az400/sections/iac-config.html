@@ -1,0 +1,140 @@
+<details class="topic">
+<summary><span class="t-title">Chọn công nghệ IaC &amp; configuration management</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công nghệ</th><th scope="col">Kiểu</th><th scope="col">Phù hợp</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>ARM template / <strong>Bicep</strong></td><td>Khai báo, Azure native</td><td>Tài nguyên Azure (day 0), hỗ trợ API mới ngay</td><td>Không cần state file; Bicep biên dịch ra ARM JSON</td></tr>
+<tr><td>Terraform</td><td>Khai báo, đa cloud</td><td>Hạ tầng đa nhà cung cấp, đã có kỹ năng HCL</td><td>Quản lý state; giấy phép BSL 1.1 từ 2023 (OpenTofu là nhánh MPL-2.0)</td></tr>
+<tr><td>Azure Machine Configuration</td><td>Khai báo trong guest OS (DSC)</td><td>Audit/ép cấu hình VM Azure và máy Arc qua Azure Policy</td><td>Thay thế Automation State Configuration</td></tr>
+<tr><td>Azure Automation State Configuration</td><td>PowerShell DSC pull server</td><td>Hệ thống cũ</td><td><strong>Retire 30/09/2027</strong>, chuyển sang Machine Configuration</td></tr>
+<tr><td>Ansible</td><td>Agentless (SSH/WinRM), playbook</td><td>Cấu hình OS/app day 1-2, đa nền tảng</td><td>ansible-core giấy phép GPL-3.0 — lưu ý nếu đóng gói vào sản phẩm</td></tr>
+<tr><td>Chef / Puppet</td><td>Agent, pull định kỳ</td><td>Tổ chức đã đầu tư</td><td>Cần server/agent</td></tr>
+<tr><td>cloud-init / Custom Script Extension</td><td>Script lúc khởi tạo</td><td>Bootstrap VM đơn giản</td><td>Không phát hiện drift</td></tr>
+<tr><td>Azure App Configuration</td><td>Cấu hình ứng dụng</td><td>Setting, feature flag cho app</td><td>Không phải IaC hạ tầng</td></tr></tbody></table></div>
+<ul><li>Khai báo (declarative) &gt; mệnh lệnh (imperative) cho hạ tầng: mô tả trạng thái mong muốn, <strong>idempotent</strong>, phát hiện drift.</li>
+<li>Immutable infrastructure (thay mới image/instance) thay vì vá tại chỗ → giảm drift.</li>
+<li>Day 0 (provision) = Bicep/Terraform; day 1-2 (cấu hình trong OS) = Machine Configuration/Ansible/DSC.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Bicep/ARM: deployment mode, what-if, stack</span></summary>
+<div class="body">
+<pre><code class="language-text">// main.bicep
+targetScope = 'resourceGroup'
+@allowed(['dev', 'prod'])
+param env string
+param location string = resourceGroup().location
+
+module web './modules/webapp.bicep' = {   // module cục bộ; có thể dùng 'br:...' (registry) hoặc 'ts:...' (template spec)
+  name: 'web'
+  params: {
+    name: 'app-contoso-${env}'
+    planId: plan.id
+    location: location
+  }
+}
+resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
+  name: 'plan-contoso-${env}'
+  location: location
+  sku: { name: env == 'prod' ? 'P1v3' : 'B1' }
+}
+output appName string = web.outputs.name</code></pre>
+<pre><code class="language-bash">az bicep lint --file main.bicep
+az deployment group validate -g rg-prod -f main.bicep -p env=prod
+az deployment group what-if  -g rg-prod -f main.bicep -p env=prod      # xem trước Create/Modify/Delete
+az deployment group create   -g rg-prod -f main.bicep -p env=prod --mode Incremental
+az stack group create --name app-stack -g rg-prod -f main.bicep \
+  --action-on-unmanage deleteResources --deny-settings-mode denyWriteAndDelete</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Incremental (mặc định)</td><td>Tạo/cập nhật tài nguyên trong template, giữ nguyên tài nguyên khác trong RG</td></tr>
+<tr><td>Complete</td><td>Xóa tài nguyên trong RG không có trong template (chỉ scope resource group) — nguy hiểm</td></tr>
+<tr><td>What-if</td><td>Dự đoán thay đổi trước khi deploy; dùng trong PR/pipeline như "plan"</td></tr>
+<tr><td>Deployment stack</td><td>Quản lý nhóm tài nguyên như một đơn vị; <code>actionOnUnmanage</code> (detach/delete); <strong>deny settings</strong> chặn sửa/xóa ngoài stack</td></tr>
+<tr><td>Template spec / Bicep registry (ACR)</td><td>Chia sẻ template/module có version trong tổ chức</td></tr>
+<tr><td>Scope</td><td>resourceGroup, subscription, managementGroup, tenant</td></tr></tbody></table></div>
+<p><strong>So với AWS/GCP</strong>: Bicep/ARM ≈ CloudFormation / Infrastructure Manager; what-if ≈ change set / terraform plan; deployment stack ≈ CloudFormation stack (có stack policy).</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Chiến lược IaC: source control, test, tự động hóa</span></summary>
+<div class="body">
+<div class="flow"><div class="node">PR thay đổi IaC (code review, CODEOWNERS)</div><div class="arrow">↓</div><div class="node">CI: lint, build, validate, scan (PSRule for Azure, Template Analyzer, Checkov), what-if / terraform plan đăng lên PR</div><div class="arrow">↓</div><div class="node">Merge → deploy dev → test (Pester/smoke)</div><div class="arrow">↓</div><div class="node">Approval trên environment prod → apply đúng plan đã duyệt</div><div class="arrow">↓</div><div class="node">Drift detection định kỳ (what-if/plan theo lịch, Azure Policy)</div></div>
+<pre><code class="language-yaml"># Terraform trong Azure Pipelines: plan ở stage trước, apply sau approval
+stages:
+- stage: plan
+  jobs:
+  - job: plan
+    steps:
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: sc-prod-wif          # workload identity federation
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        inlineScript: |
+          export ARM_USE_OIDC=true ARM_CLIENT_ID=$servicePrincipalId ARM_OIDC_TOKEN=$idToken ARM_TENANT_ID=$tenantId
+          terraform init -backend-config=env/prod.backend.hcl     # state trong Azure Storage, khóa bằng blob lease
+          terraform plan -out=tfplan
+    - publish: tfplan
+      artifact: tfplan
+- stage: apply
+  dependsOn: plan
+  jobs:
+  - deployment: apply
+    environment: infra-prod                     # Approvals + Branch control
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - script: terraform apply tfplan      # apply đúng plan đã được duyệt</code></pre>
+<ul><li>State Terraform: backend <code>azurerm</code> (Storage account, container, key), bật versioning/soft delete, quyền hạn chế; không commit state vào Git (có thể chứa secret).</li>
+<li>Không nhúng secret vào template: dùng <code>@secure()</code> param + Key Vault reference.</li>
+<li>Module có version, môi trường khác nhau chỉ khác file tham số (<code>.bicepparam</code>, <code>.tfvars</code>).</li>
+<li>Thay đổi thủ công trên portal → drift; khóa bằng deny settings (stack), Azure Policy, RBAC chỉ cho pipeline identity quyền ghi.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Desired State Configuration: Machine Configuration &amp; Automation DSC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Azure Machine Configuration</th><th scope="col">Azure Automation State Configuration</th></tr></thead><tbody><tr><td>Gán cấu hình</td><td>Qua <strong>Azure Policy</strong> (guest assignment) hoặc trực tiếp</td><td>Node đăng ký vào pull server của Automation account</td></tr>
+<tr><td>Chế độ</td><td>Audit, ApplyAndMonitor, ApplyAndAutoCorrect</td><td>ApplyOnly, ApplyAndMonitor, ApplyAndAutoCorrect</td></tr>
+<tr><td>Phạm vi</td><td>VM Azure + máy hybrid qua Azure Arc; Windows và Linux</td><td>Windows (Linux đã retire 2023)</td></tr>
+<tr><td>Yêu cầu</td><td>Extension Machine Configuration + system-assigned managed identity</td><td>DSC extension / metaconfiguration</td></tr>
+<tr><td>Tình trạng</td><td>Khuyến nghị</td><td>Retire 30/09/2027</td></tr></tbody></table></div>
+<ul><li>Báo cáo compliance hiện trong Azure Policy; ví dụ audit "mật khẩu tối thiểu 14 ký tự", "IIS đã cài", tự sửa nếu bị đổi.</li>
+<li>Gói cấu hình (.zip) gồm DSC resource + MOF, lưu ở Storage, gán bằng policy definition tùy chỉnh.</li>
+<li>ARM/Bicep cũng là "desired state" cho tầng tài nguyên; Machine Configuration cho tầng trong OS.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure Deployment Environments</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Dev center ──► Catalog (repo GitHub/Azure Repos chứa environment definition: environment.yaml + Bicep/ARM/Terraform)
+    │
+    ├── Environment types: Dev, Test, Prod  → map tới subscription, identity deploy, role cho người tạo
+    └── Project (team) ──► Developer tự tạo environment qua developer portal / az devcenter / CI pipeline
+                             (mỗi environment một resource group, có thể đặt thời hạn tự xóa)</code></pre>
+<ul><li>Platform engineer quản lý template, subscription, quyền; developer <strong>self-service</strong> tạo môi trường tuân thủ chính sách.</li>
+<li>Kịch bản: môi trường tạm cho mỗi PR, sandbox thử nghiệm, lab/hackathon; theo dõi chi phí theo project.</li>
+<li>Dev center và project dùng chung với Microsoft Dev Box.</li>
+<li><strong>Lưu ý</strong>: tài liệu Microsoft thông báo Azure Deployment Environments <strong>retire ngày 22/02/2027</strong> và khuyến nghị chuyển sang giải pháp khác; vẫn nằm trong skills measured của AZ-400 nên cần nắm khái niệm.</li></ul>
+<pre><code class="language-bash">az devcenter dev environment create --dev-center-name dc-contoso --project-name web \
+  --name pr-1234 --environment-type Dev --catalog-name platform --environment-definition-name webapp-sql \
+  --parameters '{"sku":"B1"}'</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Reviewer cần thấy tài nguyên nào sẽ bị xóa/sửa trước khi deploy Bicep</td><td><code>az deployment group what-if</code> trong PR pipeline</td><td><code>validate</code> chỉ kiểm tra cú pháp/đầu vào</td></tr>
+<tr><td>Template phải xóa tài nguyên không còn khai báo</td><td>Deployment stack với <code>actionOnUnmanage deleteResources</code> (hoặc Complete mode ở RG)</td><td>Incremental không xóa gì</td></tr>
+<tr><td>Ngăn người dùng sửa tài nguyên do pipeline quản lý trên portal</td><td>Deny settings của deployment stack</td><td>Tag "do not edit" không chặn được</td></tr>
+<tr><td>Audit và tự sửa cấu hình OS cho VM Azure và server on-prem qua Arc</td><td>Azure Machine Configuration (ApplyAndAutoCorrect) gán qua Azure Policy</td><td>Automation State Configuration sắp retire; Custom Script Extension không phát hiện drift</td></tr>
+<tr><td>Hạ tầng cả Azure và nhà cung cấp khác trong một công cụ</td><td>Terraform với state trên Azure Storage</td><td>Bicep chỉ cho Azure</td></tr>
+<tr><td>Terraform apply phải đúng thứ đã được duyệt</td><td>Lưu <code>tfplan</code> làm artifact, apply plan đó sau approval</td><td>Chạy <code>plan</code> lại lúc apply có thể khác</td></tr>
+<tr><td>Developer cần tự tạo môi trường test tuân thủ chuẩn mà không có quyền subscription</td><td>Azure Deployment Environments (catalog + environment type)</td><td>Cấp Contributor subscription cho dev vi phạm least privilege</td></tr>
+<tr><td>Chia sẻ module Bicep có version cho nhiều team</td><td>Bicep private registry (ACR) hoặc template spec</td><td>Copy file module dẫn đến lệch version</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Bicep/ARM cho Azure (không state), Terraform đa cloud (state azurerm), Machine Configuration cho trong OS, Ansible/Chef/Puppet cho config management.</li>
+<li>Incremental vs Complete; what-if; deployment stack + deny settings; template spec/registry; AVM.</li>
+<li>Pipeline IaC: lint/validate/scan → what-if/plan trên PR → approval → apply plan đã duyệt → drift detection.</li>
+<li>Automation State Configuration retire 30/09/2027 → Azure Machine Configuration (Audit/ApplyAndMonitor/ApplyAndAutoCorrect).</li>
+<li>Deployment Environments: dev center, catalog, environment type, project; retire 22/02/2027.</li></ul></aside>

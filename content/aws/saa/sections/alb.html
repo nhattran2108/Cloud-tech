@@ -1,0 +1,250 @@
+<details class="topic" data-track="High availability &amp; Elastic Load Balancing">
+<summary><span class="t-title">High availability &amp; Elastic Load Balancing</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Elastic Load Balancing (ELB) tự động phân phối traffic đến các Target đang hoạt động, giúp ứng dụng chia tải và tăng khả năng chịu lỗi.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Vertical Scaling</td><td>Tăng hoặc giảm cấu hình CPU/RAM của máy.</td></tr>
+<tr><td>Horizontal Scaling</td><td>Tăng hoặc giảm số lượng máy.</td></tr>
+<tr><td>High Availability (HA)</td><td>Triển khai tài nguyên dự phòng để duy trì hoạt động khi có sự cố.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">User → Route 53 → Load Balancer
+                   ├── EC2 (AZ A)
+                   └── EC2 (AZ B)</code></pre>
+<h3>Cách hoạt động</h3>
+<ul><li>Internet-facing: Nhận traffic từ Internet.</li>
+<li>Internal: Nhận traffic từ mạng private.</li>
+<li>Health Check: Kiểm tra và thông thường chỉ gửi traffic đến Target khỏe mạnh.</li>
+<li>DNS: Client truy cập Load Balancer qua DNS Name; có thể dùng Route 53 Alias.</li></ul>
+<p>ELB chỉ phân phối traffic, không tự tạo EC2. Cần kết hợp ASG để thay đổi số lượng máy.</p>
+<p>Để đạt HA, backend, database và dữ liệu cũng cần có khả năng chịu lỗi.</p>
+</div>
+</details>
+<details class="topic" data-track="ALB vs NLB vs GWLB">
+<summary><span class="t-title">ALB vs NLB vs GWLB</span></summary>
+<div class="body">
+<h3>So sánh các loại Load Balancer</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Layer</th><th scope="col">Giao thức</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>ALB</td><td>Layer 7</td><td>HTTP/HTTPS</td><td>Website, API, Microservices</td></tr>
+<tr><td>NLB</td><td>Layer 4</td><td>TCP/UDP/TLS</td><td>Game, Static IP, Low Latency</td></tr>
+<tr><td>GWLB</td><td>Layer 3</td><td>IP, GENEVE</td><td>Firewall, IDS/IPS</td></tr>
+<tr><td>CLB</td><td>Layer 4/7</td><td>TCP/SSL/HTTP/HTTPS</td><td>Legacy Application</td></tr></tbody></table></div>
+<h3>Application Load Balancer (ALB)</h3>
+<p>Hiểu nội dung HTTP Request, hỗ trợ định tuyến theo Path, Hostname, Header...</p>
+<pre class="flow-diagram"><code class="language-text">Client → ALB
+          ├── /users  → User Service
+          ├── /orders → Order Service
+          └── /images → Lambda</code></pre>
+<p>Một ALB có thể phục vụ nhiều ứng dụng thông qua các Target Group.</p>
+<h3>Network Load Balancer (NLB)</h3>
+<p>Phân phối kết nối mạng, hỗ trợ throughput cao, latency thấp và Static IP.</p>
+<pre class="flow-diagram"><code class="language-text">Client → NLB (TCP/UDP)
+          ├── Server A
+          └── Server B</code></pre>
+<ul><li>Có Static IP theo từng AZ.</li>
+<li>Hỗ trợ Elastic IP với Internet-facing NLB.</li>
+<li>Có thể kết hợp NLB → ALB để vừa có Static IP, vừa hỗ trợ HTTP Routing.</li></ul>
+<h3>Gateway Load Balancer (GWLB)</h3>
+<p>Phân phối traffic qua các thiết bị kiểm tra bảo mật như Firewall, IDS/IPS.</p>
+<div class="flow"><div class="node">Traffic → GWLB Endpoint → GWLB</div>
+<div class="arrow">↕</div>
+<div class="node">Security Appliances</div></div>
+<p>Sử dụng giao thức GENEVE trên UDP port 6081 để giao tiếp với Appliance.</p>
+</div>
+</details>
+<details class="topic" data-track="ELB targets, health, sessions &amp; TLS">
+<summary><span class="t-title">ELB targets, health, sessions &amp; TLS</span></summary>
+<div class="body">
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Listener</td><td>Nhận traffic theo Protocol và Port.</td></tr>
+<tr><td>Rule</td><td>Xác định Target Group nhận Request.</td></tr>
+<tr><td>Target Group</td><td>Nhóm Backend và cấu hình Health Check.</td></tr>
+<tr><td>Health Check</td><td>Kiểm tra Backend có khả năng phục vụ hay không.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">Listener</span>
+<span class="arrow">→</span>
+<span class="node">Rule</span>
+<span class="arrow">→</span>
+<span class="node">Target Group</span>
+<span class="arrow">→</span>
+<span class="node">Healthy Target</span></div>
+<p>Health Check dựa trên Port, Path, Interval, Threshold và mã phản hồi hợp lệ.</p>
+<pre class="flow-diagram"><code class="language-text">Security Group &amp; Client IP
+Internet → ALB SG → EC2 SG → Database SG</code></pre>
+<p>EC2 chỉ cần cho phép traffic từ ALB Security Group, không cần mở trực tiếp ra Internet.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Load Balancer</th><th scope="col">Cách Backend xác định Client IP</th></tr></thead><tbody><tr><td>ALB</td><td>Đọc HTTP Header X-Forwarded-For.</td></tr>
+<tr><td>NLB</td><td>Có thể giữ nguyên Client IP tùy cấu hình và loại Target.</td></tr></tbody></table></div>
+<h3>Sticky Session</h3>
+<p>Giúp các Request của cùng Client được chuyển đến cùng một Target.</p>
+<ul><li>ALB: Sử dụng Cookie.</li>
+<li>NLB: Sử dụng Source IP khi được hỗ trợ.</li></ul>
+<p>Stickiness có thể gây mất cân bằng tải và không bảo vệ Session khi Target bị lỗi. Có thể lưu Session trong ElastiCache hoặc DynamoDB để nhiều máy dùng chung.</p>
+<h3>Cross-Zone Load Balancing</h3>
+<p>Cho phép Load Balancer Node phân phối traffic đến Target ở AZ khác.</p>
+<p>Cross-Zone ON:</p>
+<div class="flow flow-h"><span class="node">LB (AZ A)</span>
+<span class="arrow">→</span>
+<span class="node">EC2 AZ A + EC2 AZ B</span></div>
+<p>Cross-Zone OFF:</p>
+<div class="flow flow-h"><span class="node">LB (AZ A)</span>
+<span class="arrow">→</span>
+<span class="node">EC2 AZ A</span></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Load Balancer</th><th scope="col">Mặc định</th></tr></thead><tbody><tr><td>ALB</td><td>Bật ở cấp Load Balancer, có thể chỉnh tại Target Group.</td></tr>
+<tr><td>NLB</td><td>Tắt</td></tr>
+<tr><td>GWLB</td><td>Tắt</td></tr></tbody></table></div>
+<h3>TLS &amp; SNI</h3>
+<ul><li>ACM: Cấp và quản lý chứng chỉ TLS.</li>
+<li>SNI: Cho phép ALB/NLB lựa chọn chứng chỉ phù hợp với Domain.</li>
+<li>TLS Termination: Load Balancer giải mã kết nối TLS từ Client.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Client → HTTPS → ALB → HTTP  → EC2
+Client → HTTPS → ALB → HTTPS → EC2</code></pre>
+<p>Muốn mã hóa cả hai đoạn kết nối, cần sử dụng HTTPS ở cả Frontend và Backend.</p>
+<h3>Deregistration Delay</h3>
+<p>Cho phép Target xử lý nốt Request đang chạy trước khi bị loại khỏi Target Group.</p>
+<div class="flow"><div class="node">Deregister Target</div>
+<div class="arrow">↓</div>
+<div class="node">Ngừng nhận Request mới</div>
+<div class="arrow">↓</div>
+<div class="node">Hoàn tất Request cũ</div>
+<div class="arrow">↓</div>
+<div class="node">Remove Target</div></div>
+<p>ALB mặc định 300 giây, có thể điều chỉnh. Thường dùng khi Deploy hoặc Scale-in.</p>
+</div>
+</details>
+<details class="topic" data-track="Auto Scaling Groups &amp; Launch Templates">
+<summary><span class="t-title">Auto Scaling Groups &amp; Launch Templates</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Auto Scaling Group (ASG) tự động duy trì, tăng/giảm số lượng EC2 và thay thế Instance bị lỗi.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Capacity</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Minimum</td><td>Số lượng Instance tối thiểu.</td></tr>
+<tr><td>Desired</td><td>Số lượng Instance ASG cần duy trì.</td></tr>
+<tr><td>Maximum</td><td>Số lượng Instance tối đa.</td></tr></tbody></table></div>
+<h3>Launch Template</h3>
+<p>Lưu cấu hình tạo EC2, bao gồm AMI, Instance Type, Security Group, IAM Instance Profile, User Data, Key Pair và Storage.</p>
+<div class="flow"><div class="node">Launch Template</div>
+<div class="arrow">↓</div>
+<div class="node">Auto Scaling Group (Subnet, AZ, Target Group)</div>
+<div class="arrow">↓</div>
+<div class="node">EC2 Instances</div>
+<div class="arrow">↓</div>
+<div class="node">Đăng ký vào Target Group</div></div>
+<h3>Instance Refresh</h3>
+<p>Thay đổi Launch Template Version không tự cập nhật EC2 đang chạy. Sử dụng Instance Refresh để thay dần các máy cũ.</p>
+<div class="flow"><div class="node">Launch Template V1 → V2</div>
+<div class="arrow">↓</div>
+<div class="node">Instance Refresh</div>
+<div class="arrow">↓</div>
+<div class="node">Thay dần EC2 cũ</div></div>
+<h3>Các tính năng ASG</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>EC2 Health Check</td><td>Phát hiện Instance gặp lỗi.</td></tr>
+<tr><td>ELB Health Check</td><td>Phát hiện Backend không phục vụ được Request.</td></tr>
+<tr><td>Lifecycle Hook</td><td>Tạm dừng quá trình Launch/Terminate để thực hiện công việc bổ sung.</td></tr>
+<tr><td>Mixed Instances Policy</td><td>Kết hợp nhiều Instance Type, On-Demand và Spot.</td></tr>
+<tr><td>Multi-AZ</td><td>Phân bố EC2 qua nhiều AZ để tăng HA.</td></tr></tbody></table></div>
+<p>ASG không bảo vệ dữ liệu trên Instance bị xóa. Ứng dụng nên Stateless hoặc lưu dữ liệu bên ngoài EC2.</p>
+</div>
+</details>
+<details class="topic" data-track="ASG scaling policies, metrics &amp; cooldowns">
+<summary><span class="t-title">ASG scaling policies, metrics &amp; cooldowns</span></summary>
+<div class="body">
+<h3>Scaling Policies</h3>
+<p>Quy định khi nào ASG cần tăng hoặc giảm Desired Capacity.</p>
+<div class="flow"><div class="node">CloudWatch Metric / Alarm</div>
+<div class="arrow">↓</div>
+<div class="node">Scaling Policy</div>
+<div class="arrow">↓</div>
+<div class="node">Điều chỉnh Desired Capacity</div>
+<div class="arrow">↓</div>
+<div class="node">Launch / Terminate EC2</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Cách hoạt động</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Target Tracking</td><td>Giữ Metric gần mức mục tiêu.</td><td>Duy trì CPU 50%.</td></tr>
+<tr><td>Step Scaling</td><td>Scale theo mức vượt ngưỡng.</td><td>CPU 70–85% thêm 1 máy; trên 85% thêm 3 máy.</td></tr>
+<tr><td>Simple Scaling</td><td>Một Alarm kích hoạt một hành động rồi chờ Cooldown.</td><td>CPU cao → thêm 2 máy.</td></tr>
+<tr><td>Scheduled Scaling</td><td>Thay đổi Capacity theo lịch.</td><td>Tăng máy lúc 8 giờ sáng.</td></tr>
+<tr><td>Predictive Scaling</td><td>Dự báo tải dựa trên dữ liệu lịch sử.</td><td>Chuẩn bị máy trước giờ cao điểm.</td></tr></tbody></table></div>
+<h3>Scaling Metrics</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Metric</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>CPUUtilization</td><td>Workload bị giới hạn bởi CPU.</td></tr>
+<tr><td>ALBRequestCountPerTarget</td><td>Scale Web/API theo Request trên mỗi Target.</td></tr>
+<tr><td>Network Metric</td><td>Workload bị giới hạn bởi băng thông.</td></tr>
+<tr><td>SQS Backlog per Instance</td><td>Scale Worker theo số Message đang chờ trên mỗi máy.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">SQS Backlog tăng</div>
+<div class="arrow">↓</div>
+<div class="node">Backlog / Số lượng Worker</div>
+<div class="arrow">↓</div>
+<div class="node">ASG tăng số lượng EC2 Worker</div></div>
+<p>Target Tracking cần Metric phản ánh mức tải trên mỗi đơn vị Capacity.</p>
+<h3>Warmup vs Grace Period vs Cooldown</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Instance Warmup</td><td>Cho EC2 mới thời gian ổn định trước khi tính đầy đủ vào quyết định Scaling.</td></tr>
+<tr><td>Health Check Grace Period</td><td>Tránh đánh dấu EC2 không khỏe quá sớm khi đang khởi động.</td></tr>
+<tr><td>Cooldown</td><td>Chờ tác động của lần Scale trước, tránh Scaling liên tục. Chủ yếu dùng cho Simple Scaling.</td></tr></tbody></table></div>
+<p>Target Tracking và Step Scaling sử dụng Instance Warmup, không phải lúc nào cũng chờ Cooldown 300 giây.</p>
+<p>Khi Scale-in, có thể kết hợp Lifecycle Hook và Deregistration Delay để hạn chế gián đoạn.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Elastic Beanstalk">
+<summary><span class="t-title">AWS Elastic Beanstalk</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Elastic Beanstalk là dịch vụ PaaS (Platform as a Service) giúp deploy ứng dụng mà không cần tự thiết lập từng thành phần hạ tầng.</p>
+<pre class="flow-diagram"><code class="language-text">Application Code
+       ↓
+Elastic Beanstalk
+       ├── EC2
+       ├── Load Balancer
+       ├── Auto Scaling Group
+       └── Health Monitoring</code></pre>
+<p>Beanstalk hỗ trợ Java, .NET, Node.js, Python, Go, PHP, Docker...</p>
+<p>Người dùng vẫn có thể truy cập và tùy chỉnh tài nguyên bên dưới. Beanstalk không phải Serverless và không có phí dịch vụ riêng.</p>
+<h3>Web Server Tier vs Worker Tier</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Chức năng</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Web Server Tier</td><td>Xử lý HTTP Request.</td><td>Website, REST API</td></tr>
+<tr><td>Worker Tier</td><td>Xử lý Background Job từ SQS.</td><td>Send Email, Resize Image, Report</td></tr></tbody></table></div>
+<p>Web Tier:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">ALB</span>
+<span class="arrow">→</span>
+<span class="node">EC2/ASG</span></div>
+<p>Worker Tier:</p>
+<div class="flow flow-h"><span class="node">Application</span>
+<span class="arrow">→</span>
+<span class="node">SQS</span>
+<span class="arrow">→</span>
+<span class="node">EC2 Worker</span>
+<span class="arrow">→</span>
+<span class="node">Process Job</span></div>
+<h3>Deployment Strategies</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Cách hoạt động</th></tr></thead><tbody><tr><td>Rolling</td><td>Cập nhật lần lượt từng nhóm Instance.</td></tr>
+<tr><td>Immutable</td><td>Tạo Instance mới, sau đó thay thế Instance cũ.</td></tr>
+<tr><td>Traffic Splitting</td><td>Chuyển một phần Traffic sang Version mới để kiểm tra.</td></tr>
+<tr><td>Blue/Green</td><td>Tạo Environment mới song song, sau đó chuyển Traffic sang.</td></tr></tbody></table></div>
+<p>Production Database nên được tạo bên ngoài Beanstalk Environment để tránh bị ảnh hưởng khi Terminate Environment.</p>
+<h3>Elastic Beanstalk vs App Runner vs ECS Express Mode</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Đầu vào</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Elastic Beanstalk</td><td>Application Code/Package</td><td>Tự dựng hạ tầng, vẫn cho phép tùy chỉnh EC2/ASG/ELB.</td></tr>
+<tr><td>AWS App Runner</td><td>Source Code/Container Image</td><td>Tự triển khai Web/API, HTTPS, Load Balancing và Scaling.</td></tr>
+<tr><td>ECS Express Mode</td><td>Container Image + IAM Roles</td><td>Tự tạo ECS Service trên Fargate, ALB, Auto Scaling và HTTPS.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Source Code</span>
+<span class="arrow">→</span>
+<span class="node">Beanstalk</span>
+<span class="arrow">→</span>
+<span class="node">EC2 + ASG + ELB</span></div>
+<div class="flow flow-h"><span class="node">Code/Image</span>
+<span class="arrow">→</span>
+<span class="node">App Runner</span>
+<span class="arrow">→</span>
+<span class="node">HTTPS Endpoint</span></div>
+<div class="flow flow-h"><span class="node">Container Image</span>
+<span class="arrow">→</span>
+<span class="node">ECS Express Mode</span>
+<span class="arrow">→</span>
+<span class="node">Fargate + ALB</span></div>
+<p>Lưu ý: Theo tài liệu gốc, từ 30/04/2026 App Runner không nhận khách hàng mới; AWS khuyến nghị ECS Express Mode. Mốc này được giữ theo nguồn bạn cung cấp, chưa xác minh lại.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-alb" class="exam-tips"><h3 id="exam-tips-alb">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chủ đề</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>Elastic Load Balancing</td><td>Phân phối Traffic đến Backend khỏe mạnh.</td></tr>
+<tr><td>ALB / NLB / GWLB</td><td>HTTP Routing / Network Connection / Security Inspection.</td></tr>
+<tr><td>Sticky Session</td><td>Giữ Client về cùng Target.</td></tr>
+<tr><td>Cross-Zone</td><td>Phân phối Traffic qua nhiều AZ.</td></tr>
+<tr><td>ASG</td><td>Duy trì số lượng EC2 và thay thế máy lỗi.</td></tr>
+<tr><td>Launch Template</td><td>Lưu cấu hình tạo EC2.</td></tr>
+<tr><td>Instance Refresh</td><td>Thay dần EC2 theo cấu hình mới.</td></tr>
+<tr><td>Scaling Policies</td><td>Điều chỉnh Capacity dựa trên Metric, lịch hoặc dự báo.</td></tr>
+<tr><td>Elastic Beanstalk</td><td>Tự động triển khai và quản lý hạ tầng ứng dụng.</td></tr></tbody></table></div>
+</div></aside>

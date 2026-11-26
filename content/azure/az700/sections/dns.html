@@ -1,0 +1,122 @@
+<details class="topic">
+<summary><span class="t-title">Phân giải tên trong VNet</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Cách hoạt động</th><th scope="col">Khi dùng</th></tr></thead><tbody>
+<tr><td>Azure-provided DNS (mặc định)</td><td>VM hỏi <code>168.63.129.16</code>; tên VM trong cùng VNet phân giải qua hậu tố <code>*.internal.cloudapp.net</code></td><td>Chỉ cần tên trong một VNet và tên Internet. Không phân giải chéo VNet bằng hostname, không hỗ trợ on-prem.</td></tr>
+<tr><td>Azure Private DNS zone</td><td>Zone private gắn vào VNet bằng virtual network link; Azure DNS (168.63.129.16) trả lời</td><td>Tên tùy chỉnh (<code>corp.contoso.com</code>) dùng chung nhiều VNet; private endpoint (<code>privatelink.*</code>).</td></tr>
+<tr><td>Azure DNS Private Resolver</td><td>Inbound endpoint (on-prem → Azure) và outbound endpoint + forwarding ruleset (Azure → on-prem)</td><td>Hybrid DNS không cần VM DNS tự quản lý.</td></tr>
+<tr><td>Custom DNS server (VM chạy AD DNS/BIND)</td><td>Cấu hình DNS server ở VNet hoặc NIC; server forward tới 168.63.129.16 cho zone Azure</td><td>Đã có AD DS; cần tính năng DNS đặc biệt.</td></tr>
+</tbody></table></div>
+<h3>Cấu hình DNS settings của VNet</h3>
+<ul>
+<li>DNS servers đặt ở mức VNet (áp cho mọi NIC) hoặc NIC (ghi đè VNet). Có thể chỉ định nhiều server; client thường thử theo thứ tự, không nên coi là cân bằng tải.</li>
+<li>Sau khi đổi DNS server, VM phải <strong>renew DHCP lease</strong> hoặc restart mới nhận giá trị mới.</li>
+<li>Khi VNet dùng custom DNS (ví dụ IP inbound endpoint của Resolver, hoặc VM DNS), các zone private chỉ phân giải được nếu server đó cuối cùng forward về <code>168.63.129.16</code> từ một VNet đã link zone.</li>
+<li><code>168.63.129.16</code> là IP ảo của nền tảng (DNS, health probe, DHCP, metadata); không chặn bằng NSG outbound nếu dùng Azure DNS (rule mặc định đã cho phép; service tag <code>AzurePlatformDNS</code> nếu dùng rule deny rộng).</li>
+</ul>
+<pre><code class="language-bash">az network vnet update -g rg-net -n vnet-spoke \
+  --dns-servers 10.0.4.4
+# Trên VM Windows: ipconfig /renew ; Linux: restart network hoặc reboot</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Public DNS zone: delegation, record, alias</span></summary>
+<div class="body">
+<ul>
+<li>Azure DNS host public zone trên mạng name server anycast của Microsoft. Sau khi tạo zone <code>contoso.com</code>, Azure cấp 4 name server (<code>ns1-xx.azure-dns.com/.net/.org/.info</code>) → cập nhật <strong>NS record ở registrar</strong> (delegation). Azure DNS không phải registrar (dùng App Service Domain nếu cần mua domain).</li>
+<li><strong>Child zone delegation</strong>: tạo zone <code>dev.contoso.com</code> riêng rồi thêm NS record <code>dev</code> trong zone cha trỏ về name server của zone con.</li>
+<li>Record set hỗ trợ: A, AAAA, CAA, CNAME, MX, NS, PTR, SOA, SRV, TXT (và DS/TLSA khi dùng DNSSEC). CNAME không được đặt ở zone apex.</li>
+<li><strong>Alias record</strong> (A/AAAA/CNAME) trỏ tới tài nguyên Azure: public IP, Traffic Manager profile, Front Door, CDN endpoint, hoặc record set khác. Tự cập nhật khi IP đổi; cho phép trỏ <strong>apex</strong> (<code>contoso.com</code>) tới Traffic Manager/Front Door; tránh dangling record khi tài nguyên bị xóa.</li>
+<li>Bảo vệ zone bằng resource lock (CanNotDelete) và Azure RBAC (DNS Zone Contributor); hỗ trợ DNSSEC signing cho public zone.</li>
+</ul>
+<pre><code class="language-bash">az network dns zone create -g rg-dns -n contoso.com
+az network dns zone show -g rg-dns -n contoso.com --query nameServers
+az network dns record-set a create -g rg-dns -z contoso.com -n "@" \
+  --target-resource /subscriptions/&lt;sub&gt;/resourceGroups/rg-web/providers/Microsoft.Network/trafficManagerProfiles/tm-web
+az network dns record-set cname set-record -g rg-dns -z contoso.com \
+  -n www -c contoso-web.azurefd.net</code></pre>
+<p><strong>So với AWS:</strong> public zone ~ Route 53 hosted zone; alias record tương tự Route 53 Alias. Azure DNS không có routing policy – dùng Traffic Manager cho geo/weighted/failover DNS.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Private DNS zone, virtual network link &amp; auto-registration</span></summary>
+<div class="body">
+<ul>
+<li>Private DNS zone là tài nguyên <strong>global</strong>: link được tới VNet ở mọi region, mọi subscription trong tenant (cần quyền).</li>
+<li><strong>Virtual network link</strong>: VNet được link mới phân giải zone. Link có cờ <strong>registration (auto-registration)</strong>: VM trong VNet tự tạo/xóa A record (và PTR trong reverse lookup nội bộ).</li>
+<li>Một VNet chỉ có thể link với <strong>một</strong> private zone có bật registration, nhưng link resolution tới nhiều zone.</li>
+<li>Private zone không hỗ trợ delegation con (NS) như public zone; không có DNSSEC.</li>
+<li><strong>Split-horizon</strong>: cùng tên <code>contoso.com</code> có zone public và private; VNet đã link private zone sẽ nhận câu trả lời private. Nếu record không có trong private zone, câu trả lời là NXDOMAIN (không rơi về public) – trừ khi bật fallback to internet (chỉ áp dụng cho zone privatelink).</li>
+<li>Phân giải tên từ peered VNet: peering không chia sẻ DNS; phải link zone tới cả VNet spoke (hoặc spoke dùng Resolver/DNS trung tâm ở hub).</li>
+</ul>
+<pre><code class="language-bash">az network private-dns zone create -g rg-dns -n corp.contoso.com
+az network private-dns link vnet create -g rg-dns -z corp.contoso.com \
+  -n link-hub -v /subscriptions/&lt;sub&gt;/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-hub \
+  -e true     # registration enabled
+az network private-dns link vnet create -g rg-dns -z corp.contoso.com \
+  -n link-spoke -v vnet-spoke-id -e false</code></pre>
+<h3>Thiết kế zone cho private endpoint</h3>
+<p>Mỗi dịch vụ có zone riêng (ví dụ <code>privatelink.blob.core.windows.net</code>). Trong hub-spoke nên đặt tất cả zone <code>privatelink.*</code> ở một subscription trung tâm, link vào hub (nơi có Resolver) và dùng Azure Policy để tự tạo DNS zone group. Chi tiết ở phần Private Link.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure DNS Private Resolver</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">On-prem DNS ── conditional forwarder (corp.azure / blob.core.windows.net) ──▶ Inbound endpoint 10.0.4.4
+                                                                                │ (Azure DNS 168.63.129.16)
+                                                                                ▼ private zones linked to hub
+VM Azure ── Azure DNS ── ruleset link? ── rule "onprem.contoso.local." ──▶ Outbound endpoint ──▶ DNS on-prem 172.16.1.10
+                       (VPN / ExpressRoute bắt buộc cho đường mạng)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Vai trò</th><th scope="col">Giới hạn chính</th></tr></thead><tbody>
+<tr><td>DNS resolver</td><td>Tài nguyên regional trong một VNet (một resolver/VNet)</td><td>VNet cùng region; không hỗ trợ VNet bật encryption, subnet IPv6</td></tr>
+<tr><td>Inbound endpoint</td><td>IP private nhận truy vấn từ on-prem/VNet khác; trả lời bằng Azure DNS</td><td>Subnet /28–/24 riêng, delegated <code>Microsoft.Network/dnsResolvers</code>; IP static/dynamic</td></tr>
+<tr><td>Outbound endpoint</td><td>Nguồn gửi truy vấn ra ngoài theo ruleset</td><td>Subnet riêng khác inbound</td></tr>
+<tr><td>DNS forwarding ruleset</td><td>Tập rule (domain → IP:port đích, tối đa 6 target/rule), gắn với outbound endpoint</td><td>Tới 1.000 rule; link tới nhiều VNet (cùng region) qua virtual network link</td></tr>
+</tbody></table></div>
+<h3>Thứ tự phân giải với Azure DNS</h3>
+<ol>
+<li>VNet dùng custom DNS → gửi tới server đó.</li>
+<li>VNet dùng Azure DNS: kiểm tra private zone đã link.</li>
+<li>Không khớp zone → kiểm tra ruleset link: rule khớp hậu tố dài nhất → forward qua outbound endpoint.</li>
+<li>Không có rule khớp → Azure DNS phân giải công khai.</li>
+</ol>
+<ul>
+<li>Không cần đổi DNS của VM để dùng outbound (ruleset link vào VNet). Spoke có thể link ruleset trực tiếp; hoặc trỏ DNS server của spoke về IP inbound endpoint của hub.</li>
+<li>Hiệu năng: tới khoảng 10.000 QPS mỗi endpoint; managed, zone-redundant, không cần vá OS.</li>
+<li>Bẫy: không link ruleset có rule trỏ về chính inbound endpoint tới VNet chứa inbound endpoint đó (vòng lặp). Resolver không dùng ExpressRoute FastPath.</li>
+</ul>
+<pre><code class="language-bash">az dns-resolver create -g rg-net -n dnspr-hub -l eastus --id vnet-hub-id
+az dns-resolver inbound-endpoint create -g rg-net --dns-resolver-name dnspr-hub \
+  -n in-ep -l eastus --ip-configurations '[{"private-ip-allocation-method":"Dynamic","id":"snet-dns-in-id"}]'
+az dns-resolver forwarding-ruleset create -g rg-net -n rs-onprem -l eastus \
+  --outbound-endpoints '[{"id":"out-ep-id"}]'
+az dns-resolver forwarding-rule create -g rg-net --ruleset-name rs-onprem \
+  -n onprem --domain-name "onprem.contoso.local." \
+  --target-dns-servers '[{"ip-address":"172.16.1.10","port":53}]'</code></pre>
+<p><strong>So với AWS/GCP:</strong> inbound/outbound endpoint + ruleset ~ Route 53 Resolver endpoints + rules; GCP tương đương là inbound server policy + forwarding zone.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>VM ở hai VNet peer cần phân giải tên nhau, tự cập nhật khi VM mới tạo</td><td>Private DNS zone, link cả hai VNet, bật registration</td><td>Azure-provided DNS không phân giải hostname chéo VNet; custom DNS VM tốn quản trị.</td></tr>
+<tr><td>On-prem cần phân giải private endpoint của Storage, không muốn quản lý VM DNS</td><td>DNS Private Resolver inbound endpoint + conditional forwarder <code>blob.core.windows.net</code> trên DNS on-prem</td><td>Trỏ on-prem trực tiếp tới 168.63.129.16 không được (IP chỉ truy cập từ trong Azure).</td></tr>
+<tr><td>VM Azure cần phân giải <code>onprem.contoso.local</code></td><td>Outbound endpoint + forwarding ruleset, link ruleset vào VNet</td><td>Inbound endpoint chỉ cho chiều vào; private zone không chứa record on-prem.</td></tr>
+<tr><td>Đã đổi DNS server của VNet nhưng VM vẫn dùng server cũ</td><td>Renew DHCP / restart VM</td><td>Không cần tạo lại VNet hay NIC.</td></tr>
+<tr><td>Trỏ <code>contoso.com</code> (apex) tới Traffic Manager</td><td>Alias record A tại apex</td><td>CNAME không được phép ở apex.</td></tr>
+<tr><td>Muốn link VNet tới hai private zone đều bật auto-registration</td><td>Không được: chỉ một zone registration/VNet; zone còn lại link resolution</td><td>Giới hạn thiết kế của Private DNS.</td></tr>
+<tr><td>Ủy quyền <code>dev.contoso.com</code> cho nhóm dev quản lý</td><td>Tạo zone con, thêm NS record <code>dev</code> trong zone cha</td><td>Chỉ cấp RBAC trên record set không tách quản trị zone.</td></tr>
+<tr><td>Domain mới tạo zone trong Azure DNS nhưng Internet chưa phân giải</td><td>Cập nhật NS ở registrar bằng 4 name server Azure</td><td>Tạo record A không đủ khi chưa delegation.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-dns" class="exam-tips"><h3 id="exam-tips-dns">Tóm tắt</h3><div class="body">
+<ul>
+<li>168.63.129.16 = Azure DNS; chỉ truy cập từ trong Azure; đổi DNS VNet phải renew DHCP.</li>
+<li>Public zone: delegation NS ở registrar; alias record cho apex và tài nguyên Azure.</li>
+<li>Private zone: global, VNet link; auto-registration – một zone/VNet; peering không chia sẻ DNS.</li>
+<li>Private Resolver: inbound (on-prem → Azure), outbound + ruleset (Azure → on-prem); subnet /28–/24 delegated riêng cho từng endpoint.</li>
+<li>Thứ tự: custom DNS → private zone → ruleset → Azure DNS public.</li>
+</ul>
+</div></aside>

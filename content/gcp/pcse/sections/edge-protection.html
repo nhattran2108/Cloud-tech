@@ -1,0 +1,135 @@
+<details class="topic" data-track="Load balancer và TLS ở biên">
+<summary><span class="t-title">Load balancer và TLS ở biên</span></summary>
+<div class="body">
+<h3>Vai trò bảo mật của load balancer</h3>
+<ul><li>External Application Load Balancer (global) kết thúc TLS ở Google Front End tại biên mạng Google → điểm gắn Cloud Armor, IAP, Cloud CDN; backend không cần IP public.</li>
+<li>Backend VM chỉ cần nhận traffic từ dải proxy/health check của Google (35.191.0.0/16, 130.211.0.0/22) → firewall chặn mọi nguồn khác, tránh bypass load balancer.</li>
+<li><strong>SSL policy</strong>: đặt phiên bản TLS tối thiểu và profile cipher (COMPATIBLE, MODERN, RESTRICTED, CUSTOM) cho HTTPS/SSL proxy load balancer — ví dụ yêu cầu TLS 1.2+.</li>
+<li>Certificate: Google-managed certificate (tự cấp, tự gia hạn) hoặc self-managed; quản lý tập trung bằng Certificate Manager.</li>
+<li><strong>mTLS</strong> ở Application Load Balancer: cấu hình trust config (CA tin cậy) để xác thực client certificate (B2B, thiết bị).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cần</th><th scope="col">Load balancer</th></tr></thead><tbody>
+<tr><td>Web/API public, WAF, CDN, IAP</td><td>Global external Application Load Balancer</td></tr>
+<tr><td>Ứng dụng nội bộ HTTP(S), dữ liệu không ra internet</td><td>Internal Application Load Balancer (có thể gắn Cloud Armor regional)</td></tr>
+<tr><td>TCP/UDP cần giữ IP client, không proxy</td><td>Passthrough Network Load Balancer (bảo vệ DDoS nâng cao qua network edge security policy)</td></tr></tbody></table></div>
+<h3>Certificate Authority Service (CAS)</h3>
+<ul><li>Private CA được quản lý: tạo root/subordinate CA trong <strong>CA pool</strong>, key CA nằm trong Cloud HSM.</li>
+<li>Tier: <strong>Enterprise</strong> (chứng chỉ dài hạn, lưu và thu hồi chứng chỉ, CRL) và <strong>DevOps</strong> (số lượng lớn, ngắn hạn, không lưu chứng chỉ nên không thu hồi từng chứng chỉ).</li>
+<li>Certificate template và issuance policy giới hạn loại chứng chỉ được cấp; IAM <code>roles/privateca.certificateRequester</code> cho workload xin chứng chỉ.</li>
+<li>Dùng cho: mTLS giữa service, chứng chỉ cho thiết bị/IoT, TLS inspection của Cloud NGFW/Secure Web Proxy, chứng chỉ nội bộ cho load balancer.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cloud Armor: WAF và DDoS">
+<summary><span class="t-title">Cloud Armor: WAF và DDoS</span></summary>
+<div class="body">
+<h3>Loại security policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Gắn vào</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>Backend security policy</td><td>Backend service của Application LB (external, regional internal), proxy Network LB</td><td>WAF L7, rate limiting, bot management, lọc IP/geo</td></tr>
+<tr><td>Edge security policy</td><td>Backend service/backend bucket dùng Cloud CDN, Cloud Storage</td><td>Lọc IP/geo trước khi phục vụ từ cache</td></tr>
+<tr><td>Network edge security policy</td><td>Passthrough Network LB, protocol forwarding, VM có IP public (cần Enterprise)</td><td>DDoS nâng cao L3/L4, lọc gói tin</td></tr></tbody></table></div>
+<h3>Thành phần rule</h3>
+<ul><li>Match cơ bản: dải IP nguồn. Match nâng cao (CEL): <code>origin.region_code</code>, header, path, query, method, ASN...</li>
+<li><strong>Preconfigured WAF rules</strong> dựa trên OWASP ModSecurity Core Rule Set (hỗ trợ CRS 4.22, 3.3, 3.0; Google khuyến nghị không dùng phiên bản thấp hơn 4.22): SQLi, XSS, LFI, RFI, RCE, scanner detection, protocol attack, session fixation...; chỉnh <em>sensitivity level</em> và loại trừ signature gây false positive.</li>
+<li><strong>Rate limiting</strong>: <code>throttle</code> (giới hạn tốc độ) hoặc <code>rate_based_ban</code> (cấm client vượt ngưỡng trong một khoảng thời gian), theo khóa IP, header, cookie, path...</li>
+<li><strong>Bot management</strong>: tích hợp reCAPTCHA (redirect challenge, đánh giá token) để phân biệt người và bot.</li>
+<li><strong>Preview mode</strong>: rule chỉ ghi log, không chặn → thử trước khi enforce.</li>
+<li>Log: bật logging trên backend service; log ghi rule khớp, hành động, preview.</li></ul>
+<pre><code class="language-bash">gcloud compute security-policies create web-waf --type=CLOUD_ARMOR
+
+# Chặn SQLi theo CRS, sensitivity 1, thử ở chế độ preview
+gcloud compute security-policies rules create 1000 --security-policy=web-waf \
+  --expression="evaluatePreconfiguredWaf('sqli-v33-stable', {'sensitivity': 1})" \
+  --action=deny-403 --preview
+
+# Chặn quốc gia bị cấm vận
+gcloud compute security-policies rules create 900 --security-policy=web-waf \
+  --expression="origin.region_code == 'XX'" --action=deny-403
+
+# Cấm IP gửi quá 300 request/60 giây trong 10 phút
+gcloud compute security-policies rules create 2000 --security-policy=web-waf \
+  --src-ip-ranges="*" --action=rate-based-ban \
+  --rate-limit-threshold-count=300 --rate-limit-threshold-interval-sec=60 \
+  --ban-duration-sec=600 --conform-action=allow --exceed-action=deny-429 \
+  --enforce-on-key=IP
+
+gcloud compute backend-services update web-backend --security-policy=web-waf --global</code></pre>
+<h3>Cloud Armor Standard vs Enterprise</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Standard (trả theo policy/rule/request)</th><th scope="col">Enterprise</th></tr></thead><tbody>
+<tr><td>DDoS L3/L4 always-on cho load balancer proxy</td><td>Có</td><td>Có</td></tr>
+<tr><td>WAF, rate limiting, bot management</td><td>Có</td><td>Có</td></tr>
+<tr><td>Adaptive Protection (phát hiện L7 DDoS bằng ML)</td><td>Chỉ alert cơ bản (không attack signature, không rule đề xuất)</td><td>Alert đầy đủ, attack signature, rule CEL đề xuất để deploy</td></tr>
+<tr><td>Google Threat Intelligence (Tor exit node, IP độc hại...)</td><td>Không</td><td>Có</td></tr>
+<tr><td>Advanced network DDoS cho passthrough NLB, VM IP public</td><td>Không</td><td>Có</td></tr>
+<tr><td>Telemetry tấn công DDoS</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<p>So với AWS: Cloud Armor ≈ AWS WAF + Shield Advanced gộp lại, gắn vào backend service thay vì vào CloudFront/ALB.</p>
+</div>
+</details>
+<details class="topic" data-track="Identity-Aware Proxy">
+<summary><span class="t-title">Identity-Aware Proxy</span></summary>
+<div class="body">
+<h3>IAP cho ứng dụng web</h3>
+<div class="flow"><div class="node">User truy cập ứng dụng (sau External/Internal Application LB, App Engine, Cloud Run)</div>
+<div class="arrow">↓ IAP xác thực (Google identity, Workforce Identity Federation, hoặc external identity qua Identity Platform)</div>
+<div class="node">Kiểm IAM: <code>roles/iap.httpsResourceAccessor</code> (IAP-secured Web App User) + IAM condition (access level, thời gian, path)</div>
+<div class="arrow">↓ cho phép</div>
+<div class="node">Request tới backend kèm header ký <code>x-goog-iap-jwt-assertion</code> → ứng dụng xác minh JWT</div></div>
+<ul><li>Zero-trust: không cần VPN, quyết định theo identity + ngữ cảnh (Access Context Manager access level: IP, thiết bị).</li>
+<li>Chống bypass: firewall chỉ cho traffic từ load balancer; ứng dụng xác minh JWT signed header (audience đúng backend).</li>
+<li>Chrome Enterprise Premium mở rộng context-aware access (tín hiệu thiết bị, DLP trên trình duyệt).</li></ul>
+<h3>IAP TCP forwarding</h3>
+<ul><li>SSH/RDP/TCP tới VM không có IP public, không cần bastion có IP public.</li>
+<li>Firewall cho phép ingress từ <code>35.235.240.0/20</code> (IPv6: <code>2600:2d00:1:7::/64</code>) tới port cần thiết.</li>
+<li>Role <code>roles/iap.tunnelResourceAccessor</code> (IAP-Secured Tunnel User), có thể giới hạn bằng condition <code>destination.ip</code>/<code>destination.port</code>; SSH còn cần quyền đăng nhập VM (OS Login role).</li>
+<li>Phiên ngắt sau 1 giờ không hoạt động; không dành cho truyền dữ liệu lớn.</li></ul>
+<pre><code class="language-bash"># Firewall chỉ cho IAP vào port 22
+gcloud compute firewall-rules create allow-iap-ssh --network=prod-vpc \
+  --direction=INGRESS --action=allow --rules=tcp:22 --source-ranges=35.235.240.0/20
+
+gcloud compute ssh app-vm-1 --zone=asia-southeast1-a --tunnel-through-iap</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách truy cập quản trị VM</th><th scope="col">Nhận xét</th></tr></thead><tbody>
+<tr><td>IAP TCP forwarding + OS Login</td><td>Khuyến nghị: không IP public, IAM + 2SV, audit log</td></tr>
+<tr><td>Bastion host có IP public</td><td>Thêm bề mặt tấn công, phải tự vá</td></tr>
+<tr><td>VPN/Interconnect từ on-prem</td><td>Hợp lý khi đã có kết nối hybrid, vẫn nên dùng OS Login</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Giám sát và giới hạn API được bật">
+<summary><span class="t-title">Giám sát và giới hạn API được bật</span></summary>
+<div class="body">
+<h3>Giảm bề mặt API</h3>
+<ul><li>Chỉ bật API cần thiết; org policy <code>gcp.restrictServiceUsage</code> giới hạn dịch vụ được bật trong folder/project.</li>
+<li>Quyền bật API (<code>serviceusage.services.enable</code>) chỉ cho pipeline/nhóm platform.</li>
+<li>Theo dõi API đã bật bằng Cloud Asset Inventory (resource type <code>serviceusage.googleapis.com/Service</code>), audit log của Service Usage (<code>EnableService</code>).</li>
+<li>VPC Service Controls giới hạn API nào dùng được trong perimeter và từ mạng nào (restricted VIP, VPC accessible services).</li></ul>
+<h3>API key</h3>
+<ul><li>API key chỉ định danh project để tính quota/billing, không xác định người gọi → không dùng cho dữ liệu nhạy cảm; ưu tiên OAuth 2.0 / service account / Workload Identity Federation.</li>
+<li>Nếu dùng: đặt <strong>application restriction</strong> (HTTP referrer, IP, Android/iOS app) và <strong>API restriction</strong> (chỉ API cụ thể); xoay và xóa key không dùng; lưu trong Secret Manager.</li></ul>
+<pre><code class="language-bash">gcloud services api-keys create --display-name="maps-web" \
+  --api-target=service=maps-backend.googleapis.com \
+  --allowed-referrers="https://www.example.com/*"</code></pre>
+<h3>Công bố API ra ngoài</h3>
+<ul><li>API Gateway / Apigee: xác thực (API key, JWT, OAuth), quota, spike arrest, phân tích; Cloud Armor trước Apigee/load balancer cho WAF.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Ứng dụng web public bị SQL injection và XSS</td><td>Cloud Armor preconfigured WAF rules (OWASP CRS) trên backend service</td><td>Firewall VPC không hiểu L7; IAP không lọc payload.</td></tr>
+<tr><td>Một nhóm IP gửi hàng nghìn request/phút làm quá tải login</td><td>Cloud Armor rate limiting (rate_based_ban hoặc throttle)</td><td>Chặn từng IP thủ công không theo kịp.</td></tr>
+<tr><td>Tấn công HTTP flood L7 thay đổi mẫu liên tục</td><td>Adaptive Protection (Cloud Armor Enterprise)</td><td>Rule tĩnh khó bắt mẫu mới.</td></tr>
+<tr><td>Nhân viên truy cập ứng dụng nội bộ không cần VPN, chỉ từ thiết bị công ty</td><td>IAP + access level device policy</td><td>VPN cấp quyền theo mạng, không theo identity/thiết bị.</td></tr>
+<tr><td>Admin SSH vào VM không có IP public, không muốn bastion</td><td>IAP TCP forwarding, firewall 35.235.240.0/20, role IAP-Secured Tunnel User + OS Login</td><td>Mở port 22 từ 0.0.0.0/0 là sai.</td></tr>
+<tr><td>Lo ngại attacker gửi request thẳng tới backend bỏ qua IAP</td><td>Firewall chỉ cho nguồn load balancer + ứng dụng xác minh header JWT của IAP</td><td>Chỉ bật IAP là chưa đủ nếu backend lộ ra ngoài.</td></tr>
+<tr><td>Bắt buộc TLS 1.2 trở lên cho web public</td><td>SSL policy (min TLS 1.2, profile MODERN/RESTRICTED) gắn vào target proxy</td><td>Cloud Armor không đặt phiên bản TLS.</td></tr>
+<tr><td>Cấp chứng chỉ ngắn hạn số lượng lớn cho mTLS giữa microservice</td><td>CA Service tier DevOps</td><td>Enterprise khi cần lưu và thu hồi từng chứng chỉ.</td></tr>
+<tr><td>Chặn traffic từ Tor exit node vào ứng dụng</td><td>Cloud Armor Enterprise threat intelligence (hoặc Cloud NGFW Standard cho traffic tới VM)</td><td>Tự duy trì danh sách IP Tor dễ lỗi thời.</td></tr>
+<tr><td>Project chỉ được bật một số API đã duyệt</td><td>Org policy <code>gcp.restrictServiceUsage</code></td><td>IAM không chặn được người có quyền enable trên project.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-edge-protection" class="exam-tips"><h3 id="exam-tips-edge-protection">Tóm tắt</h3><div class="body">
+<ul><li>Application LB là điểm gắn Cloud Armor, IAP, CDN; SSL policy cho min TLS; mTLS bằng trust config.</li>
+<li>Cloud Armor: backend/edge/network edge policy; WAF CRS, rate limiting, reCAPTCHA bot management, preview mode.</li>
+<li>Enterprise: Adaptive Protection đầy đủ, threat intelligence, advanced network DDoS.</li>
+<li>IAP web: role httpsResourceAccessor, access level, xác minh JWT header; TCP: 35.235.240.0/20, tunnelResourceAccessor.</li>
+<li>CAS: CA pool, Enterprise (thu hồi) vs DevOps (khối lượng lớn, ngắn hạn).</li>
+<li>API: restrictServiceUsage, Asset Inventory, API key có restriction, ưu tiên OAuth/SA.</li></ul>
+</div></aside>

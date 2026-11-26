@@ -1,0 +1,128 @@
+<details class="topic" data-track="Resource hierarchy và kế thừa">
+<summary><span class="t-title">Resource hierarchy và kế thừa</span></summary>
+<div class="body">
+<h3>Cấu trúc</h3>
+<pre class="flow-diagram"><code class="language-text">Organization (example.com)            ← IAM, deny policy, org policy, aggregated sink, SCC
+├── Folder: Shared                     ← logging, security tooling, networking (Shared VPC host)
+│   ├── Project: logging-central
+│   └── Project: kms-keys
+├── Folder: Production                 ← policy chặt hơn
+│   ├── Folder: Team-A
+│   │   └── Project: app-a-prod        ← resource: VM, bucket, dataset...
+│   └── Project: app-b-prod
+└── Folder: Non-production
+    └── Project: app-a-dev</code></pre>
+<ul><li>Folder lồng nhiều cấp (tối đa 10 cấp folder); project chỉ có một parent.</li>
+<li><strong>Allow policy</strong>: kế thừa và cộng dồn từ trên xuống — quyền ở organization áp dụng cho mọi project.</li>
+<li><strong>Deny policy</strong>: kế thừa, chặn bất kể allow ở cấp dưới.</li>
+<li><strong>Org policy</strong>: kế thừa theo mặc định, cấp con có thể override (nếu có quyền) hoặc merge (với list constraint legacy).</li>
+<li>Di chuyển project sang folder khác → quyền và policy kế thừa thay đổi ngay; cần quyền <code>resourcemanager.projects.move</code> và đánh giá ảnh hưởng (Policy Simulator/Analyzer).</li></ul>
+<h3>Thiết kế folder để kiểm soát truy cập</h3>
+<ul><li>Chia theo môi trường (prod/non-prod) ở cấp cao → policy khác biệt rõ (prod chặn external IP, bắt CMEK...).</li>
+<li>Project riêng cho chức năng tập trung: logging, KMS key, Shared VPC host, security tools — giảm số người có quyền ở đó.</li>
+<li>Gán quyền cho team ở cấp folder của team; không cấp ở organization trừ nhóm platform/security.</li>
+<li>Security foundations blueprint của Google mô tả kiến trúc tham chiếu này (bootstrap, common, production/non-production/development folder).</li></ul>
+<h3>Quản lý folder/project ở quy mô lớn</h3>
+<ul><li>Project factory bằng Terraform/IaC: tạo project chuẩn (labels, billing, API, SA, binding, liên kết Shared VPC) qua pipeline, không tạo tay.</li>
+<li>Thu hẹp ai được tạo project: gỡ Project Creator mặc định ở organization, chỉ cấp cho pipeline/nhóm platform.</li>
+<li><strong>Tags</strong> (resource manager tags, key/value có IAM riêng) dùng cho điều kiện của IAM, deny policy, org policy, firewall policy; khác <strong>labels</strong> (chỉ là metadata cho billing/lọc, không dùng cho kiểm soát truy cập).</li>
+<li>Project lien chặn xóa project quan trọng (ví dụ host project Shared VPC).</li></ul>
+<pre><code class="language-bash"># Tạo tag key/value và gắn vào project
+gcloud resource-manager tags keys create env --parent=organizations/123456789012
+gcloud resource-manager tags values create prod --parent=123456789012/env
+gcloud resource-manager tags bindings create \
+  --tag-value=123456789012/env/prod \
+  --parent=//cloudresourcemanager.googleapis.com/projects/app-a-prod</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Organization Policy: constraint và cách áp dụng">
+<summary><span class="t-title">Organization Policy: constraint và cách áp dụng</span></summary>
+<div class="body">
+<h3>IAM vs Organization Policy</h3>
+<p>IAM trả lời <em>ai</em> được làm gì; Organization Policy trả lời <em>cấu hình nào</em> được phép, bất kể ai. Org policy không cấp hay chặn quyền truy cập dữ liệu, mà giới hạn cách resource được tạo/cấu hình.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại constraint</th><th scope="col">Đặc điểm</th><th scope="col">Ví dụ</th></tr></thead><tbody>
+<tr><td>Managed constraint (mới, Google quản lý)</td><td>Boolean hoặc có tham số; không merge — cấp con hoặc kế thừa hoặc override hoàn toàn; hỗ trợ dry run</td><td><code>iam.managed.disableServiceAccountKeyCreation</code>, <code>compute.managed.restrictProtocolForwardingCreationForTypes</code></td></tr>
+<tr><td>Legacy managed constraint (trước gọi là predefined)</td><td>Boolean (enforce hay không) hoặc list (allow/deny giá trị với tiền tố <code>is:</code>, <code>under:</code>, <code>in:</code>); list có thể merge với cha</td><td><code>gcp.resourceLocations</code>, <code>compute.vmExternalIpAccess</code></td></tr>
+<tr><td>Custom constraint</td><td>Tự viết điều kiện CEL trên field của resource (resource type được hỗ trợ), hành động ALLOW/DENY, CREATE/UPDATE</td><td>Bắt GKE cluster mới phải là Autopilot</td></tr></tbody></table></div>
+<h3>Constraint hay gặp trong đề</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Constraint</th><th scope="col">Tác dụng</th></tr></thead><tbody>
+<tr><td><code>iam.allowedPolicyMemberDomains</code></td><td>Domain restricted sharing: chỉ cấp IAM cho identity thuộc customer ID được phép</td></tr>
+<tr><td><code>gcp.resourceLocations</code></td><td>Chỉ tạo resource ở location được phép (value group như <code>in:eu-locations</code>) — data residency</td></tr>
+<tr><td><code>compute.vmExternalIpAccess</code></td><td>Danh sách VM được có external IP (thường deny tất cả)</td></tr>
+<tr><td><code>compute.requireOsLogin</code></td><td>Bắt OS Login cho SSH</td></tr>
+<tr><td><code>compute.requireShieldedVm</code></td><td>Chỉ tạo VM Shielded</td></tr>
+<tr><td><code>compute.trustedImageProjects</code></td><td>Chỉ dùng image từ project được tin cậy (image đã hardening)</td></tr>
+<tr><td><code>compute.skipDefaultNetworkCreation</code></td><td>Không tạo default network (có firewall rule rộng)</td></tr>
+<tr><td><code>sql.restrictPublicIp</code>, <code>sql.restrictAuthorizedNetworks</code></td><td>Cloud SQL không public IP / không authorized network</td></tr>
+<tr><td><code>storage.uniformBucketLevelAccess</code>, <code>storage.publicAccessPrevention</code></td><td>Bắt IAM thay ACL; chặn public bucket</td></tr>
+<tr><td><code>gcp.restrictNonCmekServices</code>, <code>gcp.restrictCmekCryptoKeyProjects</code></td><td>Bắt CMEK cho dịch vụ liệt kê; chỉ dùng key từ project KMS được phép</td></tr>
+<tr><td><code>gcp.restrictServiceUsage</code></td><td>Chỉ cho phép bật dịch vụ trong danh sách</td></tr>
+<tr><td><code>iam.disableServiceAccountKeyCreation</code>, <code>iam.serviceAccountKeyExpiryHours</code></td><td>Kiểm soát SA key</td></tr></tbody></table></div>
+<h3>Secure by default</h3>
+<p>Organization tạo từ 3/5/2024 được enforce sẵn: chặn tạo/upload SA key, chặn auto-grant Editor cho default SA, domain restricted sharing, giới hạn domain của Essential Contacts, giới hạn loại protocol forwarding, uniform bucket-level access.</p>
+</div>
+</details>
+<details class="topic" data-track="Dry run, điều kiện theo tag và custom constraint">
+<summary><span class="t-title">Dry run, điều kiện theo tag và custom constraint</span></summary>
+<div class="body">
+<h3>Triển khai an toàn</h3>
+<div class="flow"><div class="node">1. Đặt policy ở <strong>dry-run</strong>: vi phạm được ghi audit log, không chặn</div>
+<div class="arrow">↓</div>
+<div class="node">2. Dùng Policy Simulator cho org policy / xem log dry run để tìm resource bị ảnh hưởng</div>
+<div class="arrow">↓</div>
+<div class="node">3. Enforce; ngoại lệ bằng điều kiện tag hoặc override ở project cụ thể</div>
+<div class="arrow">↓</div>
+<div class="node">4. Phát hiện resource vi phạm có sẵn (policy không hồi tố) bằng SCC / security posture / Cloud Asset Inventory</div></div>
+<ul><li>Org policy <strong>không hồi tố</strong>: resource tạo trước vẫn tồn tại ở trạng thái vi phạm, phải tự khắc phục.</li>
+<li>Điều kiện theo tag: enforce trừ khi resource có tag <code>exempt=true</code> — ngoại lệ tập trung, có IAM trên tag.</li></ul>
+<pre><code class="language-yaml"># policy.yaml — chặn external IP, ngoại trừ project gắn tag network/bastion=true
+name: organizations/123456789012/policies/compute.vmExternalIpAccess
+spec:
+  rules:
+    - condition:
+        expression: "resource.matchTag('123456789012/network', 'bastion')"
+      allowAll: true
+    - denyAll: true</code></pre>
+<pre><code class="language-bash">gcloud org-policies set-policy policy.yaml</code></pre>
+<h3>Custom constraint</h3>
+<pre><code class="language-yaml"># Mọi GKE cluster mới phải là Autopilot (DENY khi condition đúng)
+name: organizations/123456789012/customConstraints/custom.enableGkeAutopilot
+resourceTypes:
+  - container.googleapis.com/Cluster
+methodTypes:
+  - CREATE
+condition: "resource.autopilot.enabled == false"
+actionType: DENY
+displayName: Enable GKE Autopilot</code></pre>
+<pre><code class="language-bash">gcloud org-policies set-custom-constraint custom-gke.yaml
+# rồi tạo policy enforce custom.enableGkeAutopilot ở organization/folder</code></pre>
+<ul><li><code>actionType</code>: ALLOW (chỉ cho phép khi condition đúng) hoặc DENY (chặn khi condition đúng).</li>
+<li>Kiểm tra managed constraint có sẵn trước khi viết custom, ví dụ <code>container.managed.enablePrivateNodes</code> bắt GKE private nodes.</li></ul>
+<ul><li>Custom constraint là kiểm soát <strong>phòng ngừa</strong>; SHA custom module là kiểm soát <strong>phát hiện</strong> — security posture gom cả hai (xem phần SCC).</li>
+<li>Người đặt policy cần <code>roles/orgpolicy.policyAdmin</code>, chỉ cấp ở organization.</li></ul>
+<p>So với AWS: org policy giống SCP về vị trí (gắn vào cây tổ chức) nhưng khác bản chất — SCP giới hạn API action, org policy giới hạn giá trị cấu hình; custom constraint gần với declarative policy/Config rule phòng ngừa.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Dữ liệu chỉ được lưu ở EU cho mọi project của công ty</td><td>Org policy <code>gcp.resourceLocations</code> với <code>in:eu-locations</code> ở organization</td><td>IAM không kiểm soát location; VPC SC không chặn tạo resource ở US.</td></tr>
+<tr><td>Ngăn ai đó cấp quyền cho tài khoản gmail.com</td><td>Domain restricted sharing (<code>iam.allowedPolicyMemberDomains</code>)</td><td>Deny policy không chặn hành vi cấp binding cho domain lạ một cách tổng quát.</td></tr>
+<tr><td>Không VM nào có external IP, trừ bastion</td><td><code>compute.vmExternalIpAccess</code> deny, ngoại lệ theo tag hoặc allow VM cụ thể</td><td>Firewall rule không ngăn gán external IP.</td></tr>
+<tr><td>Muốn áp constraint mới nhưng lo làm gãy workload hiện có</td><td>Dry-run + Policy Simulator, rồi enforce</td><td>Enforce trực tiếp ở organization rồi xử lý sự cố là rủi ro.</td></tr>
+<tr><td>Bắt mọi Cloud SQL instance không có public IP</td><td><code>sql.restrictPublicIp</code></td><td>Không có constraint sẵn thì mới cần custom constraint.</td></tr>
+<tr><td>Yêu cầu cấu hình không có constraint sẵn (ví dụ GKE phải bật tính năng X)</td><td>Custom constraint (CEL) trên resource type tương ứng</td><td>SHA custom module chỉ phát hiện sau khi tạo, không chặn.</td></tr>
+<tr><td>Sau khi enforce, vẫn còn bucket public tạo từ trước</td><td>Org policy không hồi tố → tìm bằng SCC/Asset Inventory và khắc phục</td><td>Bẫy: nghĩ policy tự sửa resource cũ.</td></tr>
+<tr><td>Team dev muốn tự chọn image VM, công ty yêu cầu image đã hardening</td><td><code>compute.trustedImageProjects</code> chỉ cho project image nội bộ</td><td>IAM trên image không ngăn dùng public image.</td></tr>
+<tr><td>Phân quyền team theo cấu trúc phòng ban, môi trường prod cần chặt hơn</td><td>Folder theo môi trường/team, IAM và org policy ở cấp folder</td><td>Cấp ở organization rồi trừ bớt là không thể với allow policy.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-resource-hierarchy" class="exam-tips"><h3 id="exam-tips-resource-hierarchy">Tóm tắt</h3><div class="body">
+<ul><li>Organization → folder → project → resource; allow policy kế thừa cộng dồn, deny kế thừa và thắng.</li>
+<li>Org policy = cấu hình được phép; IAM = ai được làm gì. Org policy không hồi tố.</li>
+<li>Managed (không merge) / legacy managed (boolean, list merge) / custom (CEL, CREATE/UPDATE).</li>
+<li>Constraint hay gặp: allowedPolicyMemberDomains, resourceLocations, vmExternalIpAccess, requireOsLogin, restrictPublicIp, uniformBucketLevelAccess, restrictNonCmekServices.</li>
+<li>Dry run + Policy Simulator trước khi enforce; ngoại lệ bằng tag (tags ≠ labels).</li>
+<li>Secure by default cho org mới từ 3/5/2024.</li></ul>
+</div></aside>

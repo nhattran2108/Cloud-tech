@@ -1,0 +1,356 @@
+<details class="topic" data-track="Amazon S3 fundamentals, buckets &amp; websites">
+<summary><span class="t-title">Amazon S3 fundamentals, buckets &amp; websites</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon S3 (Simple Storage Service) là dịch vụ Object Storage, dùng để lưu file, hình ảnh, video, backup, logs và Data Lake với khả năng mở rộng cao.</p>
+<pre class="flow-diagram"><code class="language-text">S3 Bucket
+├── images/logo.png
+├── logs/app.log
+└── reports/report.pdf</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Bucket</td><td>Container chứa các Object.</td></tr>
+<tr><td>Object</td><td>Dữ liệu được lưu, bao gồm Key, Value và Metadata.</td></tr>
+<tr><td>Key</td><td>Tên hoặc đường dẫn của Object.</td></tr>
+<tr><td>Prefix</td><td>Phần đầu của Key, không phải thư mục vật lý.</td></tr></tbody></table></div>
+<p>Bucket thuộc một Region, tên bucket trong namespace thông thường phải unique, dài 3–63 ký tự và không chứa chữ hoa hoặc dấu _.</p>
+<h3>Đặc điểm</h3>
+<ul><li>Object Size: Tối đa 50 TB/Object thông qua Multipart Upload.</li>
+<li>Strong Consistency: Sau khi PUT hoặc DELETE thành công, GET/LIST phản ánh ngay thay đổi.</li>
+<li>Durability: 99.999999999% (11 số 9), được thiết kế theo đặc tính của từng Storage Class.</li>
+<li>Truy cập thông qua API, SDK, HTTP hoặc AWS CLI.</li></ul>
+<h3>Static Website Hosting</h3>
+<p>S3 có thể host HTML, CSS, JavaScript và hình ảnh nhưng Website Endpoint không hỗ trợ HTTPS trực tiếp.</p>
+<p>Kiến trúc production phổ biến:</p>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">HTTPS</span>
+<span class="arrow">→</span>
+<span class="node">CloudFront</span>
+<span class="arrow">→</span>
+<span class="node">OAC</span>
+<span class="arrow">→</span>
+<span class="node">Private S3 Bucket</span></div>
+<p>OAC (Origin Access Control): Cho phép CloudFront truy cập S3 private thông qua S3 REST Endpoint mà không cần public Bucket.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Loại Storage</th></tr></thead><tbody><tr><td>S3</td><td>Object Storage</td></tr>
+<tr><td>EBS</td><td>Block Storage</td></tr>
+<tr><td>EFS</td><td>Shared File Storage</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="S3 encryption, HTTPS &amp; CORS">
+<summary><span class="t-title">S3 encryption, HTTPS &amp; CORS</span></summary>
+<div class="body">
+<h3>S3 Encryption</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Quản lý Key</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>SSE-S3</td><td>AWS S3</td><td>AES-256, mặc định cho Object mới.</td></tr>
+<tr><td>SSE-KMS</td><td>AWS KMS</td><td>Kiểm soát Key Policy, Audit và quyền sử dụng Key.</td></tr>
+<tr><td>SSE-C</td><td>Customer</td><td>Gửi Encryption Key trong mỗi Request qua HTTPS.</td></tr>
+<tr><td>Client-side Encryption</td><td>Application</td><td>Mã hóa dữ liệu trước khi Upload lên S3.</td></tr></tbody></table></div>
+<p>Thay đổi Default Encryption không tự mã hóa lại Object cũ theo Key hoặc cơ chế mới.</p>
+<h3>SSE-KMS &amp; S3 Bucket Keys</h3>
+<p>SSE-KMS yêu cầu thêm quyền KMS ngoài quyền S3.</p>
+<pre class="flow-diagram"><code class="language-text">Upload → kms:GenerateDataKey
+Read   → kms:Decrypt</code></pre>
+<p>S3 Bucket Keys: Giảm số lượng Request đến KMS, giúp giảm chi phí và áp lực lên KMS Request Quota.</p>
+<p>Cross-account access cần Customer Managed KMS Key và quyền phù hợp.</p>
+<h3>HTTPS &amp; CORS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>HTTPS / TLS</td><td>Mã hóa dữ liệu khi truyền.</td></tr>
+<tr><td>CORS</td><td>Cho phép Browser truy cập Resource từ Origin khác.</td></tr>
+<tr><td>IAM / Bucket Policy</td><td>Cấp hoặc từ chối quyền truy cập S3.</td></tr></tbody></table></div>
+<p>Có thể dùng Bucket Policy với aws:SecureTransport = false và Explicit Deny để bắt buộc HTTPS.</p>
+<div class="flow"><div class="node">Browser (app.example.com)</div>
+<div class="arrow">↓ Pre-signed PUT URL + CORS</div>
+<div class="node">S3 Bucket</div></div>
+<p>CORS không tự cấp quyền truy cập S3. Origin được xác định bởi Protocol, Host và Port.</p>
+</div>
+</details>
+<details class="topic" data-track="S3 versioning, replication &amp; immutable protection">
+<summary><span class="t-title">S3 versioning, replication &amp; immutable protection</span></summary>
+<div class="body">
+<h3>S3 Versioning</h3>
+<p>Giữ nhiều phiên bản của cùng một Object, giúp khôi phục dữ liệu bị ghi đè hoặc xóa nhầm.</p>
+<pre class="flow-diagram"><code class="language-text">report.pdf
+├── Version 1
+├── Version 2
+└── Delete Marker (Current)</code></pre>
+<ul><li>Overwrite tạo Version mới.</li>
+<li>Delete thông thường tạo Delete Marker.</li>
+<li>Xóa Delete Marker có thể khôi phục Object cũ.</li>
+<li>Delete kèm Version ID sẽ xóa vĩnh viễn Version đó.</li></ul>
+<p>Suspend Versioning không xóa các Version đã tồn tại.</p>
+<h3>S3 Replication</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>CRR (Cross-Region Replication)</td><td>Sao chép Object sang Region khác.</td></tr>
+<tr><td>SRR (Same-Region Replication)</td><td>Sao chép Object trong cùng Region.</td></tr>
+<tr><td>Batch Replication</td><td>Sao chép các Object đã tồn tại trước khi bật Replication.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Source Bucket</span>
+<span class="arrow">→</span>
+<span class="node">Asynchronous Replication</span>
+<span class="arrow">→</span>
+<span class="node">Destination Bucket</span></div>
+<p>Yêu cầu Versioning ở cả Source và Destination, IAM Role và Policy phù hợp.</p>
+<pre class="flow-diagram"><code class="language-text">Delete Marker có thể được replicate nếu cấu hình. Xóa vĩnh viễn một Version không tự replicate thao tác xóa đó. Replication cũng không tự động nối chuỗi A → B → C.</code></pre>
+<h3>MFA Delete</h3>
+<p>Yêu cầu MFA khi xóa vĩnh viễn Object Version hoặc thay đổi trạng thái Versioning.</p>
+<p>Root User của Bucket Owner bật/tắt MFA Delete qua CLI/API. Không yêu cầu MFA khi chỉ tạo Delete Marker thông thường.</p>
+<h3>S3 Object Lock</h3>
+<p>Bảo vệ Object Version theo mô hình WORM (Write Once, Read Many), yêu cầu Versioning.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Governance</td><td>Người có quyền Bypass phù hợp có thể thay đổi hoặc gỡ bảo vệ.</td></tr>
+<tr><td>Compliance</td><td>Không ai, kể cả Root User, có thể xóa Version hoặc rút ngắn Retention trước hạn.</td></tr>
+<tr><td>Legal Hold</td><td>Bảo vệ Version vô thời hạn cho đến khi người có quyền gỡ Hold.</td></tr></tbody></table></div>
+<p>Object Lock bảo vệ từng Version, không ngăn tạo Version mới cùng Key.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>Versioning</td><td>Khôi phục phiên bản cũ.</td></tr>
+<tr><td>Replication</td><td>Tạo bản sao ở Bucket khác.</td></tr>
+<tr><td>MFA Delete</td><td>Tăng bảo vệ khi xóa Version.</td></tr>
+<tr><td>Object Lock</td><td>Ngăn xóa dữ liệu trong thời gian bảo vệ.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="S3 storage classes &amp; lifecycle">
+<summary><span class="t-title">S3 storage classes &amp; lifecycle</span></summary>
+<div class="body">
+<h3>S3 Storage Classes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Storage Class</th><th scope="col">Dùng khi</th><th scope="col">Phạm vi</th><th scope="col">Retrieval</th><th scope="col">Min. Storage</th></tr></thead><tbody><tr><td>Standard</td><td>Truy cập thường xuyên</td><td>Multi-AZ</td><td>Ngay lập tức</td><td>Không</td></tr>
+<tr><td>Standard-IA</td><td>Ít truy cập</td><td>Multi-AZ</td><td>Ngay lập tức</td><td>30 ngày</td></tr>
+<tr><td>One Zone-IA</td><td>Ít truy cập, dữ liệu có thể tạo lại</td><td>Single-AZ</td><td>Ngay lập tức</td><td>30 ngày</td></tr>
+<tr><td>Intelligent-Tiering</td><td>Không biết Access Pattern</td><td>Multi-AZ</td><td>Tùy Tier</td><td>Tùy Tier</td></tr>
+<tr><td>Glacier Instant</td><td>Archive cần truy cập ngay</td><td>Multi-AZ</td><td>Milliseconds</td><td>90 ngày</td></tr>
+<tr><td>Glacier Flexible</td><td>Archive chấp nhận chờ</td><td>Multi-AZ</td><td>Phút – giờ</td><td>90 ngày</td></tr>
+<tr><td>Glacier Deep Archive</td><td>Lưu trữ dài hạn</td><td>Multi-AZ</td><td>Nhiều giờ</td><td>180 ngày</td></tr>
+<tr><td>Express One Zone</td><td>Hiệu năng cao, độ trễ rất thấp</td><td>Single-AZ</td><td>Milliseconds</td><td>—</td></tr></tbody></table></div>
+<h3>S3 Intelligent-Tiering</h3>
+<p>Tự động chuyển dữ liệu giữa các Access Tier dựa trên tần suất truy cập.</p>
+<div class="flow"><div class="node">Frequent Access</div>
+<div class="arrow">↓ 30 ngày không truy cập</div>
+<div class="node">Infrequent Access</div>
+<div class="arrow">↓ 90 ngày không truy cập (tính từ lần cuối)</div>
+<div class="node">Archive Instant Access</div></div>
+<p>Có thể bật thêm Archive Access và Deep Archive Access.</p>
+<p>Không có Retrieval Fee giữa các Tier thông thường, nhưng có Monitoring/Automation Fee đối với Object đủ điều kiện.</p>
+<h3>S3 Glacier Retrieval</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Storage Class</th><th scope="col">Retrieval Mode</th><th scope="col">Thời gian</th></tr></thead><tbody><tr><td>Glacier Instant</td><td>Immediate</td><td>Milliseconds</td></tr>
+<tr><td>Glacier Flexible</td><td>Expedited</td><td>1–5 phút</td></tr>
+<tr><td>Glacier Flexible</td><td>Standard</td><td>3–5 giờ</td></tr>
+<tr><td>Glacier Flexible</td><td>Bulk</td><td>5–12 giờ</td></tr>
+<tr><td>Deep Archive</td><td>Standard</td><td>Khoảng 12 giờ</td></tr>
+<tr><td>Deep Archive</td><td>Bulk</td><td>Khoảng 48 giờ</td></tr></tbody></table></div>
+<p>Provisioned Capacity: Đảm bảo có năng lực dành cho Expedited Retrieval. Object lớn không được đảm bảo khôi phục trong 5 phút.</p>
+<h3>S3 Express One Zone</h3>
+<p>Storage Class hiệu năng cao, sử dụng Directory Bucket, lưu dữ liệu trong một AZ.</p>
+<p>Phù hợp AI/ML, HPC, Media Processing và workload yêu cầu độ trễ thấp.</p>
+<p>Express One Zone tối ưu hiệu năng; One Zone-IA tối ưu chi phí lưu dữ liệu ít truy cập.</p>
+<h3>S3 Lifecycle Rules</h3>
+<p>Tự động quản lý vòng đời Object dựa trên thời gian, Prefix hoặc Tag.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Transition</td><td>Chuyển sang Storage Class khác.</td></tr>
+<tr><td>Expiration</td><td>Xóa Object theo thời gian quy định.</td></tr>
+<tr><td>Noncurrent Version</td><td>Quản lý các Version cũ.</td></tr>
+<tr><td>Abort Multipart Upload</td><td>Dọn các Multipart Upload chưa hoàn thành.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">S3 Standard</div>
+<div class="arrow">↓ 60 ngày</div>
+<div class="node">Standard-IA</div>
+<div class="arrow">↓ 180 ngày</div>
+<div class="node">Glacier Flexible Retrieval</div>
+<div class="arrow">↓ 365 ngày</div>
+<div class="node">Delete</div></div>
+<p>Cần tính cả Storage Cost, Retrieval Cost và Minimum Storage Duration khi chọn Class.</p>
+<p>S3 Lifecycle quản lý S3 Object; Amazon DLM quản lý EBS Snapshot và EBS-backed AMI.</p>
+</div>
+</details>
+<details class="topic" data-track="S3 events &amp; service integrations">
+<summary><span class="t-title">S3 events &amp; service integrations</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>S3 Event Notifications tự động gửi Event khi Object được tạo, xóa hoặc thay đổi để kích hoạt các tác vụ xử lý.</p>
+<pre class="flow-diagram"><code class="language-text">Upload Object → S3 Event
+                ├── Lambda → Xử lý trực tiếp
+                ├── SQS → Buffer → Worker
+                ├── SNS → Fan-out
+                └── EventBridge → Rule → Target</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Destination</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Lambda</td><td>Xử lý Object trực tiếp.</td></tr>
+<tr><td>SQS</td><td>Lưu Event trong Queue, hỗ trợ xử lý bất đồng bộ.</td></tr>
+<tr><td>SNS</td><td>Gửi Event đến nhiều Subscriber.</td></tr>
+<tr><td>EventBridge</td><td>Lọc và định tuyến Event đến nhiều loại Target.</td></tr></tbody></table></div>
+<p>Event chứa thông tin Bucket, Key, Version và thao tác, không chứa toàn bộ nội dung Object.</p>
+<p>S3 không gửi trực tiếp đến SQS FIFO; cần sử dụng EventBridge.</p>
+<h3>Permissions</h3>
+<p>Resource Policy của Destination phải cho phép s3.amazonaws.com thực hiện Action tương ứng.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Destination</th><th scope="col">Permission</th></tr></thead><tbody><tr><td>Lambda</td><td>lambda:InvokeFunction</td></tr>
+<tr><td>SQS</td><td>sqs:SendMessage</td></tr>
+<tr><td>SNS</td><td>sns:Publish</td></tr></tbody></table></div>
+<p>Giới hạn nguồn bằng SourceArn và SourceAccount. Nếu Destination sử dụng KMS, cần quyền Key phù hợp.</p>
+<p>Ứng dụng nhận Event vẫn cần quyền riêng để đọc Object.</p>
+<h3>Duplicate Events &amp; Infinite Loop</h3>
+<p>S3 Event có thể được gửi nhiều lần và không đảm bảo thứ tự toàn cục.</p>
+<ul><li>Idempotency: Tránh xử lý trùng Event.</li>
+<li>Prefix/Suffix Filter: Chỉ kích hoạt với Object phù hợp.</li>
+<li>Infinite Loop: Tách Input/Output Bucket hoặc Prefix để tránh Lambda tự kích hoạt liên tục.</li></ul>
+<div class="flow flow-h"><span class="node">S3 uploads/</span>
+<span class="arrow">→</span>
+<span class="node">Lambda Resize Image</span>
+<span class="arrow">→</span>
+<span class="node">S3 thumbnails/</span></div>
+</div>
+</details>
+<details class="topic" data-track="S3 performance, Requester Pays &amp; Batch Operations">
+<summary><span class="t-title">S3 performance, Requester Pays &amp; Batch Operations</span></summary>
+<div class="body">
+<h3>S3 Performance</h3>
+<p>S3 hỗ trợ tối thiểu trên mỗi Partitioned Prefix:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Request</th><th scope="col">Số lượng/giây</th></tr></thead><tbody><tr><td>PUT / COPY / POST / DELETE</td><td>3.500</td></tr>
+<tr><td>GET / HEAD</td><td>5.500</td></tr></tbody></table></div>
+<p>Có thể tăng tổng Throughput bằng nhiều Prefix. Khi gặp 503 Slow Down, sử dụng Retry và Exponential Backoff.</p>
+<h3>Các cơ chế tăng hiệu năng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Multipart Upload</td><td>Chia File thành nhiều Part để Upload song song.</td></tr>
+<tr><td>Byte-range GET</td><td>Download từng phần của Object.</td></tr>
+<tr><td>Transfer Acceleration</td><td>Tăng tốc truyền dữ liệu qua AWS Edge Location.</td></tr></tbody></table></div>
+<p>Multipart Upload:</p>
+<div class="flow flow-h"><span class="node">Large File</span>
+<span class="arrow">→</span>
+<span class="node">Part 1 + Part 2 + Part 3</span>
+<span class="arrow">→</span>
+<span class="node">S3 ghép lại</span></div>
+<p>Byte-range GET:</p>
+<div class="flow"><div class="node">S3 Object → Range 1 + Range 2 + Range 3</div>
+<div class="arrow">↓</div>
+<div class="node">Client ghép lại</div></div>
+<p>Transfer Acceleration:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">Edge Location</span>
+<span class="arrow">→</span>
+<span class="node">AWS Network</span>
+<span class="arrow">→</span>
+<span class="node">S3</span></div>
+<p>Multipart Upload được khuyến nghị từ khoảng 100 MB và bắt buộc khi vượt giới hạn Single PUT 5 GB. Object tối đa 50 TB.</p>
+<p>Multipart Upload và Byte-range GET cho phép Retry từng phần bị lỗi.</p>
+<h3>S3 Batch Operations</h3>
+<p>Thực hiện một tác vụ trên số lượng lớn Object mà không cần tự viết vòng lặp xử lý từng Object.</p>
+<div class="flow"><div class="node">S3 Inventory / Manifest</div>
+<div class="arrow">↓</div>
+<div class="node">S3 Batch Operations + IAM Role</div>
+<div class="arrow">↓</div>
+<div class="node">Copy / Retag / Restore / Invoke Lambda</div>
+<div class="arrow">↓</div>
+<div class="node">Completion Report</div></div>
+<h3>Requester Pays</h3>
+<p>Chuyển chi phí Request và Data Download sang người truy cập Bucket.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Chi phí</th></tr></thead><tbody><tr><td>Bucket Owner</td><td>Storage Cost</td></tr>
+<tr><td>Requester</td><td>Request và Download Cost</td></tr></tbody></table></div>
+<p>Requester phải được xác thực và xác nhận trả phí. Requester Pays không tự cấp quyền truy cập và không hỗ trợ Anonymous Access.</p>
+</div>
+</details>
+<details class="topic" data-track="S3 logging, Storage Lens &amp; analytics">
+<summary><span class="t-title">S3 logging, Storage Lens &amp; analytics</span></summary>
+<div class="body">
+<h3>Các công cụ giám sát và phân tích</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>S3 Server Access Logging</td><td>Ghi lại Request truy cập Bucket.</td></tr>
+<tr><td>CloudTrail Data Events</td><td>Audit ai thực hiện API ở cấp Object, ví dụ GetObject/DeleteObject.</td></tr>
+<tr><td>S3 Storage Lens</td><td>Thống kê Storage Usage, Activity và cấu hình bảo vệ.</td></tr>
+<tr><td>S3 Inventory</td><td>Tạo danh sách Object và Metadata định kỳ.</td></tr>
+<tr><td>S3 Storage Class Analysis</td><td>Phân tích Access Pattern để tối ưu Storage Class.</td></tr></tbody></table></div>
+<p>CloudTrail cần bật Data Events để theo dõi thao tác ở cấp Object; Management Events không thay thế được.</p>
+<h3>S3 Storage Lens</h3>
+<p>Dashboard tổng hợp mức sử dụng S3 theo Organization, Account, Region, Bucket và Prefix.</p>
+<div class="flow"><div class="node">Multiple S3 Buckets</div>
+<div class="arrow">↓</div>
+<div class="node">S3 Storage Lens</div>
+<div class="arrow">↓</div>
+<div class="node">Usage / Activity / Cost Optimization</div></div>
+<p>Free Metrics cung cấp thông tin cơ bản; Advanced Metrics cung cấp phân tích chi tiết và Recommendations với chi phí bổ sung.</p>
+<h3>S3 Inventory</h3>
+<p>Tạo danh sách Object gồm Key, Size, Storage Class, Encryption, Version...</p>
+<div class="flow flow-h"><span class="node">S3 Bucket</span>
+<span class="arrow">→</span>
+<span class="node">S3 Inventory</span>
+<span class="arrow">→</span>
+<span class="node">Athena / Batch Operations</span></div>
+<p>Inventory lập danh sách Object; Batch Operations thực hiện hành động trên danh sách đó.</p>
+<h3>S3 Storage Class Analysis</h3>
+<p>Phân tích Access Pattern để xác định thời điểm phù hợp chuyển từ Standard sang Standard-IA.</p>
+<div class="flow flow-h"><span class="node">Access Pattern</span>
+<span class="arrow">→</span>
+<span class="node">Storage Class Analysis</span>
+<span class="arrow">→</span>
+<span class="node">Lifecycle Rule</span></div>
+<p>Không hỗ trợ phân tích chuyển sang One Zone-IA hoặc Glacier. Dữ liệu phân tích thường bắt đầu xuất hiện sau 24–48 giờ.</p>
+</div>
+</details>
+<details class="topic" data-track="S3 access control, sharing &amp; access points">
+<summary><span class="t-title">S3 access control, sharing &amp; access points</span></summary>
+<div class="body">
+<h3>S3 Access Control</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>IAM Policy</td><td>Quy định User/Role được thực hiện Action nào.</td></tr>
+<tr><td>Bucket Policy</td><td>Quy định ai được truy cập Bucket/Object.</td></tr>
+<tr><td>ACL</td><td>Cấp quyền cơ bản ở cấp Bucket hoặc Object.</td></tr>
+<tr><td>Block Public Access</td><td>Ngăn việc mở Public Access ngoài ý muốn.</td></tr>
+<tr><td>Object Ownership</td><td>Quản lý quyền sở hữu Object và việc sử dụng ACL.</td></tr>
+<tr><td>Access Point Policy</td><td>Quản lý quyền qua từng Access Point.</td></tr></tbody></table></div>
+<p>Bucket Owner Enforced: Mặc định trên Bucket mới, vô hiệu hóa ACL và quản lý quyền bằng Policy.</p>
+<h3>Bucket ACL vs Object ACL</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">ACL</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Bucket ACL</td><td>Quyền liệt kê, tạo hoặc xóa Object ở cấp Bucket.</td></tr>
+<tr><td>Object ACL</td><td>Cấp quyền đọc Object hoặc quản lý ACL của Object đó.</td></tr></tbody></table></div>
+<p>Bucket ACL có quyền READ không đồng nghĩa với được đọc nội dung tất cả Object.</p>
+<h3>Bucket ARN vs Object ARN</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Resource</th></tr></thead><tbody><tr><td>s3:ListBucket</td><td>arn:aws:s3:::my-bucket</td></tr>
+<tr><td>s3:GetObject</td><td>arn:aws:s3:::my-bucket/*</td></tr>
+<tr><td>s3:PutObject</td><td>arn:aws:s3:::my-bucket/*</td></tr>
+<tr><td>s3:DeleteObject</td><td>arn:aws:s3:::my-bucket/*</td></tr></tbody></table></div>
+<h3>Pre-signed URL</h3>
+<p>Cho phép truy cập Object private tạm thời mà không cần chia sẻ AWS Credentials.</p>
+<div class="flow"><div class="node">Backend → Generate Pre-signed URL → User</div>
+<div class="arrow">↓</div>
+<div class="node">GET / PUT Object</div></div>
+<ul><li>GET URL: Download Object.</li>
+<li>PUT URL: Upload trực tiếp lên S3.</li>
+<li>SigV4 với IAM User Credentials: tối đa 7 ngày.</li>
+<li>Temporary Credentials hết hạn thì URL có thể hết hạn sớm hơn.</li>
+<li>URL không vượt quyền của người ký và không mặc định chỉ sử dụng một lần.</li></ul>
+<p>Bucket vẫn giữ trạng thái Private.</p>
+<h3>S3 Access Points</h3>
+<p>Tạo Endpoint và Policy riêng cho từng Application hoặc Team truy cập cùng Bucket.</p>
+<pre class="flow-diagram"><code class="language-text">Finance Team → Finance Access Point ──┐
+Sales Team   → Sales Access Point   ──┼── S3 Bucket
+Data Team    → Data Access Point    ──┘</code></pre>
+<p>VPC-only Access Point: Giới hạn truy cập từ VPC được chỉ định.</p>
+<div class="flow flow-h"><span class="node">EC2</span>
+<span class="arrow">→</span>
+<span class="node">S3 VPC Endpoint</span>
+<span class="arrow">→</span>
+<span class="node">VPC-only Access Point</span>
+<span class="arrow">→</span>
+<span class="node">S3</span></div>
+<p>Access Point không bỏ qua Bucket Policy, Block Public Access hoặc quyền KMS.</p>
+<h3>S3 Multi-Region Access Point (MRAP)</h3>
+<p>Cung cấp một Global Endpoint cho nhiều S3 Bucket ở các Region khác nhau, định tuyến thông qua mạng AWS.</p>
+<pre class="flow-diagram"><code class="language-text">              Global Users
+                   ↓
+             MRAP Endpoint
+              ├──────────────┐
+        S3 Singapore     S3 US
+              ←──── CRR ────→</code></pre>
+<ul><li>MRAP: Định tuyến Request đến Bucket phù hợp dựa trên độ trễ mạng và Routing Status.</li>
+<li>CRR: Sao chép dữ liệu giữa các Bucket.</li></ul>
+<p>MRAP không tự sao chép dữ liệu và không kiểm tra Object có tồn tại trước khi định tuyến. Cần cấu hình Replication riêng.</p>
+<h3>S3 Object Lambda</h3>
+<p>Cho phép biến đổi dữ liệu khi truy cập Object mà không sửa Object gốc.</p>
+<div class="flow"><div class="node">Application → Object Lambda Access Point</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Lambda</div>
+<div class="arrow">↓</div>
+<div class="node">Transform → Response</div></div>
+<p>Ví dụ: Che thông tin PII, Resize Image, thêm Watermark hoặc chuyển XML sang JSON.</p>
+<p>Theo tài liệu gốc, từ 07/11/2025, Object Lambda chỉ dành cho khách hàng hiện hữu và một số đối tác đủ điều kiện.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-s3" class="exam-tips"><h3 id="exam-tips-s3">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chủ đề</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>S3</td><td>Object Storage, Strong Consistency, khả năng mở rộng cao.</td></tr>
+<tr><td>Encryption</td><td>SSE-S3, SSE-KMS, SSE-C, Client-side Encryption.</td></tr>
+<tr><td>Versioning</td><td>Giữ các phiên bản Object.</td></tr>
+<tr><td>Replication</td><td>CRR khác Region, SRR cùng Region.</td></tr>
+<tr><td>Object Lock</td><td>Bảo vệ Object Version theo WORM.</td></tr>
+<tr><td>Storage Classes</td><td>Chọn theo tần suất truy cập, chi phí và Retrieval Time.</td></tr>
+<tr><td>Lifecycle</td><td>Tự động Transition hoặc Expiration.</td></tr>
+<tr><td>Event Notifications</td><td>Kích hoạt Lambda, SQS, SNS, EventBridge.</td></tr>
+<tr><td>Performance</td><td>Multipart Upload, Byte-range GET, Transfer Acceleration.</td></tr>
+<tr><td>Batch Operations</td><td>Thực hiện tác vụ hàng loạt trên Object.</td></tr>
+<tr><td>Storage Lens</td><td>Phân tích tổng thể mức sử dụng S3.</td></tr>
+<tr><td>Inventory</td><td>Liệt kê Object và Metadata.</td></tr>
+<tr><td>Pre-signed URL</td><td>Chia sẻ Object private có thời hạn.</td></tr>
+<tr><td>Access Points</td><td>Endpoint và Policy riêng cho từng nhóm.</td></tr>
+<tr><td>MRAP</td><td>Định tuyến truy cập S3 trên nhiều Region.</td></tr></tbody></table></div>
+</div></aside>

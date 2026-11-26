@@ -1,0 +1,159 @@
+<p>Các dịch vụ AI của AWS cung cấp Model có sẵn để sử dụng qua API. Nếu cần xây dựng và huấn luyện Model riêng, sử dụng SageMaker AI.</p>
+<details class="topic" data-track="Amazon Rekognition &amp; Textract">
+<summary><span class="t-title">Amazon Rekognition &amp; Textract</span></summary>
+<div class="body">
+<h3>Amazon Rekognition</h3>
+<p>Dịch vụ AI phân tích hình ảnh và video, hỗ trợ nhận diện vật thể, khuôn mặt, chữ viết và nội dung không phù hợp.</p>
+<div class="flow flow-h"><span class="node">Image / Video</span>
+<span class="arrow">→</span>
+<span class="node">Rekognition</span>
+<span class="arrow">→</span>
+<span class="node">Objects / Faces / Text</span></div>
+<p>Content Moderation: Phát hiện nội dung nhạy cảm dựa trên Confidence Score.</p>
+<h3>Amazon Textract</h3>
+<p>Trích xuất dữ liệu từ tài liệu như PDF, hóa đơn, ảnh scan.</p>
+<div class="flow flow-h"><span class="node">PDF / Image</span>
+<span class="arrow">→</span>
+<span class="node">Textract</span>
+<span class="arrow">→</span>
+<span class="node">Text / Tables / Forms</span></div>
+<p>Textract nâng cao hơn OCR thông thường vì có thể nhận diện cấu trúc bảng và biểu mẫu.</p>
+<h3>[Không nhận khách hàng mới] Amazon A2I</h3>
+<p>Augmented AI hỗ trợ Human Review, đưa kết quả AI có Confidence Score thấp cho con người kiểm tra lại. </p>
+<p>AWS General Reference+1</p>
+<div class="flow flow-h"><span class="node">AI Prediction</span>
+<span class="arrow">→</span>
+<span class="node">Confidence thấp</span>
+<span class="arrow">→</span>
+<span class="node">Human Review</span></div>
+<p>Phân biệt: Rekognition hiểu nội dung hình ảnh; Textract trích xuất dữ liệu tài liệu.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Transcribe, Polly &amp; Translate">
+<summary><span class="t-title">Amazon Transcribe, Polly &amp; Translate</span></summary>
+<div class="body">
+<p>Các dịch vụ AI xử lý giọng nói và ngôn ngữ mà không cần tự huấn luyện Model.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Transcribe</td><td>Speech → Text</td><td>Tạo phụ đề, ghi lại cuộc gọi</td></tr>
+<tr><td>Polly</td><td>Text → Speech</td><td>Đọc báo, audiobook</td></tr>
+<tr><td>Translate</td><td>Text → Translated Text</td><td>Website đa ngôn ngữ</td></tr></tbody></table></div>
+<p>Transcribe: Hỗ trợ nhận diện ngôn ngữ và che thông tin cá nhân (PII Redaction).</p>
+<p>Polly: Sử dụng Lexicon để tùy chỉnh cách phát âm; SSML để điều chỉnh tốc độ, khoảng nghỉ và nhấn giọng.</p>
+<h3>Flow kết hợp</h3>
+<div class="flow"><div class="node">English Audio</div>
+<div class="arrow">↓ Transcribe</div>
+<div class="node">English Text</div>
+<div class="arrow">↓ Translate</div>
+<div class="node">Vietnamese Text</div>
+<div class="arrow">↓ Polly</div>
+<div class="node">Vietnamese Audio</div></div>
+</div>
+</details>
+<details class="topic" data-track="Amazon Lex &amp; Amazon Connect">
+<summary><span class="t-title">Amazon Lex &amp; Amazon Connect</span></summary>
+<div class="body">
+<h3>Amazon Lex</h3>
+<p>Dịch vụ xây dựng Chatbot và Voice Bot có khả năng hiểu yêu cầu của người dùng.</p>
+<ul><li>ASR: Chuyển giọng nói thành văn bản.</li>
+<li>NLU: Hiểu ngôn ngữ tự nhiên.</li>
+<li>Intent: Hành động người dùng muốn thực hiện.</li>
+<li>Slot: Thông tin cần thu thập để thực hiện hành động.</li></ul>
+<div class="flow"><div class="node">&quot;Đặt lịch lúc 15 giờ&quot;</div>
+<div class="arrow">↓ Lex</div>
+<div class="node">Intent: BookAppointment</div></div>
+<p>Slot: Time = 15:00</p>
+<h3>[Đổi tên] Amazon Connect Customer</h3>
+<p>Tên cũ là Amazon Connect. Đây là Cloud Contact Center, giúp xây dựng tổng đài chăm sóc khách hàng, định tuyến cuộc gọi và chuyển khách hàng đến nhân viên.</p>
+<pre class="flow-diagram"><code class="language-text">Customer → Connect → Lex
+                      ├── Lambda → Backend
+                      └── Human Agent</code></pre>
+<p>Phân biệt: Lex hiểu yêu cầu và hội thoại; Connect vận hành tổng đài.</p>
+<h3>Tính năng đã ngừng hỗ trợ</h3>
+<p>[Ngừng hỗ trợ] Lex V1: Từ 15/09/2025, sử dụng Lex V2. </p>
+<p>Amazon Connect Customer</p>
+<p>[Ngừng hỗ trợ] Connect Voice ID: Tính năng xác thực bằng giọng nói, ngừng hỗ trợ từ 20/05/2026. </p>
+<p>Amazon Connect Customer</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Comprehend &amp; Comprehend Medical">
+<summary><span class="t-title">Amazon Comprehend &amp; Comprehend Medical</span></summary>
+<div class="body">
+<h3>Amazon Comprehend</h3>
+<p>Sử dụng NLP (Natural Language Processing) để phân tích văn bản, hỗ trợ nhận diện ngôn ngữ, thực thể, cụm từ quan trọng, cảm xúc và thông tin cá nhân.</p>
+<pre class="flow-diagram"><code class="language-text">Customer Review → Comprehend
+                  ├── Sentiment: Negative
+                  └── Key Phrase: Slow delivery</code></pre>
+<p>Dùng khi: Phân tích đánh giá khách hàng, Email hoặc phân loại văn bản.</p>
+<h3>Amazon Comprehend Medical</h3>
+<p>Phân tích văn bản y tế như hồ sơ bệnh án, ghi chú bác sĩ và đơn thuốc.</p>
+<p>Hỗ trợ nhận diện bệnh lý, thuốc, phương pháp điều trị và thông tin y tế nhạy cảm (DetectPHI).</p>
+<pre class="flow-diagram"><code class="language-text">Textract           → Trích xuất chữ
+Comprehend         → Phân tích văn bản
+Comprehend Medical → Phân tích văn bản y tế</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Amazon SageMaker AI">
+<summary><span class="t-title">Amazon SageMaker AI</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Managed Machine Learning Service giúp xây dựng, huấn luyện, tối ưu và triển khai Model ML tùy chỉnh.</p>
+<div class="flow"><div class="node">Training Data</div>
+<div class="arrow">↓</div>
+<div class="node">Train → Tune → Deploy</div>
+<div class="arrow">↓</div>
+<div class="node">Prediction</div></div>
+<p>Features là thông tin đầu vào; Labels là kết quả mong muốn trong Supervised Learning.</p>
+<h3>Các chế độ Inference</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Real-Time</td><td>Cần dự đoán ngay lập tức.</td></tr>
+<tr><td>Batch Transform</td><td>Dự đoán hàng loạt dữ liệu từ S3.</td></tr>
+<tr><td>Serverless</td><td>Traffic biến động, không liên tục.</td></tr>
+<tr><td>Asynchronous</td><td>Payload lớn hoặc thời gian xử lý dài.</td></tr></tbody></table></div>
+<p>Batch Transform tự giải phóng Compute khi hoàn thành Job, không phải dịch vụ ETL.</p>
+<p>Dùng khi: Dự báo doanh thu, phát hiện gian lận, dự đoán nhu cầu hoặc xây dựng Model riêng.</p>
+<p>Phân biệt: SageMaker AI tập trung xây dựng và huấn luyện Model; Amazon Bedrock tập trung sử dụng Foundation Model cho Generative AI.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon Kendra &amp; Amazon Personalize">
+<summary><span class="t-title">Amazon Kendra &amp; Amazon Personalize</span></summary>
+<div class="body">
+<h3>[Không nhận khách hàng mới] Amazon Kendra</h3>
+<p>Dịch vụ Intelligent Enterprise Search, giúp tìm kiếm thông tin trong tài liệu doanh nghiệp bằng ngôn ngữ tự nhiên.</p>
+<div class="flow"><div class="node">S3 / SharePoint / Documents</div>
+<div class="arrow">↓</div>
+<div class="node">Kendra Index</div>
+<div class="arrow">↑</div>
+<div class="node">User Question</div></div>
+<p>Dùng khi: Tìm kiếm chính sách công ty, tài liệu nội bộ hoặc Knowledge Base.</p>
+<p>Không nhận khách hàng mới từ 30/07/2026. Có thể cân nhắc Amazon Bedrock Knowledge Bases thay thế. </p>
+<p>Amazon Kendra+1</p>
+<h3>Amazon Personalize</h3>
+<p>Managed Recommendation Engine, giúp cá nhân hóa sản phẩm và nội dung dựa trên hành vi người dùng.</p>
+<div class="flow"><div class="node">User + Item + Interaction Data</div>
+<div class="arrow">↓</div>
+<div class="node">Amazon Personalize</div>
+<div class="arrow">↓</div>
+<div class="node">Recommendations</div></div>
+<p>Hỗ trợ Recommendation, Personalized Ranking và Similar Items.</p>
+<p>Dùng khi: Gợi ý sản phẩm mua sắm, phim, âm nhạc hoặc nội dung phù hợp với từng người dùng.</p>
+<h3>Thay đổi tình trạng hỗ trợ khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Tình trạng</th></tr></thead><tbody><tr><td>Rekognition Streaming Video, Bulk Image Analysis</td><td>Không nhận khách hàng mới từ 30/04/2026.</td></tr>
+<tr><td>Comprehend Topic Modeling, Event Detection, Prompt Safety Classification</td><td>Không nhận khách hàng mới từ 30/04/2026.</td></tr>
+<tr><td>SageMaker Model Monitor</td><td>Đã chuyển sang Maintenance Mode.</td></tr></tbody></table></div>
+<p>Các thay đổi trên không phải ngừng hỗ trợ toàn bộ Rekognition, Comprehend hoặc SageMaker AI. </p>
+<p>Amazon Rekognition+2</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-machinelearning" class="exam-tips"><h3 id="exam-tips-machinelearning">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Rekognition</td><td>Nhận diện nội dung ảnh/video.</td></tr>
+<tr><td>Textract</td><td>Trích xuất chữ, bảng, biểu mẫu.</td></tr>
+<tr><td>Transcribe</td><td>Giọng nói → Văn bản.</td></tr>
+<tr><td>Polly</td><td>Văn bản → Giọng nói.</td></tr>
+<tr><td>Translate</td><td>Dịch ngôn ngữ.</td></tr>
+<tr><td>Lex</td><td>Chatbot, Voice Bot.</td></tr>
+<tr><td>Connect</td><td>Tổng đài chăm sóc khách hàng.</td></tr>
+<tr><td>Comprehend</td><td>Phân tích văn bản bằng NLP.</td></tr>
+<tr><td>Comprehend Medical</td><td>Phân tích văn bản y tế.</td></tr>
+<tr><td>SageMaker AI</td><td>Xây dựng, Train và Deploy ML Model.</td></tr>
+<tr><td>Kendra</td><td>Tìm kiếm tài liệu doanh nghiệp.</td></tr>
+<tr><td>Personalize</td><td>Cá nhân hóa nội dung, sản phẩm.</td></tr>
+<tr><td>A2I</td><td>Human Review.</td></tr></tbody></table></div>
+</div></aside>

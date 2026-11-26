@@ -1,0 +1,111 @@
+<details class="topic">
+<summary><span class="t-title">Service principal vs managed identity</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">System-assigned MI</th><th scope="col">User-assigned MI</th><th scope="col">Service principal (app registration)</th></tr></thead><tbody><tr><td>Vòng đời</td><td>Gắn với resource, xóa resource là mất</td><td>Tài nguyên độc lập</td><td>Độc lập, quản lý trong Entra ID</td></tr>
+<tr><td>Dùng chung</td><td>Một resource</td><td>Nhiều resource</td><td>Mọi nơi</td></tr>
+<tr><td>Credential</td><td>Azure quản lý, không secret</td><td>Azure quản lý; thêm được federated credential</td><td>Secret, certificate, hoặc <strong>federated credential</strong></td></tr>
+<tr><td>Chạy ở đâu</td><td>Chỉ workload trên Azure (VM, App Service, Functions, Container Apps...)</td><td>Workload Azure; với federated credential dùng được cho GitHub/Azure Pipelines</td><td>Ứng dụng ngoài Azure, multi-tenant, tình huống cần app registration</td></tr>
+<tr><td>Khi chọn</td><td>Một app cần truy cập Key Vault/Storage</td><td>Nhiều app dùng chung quyền; cần cấp RBAC trước khi tạo resource; giữ danh tính khi tạo lại resource</td><td>CI/CD bên ngoài, on-prem, cloud khác</td></tr></tbody></table></div>
+<ul><li>Thứ tự ưu tiên: <strong>managed identity</strong> → <strong>workload identity federation</strong> (không secret) → certificate → client secret (cuối cùng, phải rotate).</li>
+<li>Self-hosted agent/runner trên Azure VM có thể dùng managed identity của VM; AKS dùng Microsoft Entra Workload ID cho pod.</li>
+<li>Cấp RBAC theo least privilege và phạm vi hẹp nhất (resource group thay vì subscription); tách identity cho từng môi trường.</li></ul>
+<p><strong>So với AWS/GCP</strong>: managed identity ≈ IAM role cho EC2/Lambda / service account gắn với resource; federated credential ≈ IAM OIDC provider / Workload Identity Federation.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Xác thực GitHub: GitHub App, GITHUB_TOKEN, PAT</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>GITHUB_TOKEN</strong></td><td>Tự tạo cho mỗi job, chỉ trong repo của workflow, hết hạn khi job xong; quyền chỉnh bằng <code>permissions:</code>; sự kiện do nó tạo không kích hoạt workflow mới (trừ <code>workflow_dispatch</code>/<code>repository_dispatch</code>)</td><td>Mặc định cho mọi thao tác trong cùng repo (checkout, comment PR, publish package)</td></tr>
+<tr><td><strong>GitHub App</strong></td><td>Danh tính riêng không gắn người, quyền chi tiết, cài cho repo chọn lọc, installation token ngắn hạn (1 giờ), rate limit cao hơn</td><td>Tự động hóa nhiều repo/org, bot, tích hợp lâu dài</td></tr>
+<tr><td>Fine-grained PAT</td><td>Chọn repo cụ thể + quyền cụ thể, bắt buộc hết hạn; org có thể yêu cầu phê duyệt</td><td>Script cá nhân tạm thời</td></tr>
+<tr><td>Classic PAT</td><td>Scope rộng (repo, admin:org...), truy cập mọi repo người dùng thấy</td><td>Tránh; chỉ khi API chưa hỗ trợ fine-grained</td></tr>
+<tr><td>Deploy key</td><td>SSH key cho một repo (read-only hoặc write)</td><td>Server cần pull một repo</td></tr></tbody></table></div>
+<pre><code class="language-yaml">permissions:              # cấp workflow; ghi đè được ở cấp job
+  contents: read
+  pull-requests: write
+  id-token: write         # cho OIDC tới Azure
+jobs:
+  cross-repo:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/create-github-app-token@v1
+      id: app
+      with:
+        app-id: ${{ vars.BOT_APP_ID }}
+        private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+        owner: contoso
+    - run: gh api repos/contoso/infra/dispatches -f event_type=deploy
+      env:
+        GH_TOKEN: ${{ steps.app.outputs.token }}</code></pre>
+<ul><li>Đặt quyền mặc định của <code>GITHUB_TOKEN</code> ở org/repo là <strong>read</strong> (restricted), mở thêm theo job.</li>
+<li>Org có thể chặn hoặc yêu cầu phê duyệt fine-grained PAT, đặt thời hạn tối đa, chặn classic PAT.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure DevOps: service connection, PAT &amp; job token</span></summary>
+<div class="body">
+<h3>Service connection</h3>
+<ul><li>Loại: Azure Resource Manager, Docker Registry, Kubernetes, GitHub, Generic, SSH, NuGet/npm, Azure Service Bus, Incoming WebHook...</li>
+<li>ARM: khuyến nghị <strong>workload identity federation</strong> (app registration tự động hoặc user-assigned managed identity); kiểu secret/publish profile chỉ để tương thích ngược; có nút <strong>Convert</strong> chuyển connection cũ sang federation (revert được trong 7 ngày).</li>
+<li>Phạm vi: subscription / resource group / management group; tách connection theo môi trường (dev, prod) để check và quyền khác nhau.</li>
+<li>Bảo mật: role trên connection (User, Creator, Administrator), <strong>pipeline permissions</strong> (không "grant access to all pipelines"), check (approval, branch control, required template); có thể chia sẻ sang project khác.</li>
+<li>Connection không dùng lâu có thể bị Azure Pipelines tự vô hiệu hóa (khoảng 100 ngày); sự kiện được ghi audit log.</li></ul>
+<h3>PAT &amp; token trong pipeline</h3>
+<ul><li>Azure DevOps PAT: chọn scope (Code Read, Build Read &amp; execute...), thời hạn; admin có policy giới hạn tạo PAT, giới hạn thời hạn tối đa, tự thu hồi PAT bị lộ trên repo public. Microsoft khuyến nghị dùng token Microsoft Entra thay PAT khi có thể.</li>
+<li><code>System.AccessToken</code>: token của <em>build service identity</em> (<code>{Project} Build Service</code> hoặc <code>Project Collection Build Service</code>), map vào script qua <code>env: SYSTEM_ACCESSTOKEN: $(System.AccessToken)</code>.</li>
+<li>Thiết lập nên bật: <em>Limit job authorization scope to current project</em> (cho non-release và release pipeline), <em>Protect access to repositories in YAML pipelines</em>.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Quyền &amp; vai trò: GitHub và Azure DevOps</span></summary>
+<div class="body">
+<h3>GitHub</h3>
+<ul><li>Org role: <strong>Owner</strong> (toàn quyền), <strong>Member</strong>, Moderator, Billing manager, <strong>Security manager</strong> (xem/quản lý security alert mọi repo), custom org role (Enterprise).</li>
+<li>Repo role: Read, Triage, Write, Maintain, Admin; cấp qua <strong>team</strong> (team lồng nhau kế thừa quyền); base permission cho mọi member.</li>
+<li><strong>Outside collaborator</strong>: người ngoài org được mời vào repo cụ thể, không thấy repo khác, không vào team; dùng cho nhà thầu, đối tác.</li>
+<li>Enterprise: enterprise owner, policy áp cho mọi org (Actions được phép, PAT, base permission), SAML SSO / Enterprise Managed Users.</li></ul>
+<h3>Azure DevOps</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cấp</th><th scope="col">Nhóm mặc định</th></tr></thead><tbody><tr><td>Organization</td><td>Project Collection Administrators, Project Collection Build Administrators, Project Collection Valid Users, Project-Scoped Users (giới hạn thấy thông tin ngoài project)</td></tr>
+<tr><td>Project</td><td>Project Administrators, Build Administrators, Release Administrators, Contributors, Readers, Project Valid Users; nhóm team tự tạo theo mỗi team</td></tr>
+<tr><td>Object</td><td>Quyền trên repo, branch, pipeline, area path, iteration, service connection, agent pool (role User/Creator/Administrator)</td></tr></tbody></table></div>
+<ul><li>Trạng thái quyền: Allow, Deny, Not set (= từ chối ngầm), Inherited; <strong>Deny thắng Allow</strong> khi xung đột qua nhóm.</li>
+<li>Quản lý bằng nhóm Microsoft Entra ID (org kết nối tenant Entra) thay vì người dùng lẻ; Conditional Access áp từ Entra.</li>
+<li>Bật "Limit user visibility and collaboration to specific projects" + Project-Scoped Users khi có đối tác bên ngoài.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Access level, project &amp; team</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Access level</th><th scope="col">Phí</th><th scope="col">Được làm</th></tr></thead><tbody><tr><td><strong>Stakeholder</strong></td><td>Miễn phí, không giới hạn số người</td><td>Xem/tạo/sửa work item, board (chỉ đổi State khi kéo thả), dashboard, wiki; xem release và <strong>phê duyệt</strong>; không truy cập code, không tạo pipeline</td></tr>
+<tr><td><strong>Basic</strong></td><td>5 user đầu miễn phí, sau đó trả phí</td><td>Code, pipeline, board đầy đủ, Artifacts, chạy test được giao</td></tr>
+<tr><td><strong>Basic + Test Plans</strong></td><td>Trả phí</td><td>Thêm tạo/quản lý test plan, test case</td></tr>
+<tr><td>Visual Studio subscriber</td><td>Theo subscription</td><td>Tự nhận quyền tương ứng (Enterprise có Test Plans)</td></tr>
+<tr><td>GitHub Enterprise</td><td>Theo license GitHub Enterprise</td><td>Được nhận Basic khi đăng nhập</td></tr></tbody></table></div>
+<ul><li>Public project của Azure DevOps đã ngừng tạo mới và chuyển private trong 2027; mã nguồn mở nên đặt trên GitHub.</li>
+<li><strong>Project</strong>: ranh giới repo, pipeline, board, quyền, process. <strong>Team</strong>: area path + iteration + backlog + board + dashboard + team admin.</li>
+<li>Nhiều team trong một project khi chia sẻ code/process và cần báo cáo chung; tách project khi yêu cầu bảo mật/process khác biệt hẳn.</li>
+<li>Group rule (Organization settings → Users): tự gán access level/project theo nhóm Entra.</li></ul>
+<pre><code class="language-bash">az devops project create --name Web --process Agile --visibility private --org https://dev.azure.com/contoso
+az devops team create --name Payments --project Web
+az devops user add --email-id pm@contoso.com --license-type stakeholder --org https://dev.azure.com/contoso</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Function App cần đọc Key Vault, không quản lý secret</td><td>System-assigned managed identity + RBAC Key Vault Secrets User</td><td>Service principal + secret phải rotate</td></tr>
+<tr><td>Ba App Service dùng chung quyền, cấp RBAC trước khi tạo app</td><td>User-assigned managed identity</td><td>System-assigned chỉ tồn tại sau khi tạo resource, không dùng chung</td></tr>
+<tr><td>Bot cập nhật dependency trên 50 repo của org</td><td>GitHub App cài cho các repo đó</td><td>PAT gắn với nhân viên, rủi ro khi nghỉ việc; <code>GITHUB_TOKEN</code> chỉ trong một repo</td></tr>
+<tr><td>Workflow cần comment vào PR</td><td><code>permissions: pull-requests: write</code> cho <code>GITHUB_TOKEN</code></td><td>Tạo PAT là thừa</td></tr>
+<tr><td>Quản lý sản phẩm chỉ cần xem board và phê duyệt release, không trả phí</td><td>Stakeholder access</td><td>Basic tốn license không cần thiết</td></tr>
+<tr><td>Nhà thầu chỉ được truy cập một repo GitHub</td><td>Outside collaborator với role phù hợp</td><td>Thêm làm member thấy repo theo base permission</td></tr>
+<tr><td>Service connection ARM dùng client secret sắp hết hạn</td><td>Convert sang workload identity federation</td><td>Gia hạn secret chỉ dời vấn đề</td></tr>
+<tr><td>Pipeline project A không được dùng token truy cập repo project B</td><td>Bật Limit job authorization scope to current project</td><td>Xóa quyền từng repo thủ công dễ sót</td></tr>
+<tr><td>Đối tác bên ngoài không được thấy danh sách user và project khác</td><td>Limit user visibility + Project-Scoped Users</td><td>Readers vẫn thấy thông tin toàn org</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>MI cho workload trên Azure (system: một resource; user: dùng chung, độc lập); SP + federated credential cho CI/CD bên ngoài.</li>
+<li>GitHub: <code>GITHUB_TOKEN</code> (job, repo hiện tại, <code>permissions</code>), GitHub App (nhiều repo, token 1 giờ), fine-grained PAT &gt; classic PAT.</li>
+<li>Service connection ARM dùng WIF, pipeline permissions, check; giới hạn job authorization scope.</li>
+<li>GitHub role Read/Triage/Write/Maintain/Admin, security manager, outside collaborator; Azure DevOps group, Deny thắng Allow.</li>
+<li>Access level: Stakeholder (free, approve, không code), Basic (5 free), Basic + Test Plans.</li></ul></aside>

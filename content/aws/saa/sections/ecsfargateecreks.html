@@ -1,0 +1,294 @@
+<details class="topic" data-track="Amazon ECS – Orchestration, tasks và services">
+<summary><span class="t-title">Amazon ECS – Orchestration, tasks và services</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon ECS (Elastic Container Service) là dịch vụ Container Orchestration giúp triển khai, quản lý, mở rộng và thay thế Container khi gặp lỗi.</p>
+<div class="flow"><div class="node">Container Image (ECR)</div>
+<div class="arrow">↓</div>
+<div class="node">ECS Task Definition</div>
+<div class="arrow">↓</div>
+<div class="node">ECS Service / Run Task</div>
+<div class="arrow">↓</div>
+<div class="node">EC2 / Fargate → Container chạy</div></div>
+<h3>Các thành phần ECS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Cluster</td><td>Nhóm logic chứa Service, Task và Compute Capacity.</td></tr>
+<tr><td>Task Definition</td><td>Mẫu cấu hình Container: Image, CPU/RAM, Port, Environment Variables, IAM Roles.</td></tr>
+<tr><td>Task</td><td>Phiên bản đang chạy của Task Definition.</td></tr>
+<tr><td>Service</td><td>Duy trì số lượng Task mong muốn, thay thế Task lỗi.</td></tr>
+<tr><td>Run Task</td><td>Chạy Task độc lập, phù hợp Job chạy một lần.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">ECS Cluster
+├── User Service (desiredCount = 2)
+│   ├── Task 1
+│   └── Task 2
+└── Order Service (desiredCount = 2)
+    ├── Task 3
+    └── Task 4</code></pre>
+<h3>ECS Compute Options</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Ai quản lý hạ tầng?</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>ECS on EC2</td><td>Người dùng</td><td>Kiểm soát Instance Type, OS, AMI và Capacity.</td></tr>
+<tr><td>ECS on Fargate</td><td>AWS</td><td>Serverless Compute, không quản lý EC2.</td></tr>
+<tr><td>ECS Managed Instances</td><td>AWS</td><td>AWS quản lý EC2, hỗ trợ các dòng máy chuyên biệt và GPU.</td></tr>
+<tr><td>ECS Anywhere</td><td>Người dùng</td><td>Chạy Container trên Server/VM bên ngoài AWS.</td></tr></tbody></table></div>
+<p>ECS Anywhere sử dụng EXTERNAL launch type, yêu cầu ECS Agent và SSM Agent trên máy bên ngoài AWS.</p>
+<h3>ECS IAM Roles</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Ai sử dụng?</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Task Execution Role</td><td>ECS Agent/Fargate</td><td>Pull Image từ ECR, gửi Logs, lấy Secret khi khởi tạo Task.</td></tr>
+<tr><td>Task Role</td><td>Application</td><td>Gọi AWS API như S3, DynamoDB, SQS.</td></tr>
+<tr><td>Container Instance Role</td><td>ECS Agent trên EC2</td><td>Kết nối và quản lý EC2 trong ECS Cluster.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">ECS Agent</span>
+<span class="arrow">→</span>
+<span class="node">Execution Role</span>
+<span class="arrow">→</span>
+<span class="node">ECR / CloudWatch Logs</span></div>
+<div class="flow flow-h"><span class="node">Application</span>
+<span class="arrow">→</span>
+<span class="node">Task Role</span>
+<span class="arrow">→</span>
+<span class="node">S3 / DynamoDB / SQS</span></div>
+<h3>Networking &amp; Load Balancer</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Network Mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>awsvpc</td><td>Mỗi Task có ENI và Security Group riêng; bắt buộc với Fargate.</td></tr>
+<tr><td>bridge</td><td>Dùng mạng của EC2, hỗ trợ Dynamic Host Port Mapping.</td></tr>
+<tr><td>host</td><td>Container sử dụng trực tiếp mạng của EC2.</td></tr></tbody></table></div>
+<p>Với awsvpc, Load Balancer sử dụng Target Type là ip.</p>
+<pre class="flow-diagram"><code class="language-text">Client → ALB
+          ├── /users  → User Service
+          └── /orders → Order Service</code></pre>
+<p>ALB phù hợp HTTP/HTTPS Routing; NLB phù hợp TCP/UDP.</p>
+<h3>ECS Auto Scaling</h3>
+<p>ECS có hai lớp Scaling cần phân biệt:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Scaling</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Service Auto Scaling</td><td>Tăng/giảm số lượng Task (desiredCount).</td></tr>
+<tr><td>Cluster Auto Scaling</td><td>Tăng/giảm số lượng EC2 để có đủ chỗ chạy Task.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Traffic tăng</div>
+<div class="arrow">↓</div>
+<div class="node">Service Auto Scaling tăng số Task</div>
+<div class="arrow">↓</div>
+<div class="node">EC2 không đủ Capacity → Pending Tasks</div>
+<div class="arrow">↓</div>
+<div class="node">Capacity Provider + Managed Scaling</div>
+<div class="arrow">↓</div>
+<div class="node">ASG tăng số lượng EC2</div></div>
+<p>Service Auto Scaling hỗ trợ Target Tracking, Step Scaling và Scheduled Scaling với các Metric như CPU, Memory và ALBRequestCountPerTarget.</p>
+<p>Capacity Provider: Kết nối ECS với ASG để quản lý Compute Capacity.</p>
+<ul><li>targetCapacity = 100%: Tận dụng Capacity hiện có.</li>
+<li>targetCapacity &lt; 100%: Chừa Capacity dự phòng.</li></ul>
+<p>Với Fargate, AWS quản lý Compute bên dưới nên chỉ cần cấu hình Scaling ở lớp Task.</p>
+<h3>Task Placement Strategies</h3>
+<p>Áp dụng cho ECS on EC2:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Cách hoạt động</th></tr></thead><tbody><tr><td>spread</td><td>Rải Task qua nhiều AZ/Instance để tăng HA.</td></tr>
+<tr><td>binpack</td><td>Gom Task vào ít Instance nhất theo CPU/RAM để tối ưu chi phí.</td></tr>
+<tr><td>random</td><td>Chọn Instance phù hợp ngẫu nhiên.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Storage &amp; Scheduled Tasks
+ECS Tasks → EFS → Shared Persistent Files</code></pre>
+<div class="flow flow-h"><span class="node">EventBridge Scheduler</span>
+<span class="arrow">→</span>
+<span class="node">ECS RunTask</span>
+<span class="arrow">→</span>
+<span class="node">Scheduled Job</span></div>
+<p>EFS cung cấp Shared File Storage; S3 là Object Storage được truy cập qua API/SDK.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Fargate">
+<summary><span class="t-title">AWS Fargate</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Fargate là Serverless Compute dành cho Container, sử dụng với ECS hoặc EKS mà không cần quản lý EC2 bên dưới.</p>
+<div class="flow"><div class="node">ECS Task / EKS Pod</div>
+<div class="arrow">↓ Image + CPU/RAM</div>
+<div class="node">AWS Fargate</div>
+<div class="arrow">↓</div>
+<div class="node">AWS-managed Compute</div></div>
+<p>Fargate cung cấp Compute, không thay thế ECS hoặc EKS trong việc Orchestration.</p>
+<h3>Đặc điểm</h3>
+<ul><li>Chọn CPU/RAM theo các cấu hình được hỗ trợ.</li>
+<li>AWS quản lý Provisioning, Patching và Host.</li>
+<li>Vẫn cần cấu hình Network, IAM, Container Image và Scaling.</li>
+<li>ECS Fargate hỗ trợ EFS để lưu trữ File dùng chung.</li>
+<li>Không SSH vào Host, không hỗ trợ GPU hoặc tùy chỉnh Kernel.</li></ul>
+<h3>Fargate vs EC2</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Fargate</th><th scope="col">EC2</th></tr></thead><tbody><tr><td>Quản lý Server</td><td>AWS</td><td>Người dùng</td></tr>
+<tr><td>Tính phí</td><td>CPU/RAM cấp phát cho Task/Pod theo thời gian sử dụng</td><td>Thời gian chạy Instance</td></tr>
+<tr><td>Host Control</td><td>Hạn chế</td><td>Cao</td></tr>
+<tr><td>GPU</td><td>Không</td><td>Có</td></tr>
+<tr><td>Phù hợp</td><td>Giảm vận hành hạ tầng, tải biến động</td><td>Workload ổn định, tùy chỉnh sâu</td></tr></tbody></table></div>
+<p>Storage bổ sung, Load Balancer và Data Transfer có thể phát sinh chi phí riêng.</p>
+<h3>[Ngừng hỗ trợ] Fargate Linux Platform 1.3.0</h3>
+<p>Phiên bản 1.3.0 đã ngừng hỗ trợ từ 15/06/2026. Nên sử dụng Platform Version được hỗ trợ, chẳng hạn 1.4.0 hoặc LATEST.</p>
+<p>Đây là việc ngừng hỗ trợ phiên bản cũ, không phải ngừng dịch vụ AWS Fargate. </p>
+<p>Amazon Elastic Container Service</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon ECR">
+<summary><span class="t-title">Amazon ECR</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon ECR (Elastic Container Registry) là Managed Container Registry, dùng để lưu trữ và phân phối Docker/OCI Container Image.</p>
+<div class="flow"><div class="node">Source Code</div>
+<div class="arrow">↓ CI/CD Build</div>
+<div class="node">Container Image</div>
+<div class="arrow">↓ Push</div>
+<div class="node">Amazon ECR</div>
+<div class="arrow">↓ Pull</div>
+<div class="node">ECS / EKS → Container chạy</div></div>
+<p>ECR chỉ lưu Image, không trực tiếp chạy Container.</p>
+<h3>Các tính năng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Image Tag</td><td>Đánh dấu phiên bản Image, ví dụ v1.0.</td></tr>
+<tr><td>Tag Immutability</td><td>Ngăn ghi đè Image Tag đã tồn tại.</td></tr>
+<tr><td>Image Digest</td><td>Xác định chính xác Image bằng SHA-256.</td></tr>
+<tr><td>Image Scanning</td><td>Phát hiện lỗ hổng bảo mật trong Image.</td></tr>
+<tr><td>Lifecycle Policy</td><td>Tự động xóa Image cũ theo quy tắc.</td></tr>
+<tr><td>Replication</td><td>Sao chép Image sang Region hoặc Account khác.</td></tr>
+<tr><td>Repository Policy</td><td>Quản lý quyền truy cập Repository, hỗ trợ Cross-account.</td></tr></tbody></table></div>
+<p>Production nên sử dụng Immutable Tag hoặc Digest thay vì phụ thuộc vào latest.</p>
+<h3>ECR Basic Scanning vs Enhanced Scanning</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Basic Scanning</th><th scope="col">Enhanced Scanning</th></tr></thead><tbody><tr><td>Công cụ</td><td>ECR Native Scanning</td><td>Amazon Inspector</td></tr>
+<tr><td>OS Vulnerabilities</td><td>Có</td><td>Có</td></tr>
+<tr><td>Programming Language Dependencies</td><td>Không</td><td>Có</td></tr>
+<tr><td>Scan on Push</td><td>Có</td><td>Có</td></tr>
+<tr><td>Continuous Scanning</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<p>Enhanced Scanning có thể tự động phát hiện lỗ hổng mới sau khi Image đã được Push. </p>
+<p>Amazon ECR</p>
+<h3>[Ngừng hỗ trợ] Clair-based Image Scanning</h3>
+<p>Từ 02/02/2026, AWS đã hoàn tất việc thay thế Clair-based Scanning bằng AWS Native Basic Scanning.</p>
+<p>Basic Scanning và Enhanced Scanning vẫn được hỗ trợ. </p>
+<p>Amazon ECR</p>
+<h3>ECR Networking &amp; Security</h3>
+<p>Container trong Private Subnet có thể Pull Image mà không cần Internet thông qua:</p>
+<pre class="flow-diagram"><code class="language-text">EC2 / ECS / EKS
+├── ECR API Interface Endpoint
+├── ECR DKR Interface Endpoint
+└── S3 Gateway Endpoint (Image Layers)</code></pre>
+<h3>Amazon ECR</h3>
+<p>ECR hỗ trợ TLS, mã hóa At Rest và quyền IAM/Repository Policy. Có quyền Pull Image vẫn cần đường mạng phù hợp.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon EKS">
+<summary><span class="t-title">Amazon EKS</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon EKS (Elastic Kubernetes Service) là Managed Kubernetes Service, giúp chạy Kubernetes trên AWS mà không cần tự quản lý Control Plane.</p>
+<pre class="flow-diagram"><code class="language-text">EKS Control Plane (AWS-managed)
+├── API Server
+├── Scheduler
+└── etcd
+        ↓
+Compute
+├── EC2 Nodes
+└── Fargate
+        ↓
+Kubernetes Pods</code></pre>
+<h3>EKS Compute Options</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Managed Node Groups</td><td>AWS hỗ trợ quản lý vòng đời EC2 Nodes và ASG.</td></tr>
+<tr><td>Self-managed Nodes</td><td>Người dùng tự quản lý EC2 Nodes.</td></tr>
+<tr><td>Fargate Profiles</td><td>Chạy Pod mà không cần quản lý EC2 Nodes.</td></tr>
+<tr><td>EKS Auto Mode</td><td>Tự động quản lý Compute, Node Scaling, Networking và các thành phần hạ tầng Kubernetes được hỗ trợ.</td></tr></tbody></table></div>
+<p>Fargate Profile lựa chọn Pod chạy trên Fargate dựa vào Namespace và Label.</p>
+<h3>Kubernetes Resources</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Pod</td><td>Đơn vị chạy một hoặc nhiều Container.</td></tr>
+<tr><td>Deployment</td><td>Duy trì số lượng Pod Replica mong muốn.</td></tr>
+<tr><td>Service</td><td>Cung cấp địa chỉ mạng ổn định để truy cập Pod.</td></tr>
+<tr><td>Namespace</td><td>Phân nhóm tài nguyên Kubernetes.</td></tr>
+<tr><td>ConfigMap</td><td>Lưu cấu hình không nhạy cảm.</td></tr>
+<tr><td>Secret</td><td>Lưu Password, Token, API Key.</td></tr>
+<tr><td>Service Account</td><td>Danh tính của Pod khi tương tác với Kubernetes API.</td></tr>
+<tr><td>RBAC</td><td>Quản lý quyền truy cập tài nguyên Kubernetes.</td></tr>
+<tr><td>PVC</td><td>Yêu cầu cấp phát Persistent Storage.</td></tr></tbody></table></div>
+<p>Kubernetes Secret sử dụng Base64 không đồng nghĩa với mã hóa dữ liệu.</p>
+<h3>EKS Auto Scaling</h3>
+<p>EKS có hai lớp Scaling: Pod Scaling và Node Scaling.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Metrics Server</td><td>Thu thập CPU/RAM Metrics của Pod và Node.</td></tr>
+<tr><td>HPA (Horizontal Pod Autoscaler)</td><td>Tăng/giảm số lượng Pod.</td></tr>
+<tr><td>VPA (Vertical Pod Autoscaler)</td><td>Điều chỉnh CPU/RAM Requests của Pod.</td></tr>
+<tr><td>Cluster Autoscaler</td><td>Tăng/giảm EC2 Nodes thông qua ASG.</td></tr>
+<tr><td>Karpenter</td><td>Cấp phát EC2 phù hợp với yêu cầu của Pending Pods.</td></tr>
+<tr><td>EKS Auto Mode</td><td>AWS tự quản lý nhiều thành phần, bao gồm cơ chế Node Scaling dựa trên Karpenter.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Traffic tăng</div>
+<div class="arrow">↓</div>
+<div class="node">Metrics Server</div>
+<div class="arrow">↓</div>
+<div class="node">HPA tăng số lượng Pods</div>
+<div class="arrow">↓</div>
+<div class="node">Không đủ Node Capacity → Pending Pods</div>
+<div class="arrow">↓</div>
+<div class="node">Karpenter / Cluster Autoscaler</div>
+<div class="arrow">↓</div>
+<div class="node">Tạo thêm EC2 Nodes</div></div>
+<p>Metrics Server chỉ thu thập số liệu, không trực tiếp Scale Pod hoặc Node.</p>
+<h3>Cluster Autoscaler vs Karpenter</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Cluster Autoscaler</th><th scope="col">Karpenter</th></tr></thead><tbody><tr><td>Scaling</td><td>Điều chỉnh ASG/Node Group</td><td>Cấp phát EC2 trực tiếp</td></tr>
+<tr><td>Instance Type</td><td>Theo cấu hình Node Group</td><td>Linh hoạt theo yêu cầu Pod</td></tr>
+<tr><td>Mục đích</td><td>Quản lý Capacity theo nhóm Node</td><td>Tối ưu Capacity, chi phí và khả năng cấp phát</td></tr></tbody></table></div>
+<p>EKS Auto Mode tích hợp cơ chế cấp phát Node dựa trên Karpenter và giảm công vận hành. </p>
+<p>Amazon EKS</p>
+<h3>IAM &amp; Kubernetes RBAC</h3>
+<p>Hai lớp quyền cần phân biệt:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>AWS IAM</td><td>Quyền truy cập AWS Resources và AWS API.</td></tr>
+<tr><td>Kubernetes RBAC</td><td>Quyền xem, tạo, sửa, xóa Kubernetes Resources.</td></tr>
+<tr><td>EKS Access Entries</td><td>Liên kết IAM Principal với quyền truy cập Kubernetes Cluster.</td></tr></tbody></table></div>
+<p>IAM Permission không tự động cấp quyền thao tác bên trong Kubernetes Cluster.</p>
+<h3>[Deprecated – Không khuyến nghị] aws-auth ConfigMap</h3>
+<p>AWS đã đánh dấu aws-auth ConfigMap là Deprecated và khuyến nghị sử dụng EKS Access Entries để quản lý quyền truy cập Cluster.</p>
+<p>Deprecated không đồng nghĩa với đã ngừng hỗ trợ hoàn toàn. </p>
+<p>Amazon EKS+1</p>
+<h3>IRSA vs EKS Pod Identity</h3>
+<p>Cả hai đều cho phép Pod sử dụng IAM Role để truy cập AWS Resource mà không cần Access Key dài hạn.</p>
+<pre class="flow-diagram"><code class="language-text">IRSA (IAM Roles for Service Accounts)
+Pod → Kubernetes Service Account
+                ↓ OIDC Token
+AWS STS → AssumeRoleWithWebIdentity
+                ↓
+Temporary Credentials
+                ↓
+S3 / DynamoDB</code></pre>
+<pre class="flow-diagram"><code class="language-text">EKS Pod Identity
+Pod → Kubernetes Service Account
+                ↓
+Pod Identity Agent
+                ↓
+EKS Auth API → Pod Identity Association
+                ↓ STS AssumeRole
+Temporary Credentials
+                ↓
+S3 / DynamoDB</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">IRSA</th><th scope="col">EKS Pod Identity</th></tr></thead><tbody><tr><td>Liên kết IAM Role</td><td>Service Account Annotation</td><td>Pod Identity Association</td></tr>
+<tr><td>IAM OIDC Provider</td><td>Cần</td><td>Không cần</td></tr>
+<tr><td>Xác thực</td><td>OIDC + STS</td><td>Agent + EKS Auth</td></tr>
+<tr><td>STS API</td><td>AssumeRoleWithWebIdentity</td><td>AssumeRole</td></tr>
+<tr><td>EC2 Linux Pods</td><td>Có</td><td>Có</td></tr>
+<tr><td>Fargate Pods</td><td>Có</td><td>Không</td></tr></tbody></table></div>
+<p>EKS Auto Mode đã tích hợp Pod Identity Agent. EKS Pod Identity không hỗ trợ Fargate Pods, nên sử dụng IRSA trong trường hợp này. </p>
+<p>Amazon EKS+1</p>
+<pre class="flow-diagram"><code class="language-text">EKS Storage
+Pod → PVC → StorageClass → CSI Driver → AWS Storage</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Storage</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>EBS</td><td>Block Storage cho Pod trên EC2, cùng AZ.</td></tr>
+<tr><td>EFS</td><td>Shared File Storage cho nhiều Pod, hỗ trợ Multi-AZ.</td></tr>
+<tr><td>FSx</td><td>HPC hoặc filesystem chuyên biệt.</td></tr></tbody></table></div>
+<p>EKS Fargate không hỗ trợ EBS Volume và DaemonSet. Có thể sử dụng EFS cho Persistent Shared Storage.</p>
+<h3>EKS Networking &amp; Endpoints</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Endpoint</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>EKS Interface VPC Endpoint</td><td>Gọi AWS EKS Management API, ví dụ DescribeCluster.</td></tr>
+<tr><td>Kubernetes Private API Endpoint</td><td>Worker Nodes và kubectl kết nối riêng tới Control Plane.</td></tr>
+<tr><td>Kubernetes Public API Endpoint</td><td>Truy cập Kubernetes API qua Public Endpoint.</td></tr>
+<tr><td>ECR Interface + S3 Gateway Endpoint</td><td>Pull Container Image mà không cần Internet trong cấu hình phù hợp.</td></tr></tbody></table></div>
+<h3>ECS vs EKS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">ECS</th><th scope="col">EKS</th></tr></thead><tbody><tr><td>Orchestration</td><td>AWS-native</td><td>Kubernetes</td></tr>
+<tr><td>Đơn vị chạy</td><td>Task</td><td>Pod</td></tr>
+<tr><td>Duy trì Replica</td><td>ECS Service</td><td>Deployment</td></tr>
+<tr><td>Application IAM Role</td><td>Task Role</td><td>IRSA / Pod Identity</td></tr>
+<tr><td>Độ phức tạp</td><td>Thấp hơn</td><td>Cao hơn</td></tr>
+<tr><td>Ecosystem</td><td>AWS</td><td>Helm, Operators, Kubernetes</td></tr>
+<tr><td>Portability</td><td>Hạn chế hơn</td><td>Cao</td></tr>
+<tr><td>Compute</td><td>EC2 / Fargate / Managed Instances</td><td>EC2 / Fargate / Auto Mode</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ecsfargateecreks" class="exam-tips"><h3 id="exam-tips-ecsfargateecreks">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>ECS</td><td>Quản lý và điều phối Container theo mô hình AWS-native.</td></tr>
+<tr><td>EKS</td><td>Managed Kubernetes.</td></tr>
+<tr><td>Fargate</td><td>Serverless Compute cho Container.</td></tr>
+<tr><td>ECR</td><td>Lưu trữ Container Image.</td></tr>
+<tr><td>Task Definition</td><td>Mẫu cấu hình Task.</td></tr>
+<tr><td>ECS Service</td><td>Duy trì số lượng Task.</td></tr>
+<tr><td>Task Execution Role</td><td>Quyền để ECS khởi tạo Task.</td></tr>
+<tr><td>Task Role</td><td>Quyền AWS của Application trong Container.</td></tr>
+<tr><td>Capacity Provider</td><td>Quản lý Compute Capacity cho ECS.</td></tr>
+<tr><td>HPA / VPA</td><td>Scale số lượng Pod / CPU và RAM của Pod.</td></tr>
+<tr><td>Karpenter</td><td>Tự động cấp phát EC2 Nodes.</td></tr>
+<tr><td>IRSA / Pod Identity</td><td>Cấp IAM Role riêng cho Kubernetes Pod.</td></tr>
+<tr><td>EKS Auto Mode</td><td>Tự động hóa vận hành hạ tầng Kubernetes.</td></tr></tbody></table></div>
+</div></aside>

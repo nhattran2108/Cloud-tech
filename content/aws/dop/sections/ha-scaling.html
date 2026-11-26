@@ -1,0 +1,116 @@
+<details class="topic" data-track="Auto Scaling group: health check, scaling &amp; process">
+<summary><span class="t-title">Auto Scaling group: health check, scaling &amp; process</span></summary>
+<div class="body">
+<h3>Health check</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Phát hiện</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>EC2 (mặc định)</td><td>Instance không running, status check fail</td><td>Không biết ứng dụng chết</td></tr>
+<tr><td>ELB</td><td>Target unhealthy theo health check của target group</td><td>Phải bật thêm trên ASG; phát hiện lỗi ứng dụng</td></tr>
+<tr><td>VPC Lattice</td><td>Unhealthy theo Lattice target group</td><td>Khi dùng Lattice</td></tr>
+<tr><td>EBS</td><td>Volume không truy cập được</td><td>Tùy chọn</td></tr>
+<tr><td>Custom</td><td><code>SetInstanceHealth</code> từ script/agent</td><td>Logic riêng</td></tr></tbody></table></div>
+<ul><li><strong>Health check grace period</strong>: thời gian sau khi InService chưa bị đánh giá; quá ngắn → instance bị thay liên tục khi app khởi động chậm.</li>
+<li><strong>Default instance warmup</strong>: thời gian instance mới chưa đóng góp metric cho scaling/instance refresh.</li>
+<li>Instance unhealthy bị terminate và thay thế (trừ khi suspend ReplaceUnhealthy hoặc đặt Standby).</li></ul>
+<h3>Scaling policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Target tracking</td><td>Giữ metric quanh giá trị (CPU 50%, ALBRequestCountPerTarget) — lựa chọn mặc định</td></tr>
+<tr><td>Step scaling</td><td>Phản ứng theo mức vượt ngưỡng khác nhau của CloudWatch alarm</td></tr>
+<tr><td>Simple scaling</td><td>Cũ, có cooldown; ít dùng</td></tr>
+<tr><td>Scheduled</td><td>Tải biết trước theo giờ</td></tr>
+<tr><td>Predictive</td><td>Tải có chu kỳ; dự báo bằng ML và scale trước</td></tr>
+<tr><td>Queue-based (custom metric backlog per instance)</td><td>Worker xử lý SQS</td></tr></tbody></table></div>
+<h3>Process &amp; trạng thái đặc biệt</h3>
+<ul><li><strong>Suspend process</strong>: Launch, Terminate, HealthCheck, ReplaceUnhealthy, AZRebalance, AlarmNotification, ScheduledActions, AddToLoadBalancer, InstanceRefresh. Dùng khi debug hoặc deploy (ví dụ suspend AZRebalance, ReplaceUnhealthy).</li>
+<li><strong>Standby</strong>: tạm rút instance khỏi phục vụ để sửa/kiểm tra, vẫn thuộc ASG.</li>
+<li><strong>Scale-in protection</strong>: instance đang xử lý job dài không bị chọn khi scale-in.</li>
+<li><strong>Termination policy</strong>: Default (cân bằng AZ trước), OldestLaunchTemplate, OldestInstance, ClosestToNextInstanceHour, custom Lambda.</li>
+<li><strong>Mixed instances policy</strong> + Spot; <strong>capacity rebalancing</strong> thay Spot sắp bị thu hồi.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Lifecycle hook, warm pool &amp; instance refresh">
+<summary><span class="t-title">Lifecycle hook, warm pool &amp; instance refresh</span></summary>
+<div class="body">
+<h3>Lifecycle hook</h3>
+<div class="flow"><div class="node">Scale-out: Pending</div>
+<div class="arrow">↓</div>
+<div class="node">Pending:Wait (hook launch) → cài đặt, đăng ký, kéo cấu hình</div>
+<div class="arrow">↓</div>
+<div class="node">CompleteLifecycleAction CONTINUE → Pending:Proceed → InService</div></div>
+<div class="flow"><div class="node">Scale-in: Terminating</div>
+<div class="arrow">↓</div>
+<div class="node">Terminating:Wait (hook terminate) → đẩy log, drain job, gỡ đăng ký</div>
+<div class="arrow">↓</div>
+<div class="node">Terminating:Proceed → Terminated</div></div>
+<ul><li>Heartbeat timeout: 30–7200 giây, mặc định 3600 giây. Kéo dài bằng <code>RecordLifecycleActionHeartbeat</code>; tổng thời gian chờ tối đa 48 giờ hoặc 100 lần heartbeat timeout (lấy giá trị nhỏ hơn).</li>
+<li>Hết timeout → default result: CONTINUE hoặc ABANDON (launch hook ABANDON → instance bị terminate).</li>
+<li>Thông báo hook: EventBridge (khuyến nghị), SNS, SQS. Hành động: Lambda, SSM Automation/Run Command, hoặc script trong user data tự gọi <code>complete-lifecycle-action</code>.</li>
+<li>Ví dụ terminate hook: Run Command copy log ứng dụng lên S3 trước khi instance biến mất.</li></ul>
+<h3>Warm pool</h3>
+<p>Giữ sẵn instance đã khởi tạo ở trạng thái Stopped, Running hoặc Hibernated để scale-out nhanh với ứng dụng khởi động lâu. Lifecycle hook chạy cả khi instance vào warm pool (khởi tạo) và khi chuyển ra phục vụ. Instance Stopped chỉ tốn EBS.</p>
+<h3>Instance refresh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thiết lập</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Minimum / maximum healthy percentage</td><td>Kiểm soát tốc độ thay và capacity (max &gt; 100% = launch trước, terminate sau)</td></tr>
+<tr><td>Instance warmup</td><td>Chờ instance mới sẵn sàng trước khi thay tiếp</td></tr>
+<tr><td>Checkpoints</td><td>Dừng tại các mốc % để kiểm chứng</td></tr>
+<tr><td>Skip matching</td><td>Bỏ qua instance đã đúng cấu hình mong muốn</td></tr>
+<tr><td>Bake time</td><td>Chờ sau khi thay xong trước khi coi là hoàn tất</td></tr>
+<tr><td>Auto rollback + CloudWatch alarms</td><td>Alarm vào ALARM hoặc refresh lỗi → quay về cấu hình cũ (không hỗ trợ khi launch template dùng $Latest/$Default)</td></tr></tbody></table></div>
+<p>Luồng golden AMI: Image Builder tạo AMI → cập nhật launch template version → StartInstanceRefresh (hoặc CloudFormation UpdatePolicy, xem phần Chiến lược triển khai).</p>
+</div>
+</details>
+<details class="topic" data-track="Elastic Load Balancing cho HA">
+<summary><span class="t-title">Elastic Load Balancing cho HA</span></summary>
+<div class="body">
+<h3>Chọn load balancer</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Lớp</th><th scope="col">Điểm nổi bật</th></tr></thead><tbody><tr><td>ALB</td><td>L7 HTTP/HTTPS/gRPC</td><td>Rule theo path/host/header, weighted target group (canary), Lambda target, auth OIDC/Cognito</td></tr>
+<tr><td>NLB</td><td>L4 TCP/UDP/TLS</td><td>Hiệu năng cao, IP tĩnh/Elastic IP mỗi AZ, giữ IP nguồn, PrivateLink</td></tr>
+<tr><td>GWLB</td><td>L3 (GENEVE)</td><td>Chèn appliance bảo mật bên thứ ba</td></tr></tbody></table></div>
+<h3>Thiết lập ảnh hưởng tới deploy và HA</h3>
+<ul><li><strong>Health check</strong>: path, interval, healthy/unhealthy threshold, matcher (200-399). Endpoint health nên kiểm tra dependency quan trọng nhưng tránh làm cả fleet unhealthy khi một dependency phụ lỗi.</li>
+<li><strong>Deregistration delay</strong> (connection draining): chờ request đang xử lý hoàn tất trước khi gỡ target (mặc định 300 giây). Quá dài làm deploy chậm.</li>
+<li><strong>Slow start</strong> (ALB): tăng dần traffic cho target mới.</li>
+<li><strong>Cross-zone load balancing</strong>: ALB luôn bật mặc định; NLB/GWLB mặc định tắt (có phí data transfer giữa AZ khi bật).</li>
+<li><strong>Weighted target group</strong> trên listener rule: chia % traffic giữa blue/green.</li>
+<li>Zonal shift (ARC) cho ALB/NLB: tạm rút traffic khỏi một AZ bị suy giảm.</li></ul>
+<h3>Chỉ số quan trọng</h3>
+<p><code>HealthyHostCount</code>, <code>UnHealthyHostCount</code>, <code>HTTPCode_Target_5XX_Count</code>, <code>HTTPCode_ELB_5XX_Count</code>, <code>TargetResponseTime</code>, <code>RejectedConnectionCount</code>, <code>SurgeQueueLength</code> (CLB). 502/504 từ ELB thường do target đóng kết nối, timeout hoặc không có target healthy.</p>
+</div>
+</details>
+<details class="topic" data-track="HA cho dữ liệu &amp; container">
+<summary><span class="t-title">HA cho dữ liệu &amp; container</span></summary>
+<div class="body">
+<h3>Database và cache</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Cơ chế HA trong Region</th><th scope="col">Failover</th></tr></thead><tbody><tr><td>RDS Multi-AZ (instance)</td><td>Standby đồng bộ ở AZ khác, không đọc được</td><td>Tự động, DNS endpoint giữ nguyên, thường 1–2 phút</td></tr>
+<tr><td>RDS Multi-AZ DB cluster</td><td>1 writer + 2 reader đọc được ở 3 AZ</td><td>Nhanh hơn instance Multi-AZ</td></tr>
+<tr><td>Aurora</td><td>Storage 6 bản sao trên 3 AZ; tối đa 15 replica</td><td>Promote replica theo failover priority tier</td></tr>
+<tr><td>DynamoDB</td><td>Mặc định đa AZ</td><td>Không cần cấu hình</td></tr>
+<tr><td>ElastiCache (Redis OSS/Valkey)</td><td>Replica + Multi-AZ auto failover</td><td>Promote replica</td></tr>
+<tr><td>EFS</td><td>Regional, mount target mỗi AZ</td><td>Tự động</td></tr></tbody></table></div>
+<p>Read replica dùng để scale đọc; Multi-AZ dùng cho HA. Ứng dụng cần retry với backoff và dùng endpoint DNS, không hard-code IP.</p>
+<h3>ECS/EKS</h3>
+<ul><li>ECS service: task trải đều AZ (placement strategy spread theo AZ; Fargate tự trải theo subnet), service auto scaling (target tracking theo CPU, memory, ALB request count).</li>
+<li>Capacity provider: ASG capacity provider với managed scaling + managed termination protection; Fargate/Fargate Spot.</li>
+<li>Health check: ALB health check + container health check trong task definition; <code>healthCheckGracePeriodSeconds</code> cho service.</li>
+<li>EKS: Pod Disruption Budget, topology spread, Cluster Autoscaler/Karpenter, managed node group trải nhiều AZ.</li></ul>
+<h3>Route 53 trong Region</h3>
+<p>Health check (endpoint, calculated, theo CloudWatch alarm) + routing failover/weighted/latency; với ALB dùng alias record và <em>Evaluate target health</em>. Chi tiết đa Region xem phần Multi-Region &amp; DR.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Ứng dụng trả 500 nhưng ASG không thay instance</td><td>Bật ELB health check cho ASG</td><td>EC2 health check chỉ thấy instance running</td></tr>
+<tr><td>Instance mới bị terminate liên tục ngay sau khi launch vì app khởi động 5 phút</td><td>Tăng health check grace period (và warmup)</td><td>Tăng ngưỡng health check ELB không giải quyết gốc</td></tr>
+<tr><td>Phải lưu log ứng dụng lên S3 trước khi instance bị scale-in</td><td>Lifecycle hook terminate + EventBridge → SSM Run Command/Lambda → CompleteLifecycleAction</td><td>User data không chạy khi terminate; CloudWatch agent có thể chưa đẩy hết log</td></tr>
+<tr><td>Ứng dụng khởi động 10 phút, cần scale-out nhanh khi spike</td><td>Warm pool (Stopped hoặc Hibernated)</td><td>Tăng min capacity tốn chi phí hơn</td></tr>
+<tr><td>Thay toàn bộ instance sang AMI mới, dừng ở 20% để kiểm tra, tự quay lại nếu alarm</td><td>Instance refresh với checkpoint + auto rollback + alarm</td><td>Terminate thủ công từng instance không có rollback</td></tr>
+<tr><td>Đang debug instance lỗi mà ASG cứ thay thế nó</td><td>Đặt instance vào Standby hoặc suspend ReplaceUnhealthy/HealthCheck</td><td>Xóa khỏi ASG làm mất cấu hình scaling</td></tr>
+<tr><td>Worker xử lý job dài bị terminate khi scale-in</td><td>Scale-in protection (instance protection) trong khi xử lý job</td><td>Tăng cooldown không ngăn chọn instance</td></tr>
+<tr><td>Một AZ suy giảm, cần rút traffic nhanh khỏi AZ đó</td><td>ARC zonal shift (hoặc zonal autoshift)</td><td>Sửa ASG/subnet thủ công chậm và rủi ro</td></tr>
+<tr><td>Cần scale theo độ dài hàng đợi SQS</td><td>Target tracking theo custom metric backlog per instance</td><td>Scale theo CPU không phản ánh backlog</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ha-scaling" class="exam-tips"><h3 id="exam-tips-ha-scaling">Tóm tắt</h3><div class="body">
+<ul><li>ASG + ELB health check + grace period đúng; target tracking là policy mặc định; predictive cho tải có chu kỳ.</li>
+<li>Lifecycle hook: Pending:Wait / Terminating:Wait, timeout mặc định 1 giờ, CompleteLifecycleAction; warm pool cho app khởi động chậm.</li>
+<li>Instance refresh: checkpoint, skip matching, bake time, auto rollback theo alarm.</li>
+<li>ELB: deregistration delay, slow start, weighted target group, cross-zone; zonal shift khi AZ suy giảm.</li>
+<li>Multi-AZ cho HA, read replica cho scale đọc.</li></ul>
+</div></aside>

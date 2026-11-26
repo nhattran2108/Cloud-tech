@@ -1,0 +1,90 @@
+<details class="topic" data-track="Mô hình trách nhiệm chung &amp; khung tuân thủ">
+<summary><span class="t-title">Mô hình trách nhiệm chung &amp; khung tuân thủ</span></summary>
+<div class="body">
+<ul><li>Google chịu trách nhiệm bảo mật <em>của</em> cloud (hạ tầng vật lý, phần cứng, mạng backbone, dịch vụ managed); khách hàng chịu trách nhiệm bảo mật <em>trong</em> cloud (IAM, cấu hình, dữ liệu, ứng dụng). Mức chia phụ thuộc mô hình: IaaS khách làm nhiều hơn, SaaS/serverless Google làm nhiều hơn.</li>
+<li>Chứng nhận của Google (SOC 1/2/3, ISO 27001/27017/27018, PCI DSS, HIPAA support, FedRAMP...) chứng minh phần hạ tầng; khách hàng vẫn phải chứng minh phần của mình khi audit.</li>
+<li>Báo cáo chứng nhận (ví dụ SOC 2) tải từ <strong>Compliance Reports Manager</strong> để đưa vào hồ sơ audit của mình.</li></ul>
+<h3>Quy định thường gặp trong đề</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Quy định / chuẩn</th><th scope="col">Phạm vi</th><th scope="col">Hàm ý kiến trúc trên Google Cloud</th></tr></thead><tbody><tr><td>HIPAA (Mỹ, dữ liệu sức khỏe)</td><td>PHI</td><td>Ký Business Associate Agreement (BAA) với Google; chỉ xử lý PHI trên dịch vụ thuộc danh sách covered; mã hóa, kiểm soát truy cập, Data Access audit log; Cloud Healthcare API cho FHIR/HL7v2/DICOM</td></tr>
+<tr><td>PCI DSS</td><td>Dữ liệu chủ thẻ</td><td>Thu hẹp phạm vi (CDE) vào project/VPC riêng; tokenization; WAF (Cloud Armor); log và giám sát; quét lỗ hổng định kỳ</td></tr>
+<tr><td>GDPR (EU)</td><td>Dữ liệu cá nhân người ở EU</td><td>Cơ sở pháp lý xử lý, quyền xóa/truy xuất dữ liệu, data minimization, residency theo yêu cầu hợp đồng; pseudonymization bằng SDP</td></tr>
+<tr><td>COPPA (Mỹ, trẻ em dưới 13 tuổi)</td><td>Dữ liệu trẻ em</td><td>Thu thập tối thiểu, consent của phụ huynh, kiểm soát chia sẻ và retention</td></tr>
+<tr><td>SOC 2</td><td>Kiểm soát nội bộ (security, availability, confidentiality...)</td><td>Chứng minh qua log, IaC, change management, access review</td></tr>
+<tr><td>Data sovereignty</td><td>Dữ liệu và quyền kiểm soát trong một quốc gia/khu vực</td><td>Resource location, Assured Workloads, EKM, Access Transparency/Approval, Google Distributed Cloud air-gapped khi yêu cầu cực cao</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Data residency, chủ quyền &amp; kiểm soát truy cập của Google">
+<summary><span class="t-title">Data residency, chủ quyền &amp; kiểm soát truy cập của Google</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Org policy <code>gcp.resourceLocations</code></td><td>Chỉ cho tạo resource ở location được phép (value group như <code>in:eu-locations</code>)</td></tr>
+<tr><td>Assured Workloads</td><td>Tạo folder với gói kiểm soát theo chế độ tuân thủ (ví dụ EU data boundary, FedRAMP, IL4, CJIS): tự áp location, giới hạn dịch vụ, nhân sự hỗ trợ theo yêu cầu, giám sát vi phạm</td></tr>
+<tr><td>Access Transparency</td><td>Log gần thời gian thực khi nhân viên Google truy cập nội dung của khách hàng, kèm lý do</td></tr>
+<tr><td>Access Approval</td><td>Yêu cầu khách hàng phê duyệt trước khi nhân viên Google truy cập (cho các trường hợp được hỗ trợ)</td></tr>
+<tr><td>Key Access Justifications + Cloud EKM</td><td>Mỗi lần dùng key bên ngoài kèm lý do; khách hàng có thể từ chối</td></tr>
+<tr><td>CMEK với key cùng location</td><td>Key và dữ liệu cùng vùng pháp lý</td></tr></tbody></table></div>
+<h3>Lưu ý residency</h3>
+<ul><li>Một số dịch vụ global (hoặc metadata) có thể xử lý ngoài region: kiểm tra trang location của từng dịch vụ; Assured Workloads giới hạn vào dịch vụ đáp ứng.</li>
+<li>BigQuery dataset, Cloud Storage bucket, Spanner instance chọn location khi tạo và không đổi được → thiết kế đúng ngay từ đầu.</li>
+<li>Log cũng là dữ liệu: đặt log bucket ở region phù hợp, cấu hình default location cho log bucket ở cấp org.</li>
+<li>Gen AI: chọn endpoint region/multi-region phù hợp cho model khi cần dữ liệu xử lý trong vùng (endpoint global có thể xử lý ở bất kỳ đâu).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Audit logging &amp; lưu giữ log">
+<summary><span class="t-title">Audit logging &amp; lưu giữ log</span></summary>
+<div class="body">
+<h3>Cloud Audit Logs</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ghi gì</th><th scope="col">Mặc định</th></tr></thead><tbody><tr><td>Admin Activity</td><td>Thay đổi cấu hình/metadata (tạo VM, đổi IAM)</td><td>Luôn bật, không tắt được, không tính phí</td></tr>
+<tr><td>System Event</td><td>Hành động hệ thống của Google (live migration...)</td><td>Luôn bật, không tính phí</td></tr>
+<tr><td>Data Access</td><td>Đọc cấu hình/dữ liệu, ghi dữ liệu người dùng</td><td>Tắt mặc định (trừ BigQuery); bật theo dịch vụ/project; tính phí theo dung lượng</td></tr>
+<tr><td>Policy Denied</td><td>Request bị chặn do vi phạm policy (ví dụ VPC SC)</td><td>Bật, có thể loại trừ</td></tr></tbody></table></div>
+<h3>Log bucket &amp; sink</h3>
+<ul><li><code>_Required</code>: chứa Admin Activity, System Event; giữ 400 ngày, không sửa được. <code>_Default</code>: log còn lại, mặc định 30 ngày, chỉnh được retention.</li>
+<li><strong>Aggregated sink</strong> ở org/folder gom log mọi project về project log tập trung: log bucket (có Log Analytics, truy vấn SQL), BigQuery (phân tích dài hạn), Cloud Storage (lưu trữ rẻ, retention policy + Bucket Lock), Pub/Sub (đẩy sang SIEM như Google Security Operations hoặc bên thứ ba).</li>
+<li><strong>Locked log bucket</strong> (retention lock): không ai xóa log trước hạn → bằng chứng audit chống giả mạo.</li>
+<li>Exclusion filter để giảm chi phí log ồn ào; nhưng không loại trừ log cần cho audit.</li>
+<li>Quyền đọc log tách khỏi quyền quản trị workload (separation of duties).</li></ul>
+<pre class="flow-diagram"><code class="language-text">Org aggregated sink (include children, filter: audit logs)
+   ├──→ Log bucket ở project security-logs (region EU, retention 1 năm, locked) → Log Analytics
+   ├──→ Cloud Storage bucket Archive + Bucket Lock (giữ 7 năm cho quy định)
+   └──→ Pub/Sub ──→ SIEM
+Data Access log bật cho dịch vụ chứa PHI/PCI</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Mẫu kiến trúc tuân thủ">
+<summary><span class="t-title">Mẫu kiến trúc tuân thủ</span></summary>
+<div class="body">
+<h3>Workload dữ liệu sức khỏe (HIPAA)</h3>
+<ol><li>Ký BAA; folder riêng cho workload PHI, org policy giới hạn dịch vụ và location.</li>
+<li>Project PHI trong VPC Service Controls perimeter; CMEK cho storage/database; Private Service Connect, không IP public.</li>
+<li>Data Access audit log bật; aggregated sink về log bucket locked do team bảo mật quản.</li>
+<li>Phân tích: de-identify bằng Sensitive Data Protection hoặc Cloud Healthcare API de-identification trước khi đưa sang BigQuery phân tích.</li>
+<li>SCC Premium phát hiện cấu hình sai; Access Transparency để thấy truy cập của Google.</li></ol>
+<h3>Thanh toán thẻ (PCI DSS)</h3>
+<ul><li>Giảm phạm vi: dùng cổng thanh toán/tokenization, hệ thống chính chỉ giữ token.</li>
+<li>CDE ở project + VPC riêng, firewall chặt, Cloud Armor WAF phía trước, Cloud NGFW Enterprise (IPS).</li>
+<li>Logging tập trung, giám sát file integrity/lỗ hổng, review truy cập định kỳ.</li></ul>
+<h3>Ứng dụng có người dùng trẻ em</h3>
+<ul><li>Thu thập tối thiểu, consent phụ huynh, retention ngắn (lifecycle xóa tự động), không đưa dữ liệu trẻ em vào training model khi không có cơ sở.</li></ul>
+<p><strong>So với AWS</strong>: Assured Workloads gần với GovCloud/European Sovereign Cloud về mục tiêu nhưng chạy dưới dạng folder có kiểm soát trong region thường; Access Transparency không có tương đương trực tiếp; Compliance Reports Manager ≈ AWS Artifact.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Auditor yêu cầu log mọi lần đọc bảng chứa PHI</td><td>Bật Data Access audit log cho dịch vụ liên quan</td><td>Mặc định tắt (trừ BigQuery). Bẫy: cho rằng Admin Activity đã đủ.</td></tr>
+<tr><td>Log audit phải giữ 7 năm, không ai sửa/xóa được</td><td>Aggregated sink → Cloud Storage với retention policy + Bucket Lock (hoặc log bucket locked)</td><td>Bất biến. Bẫy: tăng retention của <code>_Default</code> (vẫn có thể bị đổi).</td></tr>
+<tr><td>Cần thấy khi nào nhân viên Google truy cập dữ liệu của mình</td><td>Access Transparency</td><td>Log truy cập của Google. Bẫy: Cloud Audit Logs (ghi hành động của principal trong tổ chức).</td></tr>
+<tr><td>Nhân viên Google chỉ được truy cập khi khách hàng phê duyệt</td><td>Access Approval</td><td>Phê duyệt trước. Bẫy: Access Transparency (chỉ ghi log sau).</td></tr>
+<tr><td>Workload chính phủ/EU cần gói kiểm soát tuân thủ tự động (location, nhân sự hỗ trợ)</td><td>Assured Workloads</td><td>Áp gói kiểm soát theo chế độ. Bẫy: tự cấu hình org policy rời rạc.</td></tr>
+<tr><td>Khách hàng hỏi bằng chứng Google đạt SOC 2</td><td>Tải báo cáo từ Compliance Reports Manager</td><td>Chứng nhận phía Google. Bẫy: tự thuê audit hạ tầng Google.</td></tr>
+<tr><td>Ứng dụng xử lý PHI trên Google Cloud lần đầu</td><td>Ký BAA, chỉ dùng dịch vụ covered, cấu hình kiểm soát phía khách hàng</td><td>Trách nhiệm chung. Bẫy: nghĩ rằng Google Cloud "tuân thủ HIPAA" là đủ.</td></tr>
+<tr><td>Gom log của 300 project về một chỗ cho SOC</td><td>Aggregated sink ở organization</td><td>Tự áp project mới. Bẫy: tạo sink trong từng project.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compliance-audit" class="exam-tips"><h3 id="exam-tips-compliance-audit">Tóm tắt</h3><div class="body">
+<ul><li>Trách nhiệm chung: Google chứng nhận hạ tầng, khách hàng cấu hình và chứng minh phần của mình.</li>
+<li>HIPAA: BAA + dịch vụ covered; PCI: thu hẹp CDE, tokenization; GDPR/COPPA: minimization, consent, quyền xóa; SOC 2: Compliance Reports Manager.</li>
+<li>Residency/chủ quyền: <code>gcp.resourceLocations</code>, Assured Workloads, EKM + Key Access Justifications, Access Transparency (log) / Access Approval (phê duyệt).</li>
+<li>Audit Logs: Admin Activity và System Event luôn bật; Data Access tắt mặc định (trừ BigQuery); <code>_Required</code> 400 ngày, <code>_Default</code> 30 ngày.</li>
+<li>Aggregated sink ở org → log bucket locked / BigQuery / Cloud Storage + Bucket Lock / Pub/Sub → SIEM.</li></ul>
+</div></aside>

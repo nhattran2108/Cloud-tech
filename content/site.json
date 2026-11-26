@@ -1,0 +1,28 @@
+{
+  "title": "Sổ tay chứng chỉ Cloud",
+  "heading": "Sổ tay ôn thi chứng chỉ Cloud",
+  "intro": "Ghi chú, bảng so sánh và sơ đồ kiến trúc theo từng chứng chỉ. Chọn chứng chỉ để bắt đầu.",
+  "providers": [
+    {
+      "id": "aws",
+      "name": "Amazon Web Services",
+      "short": "AWS",
+      "color": "#FF9900",
+      "certs": ["saa", "sap", "dop", "scs", "ans"]
+    },
+    {
+      "id": "gcp",
+      "name": "Google Cloud",
+      "short": "GCP",
+      "color": "#4285F4",
+      "certs": ["ace", "pca", "pcdoe", "pcse", "pcne"]
+    },
+    {
+      "id": "azure",
+      "name": "Microsoft Azure",
+      "short": "Azure",
+      "color": "#0078D4",
+      "certs": ["az104", "az305", "az400", "sc500", "az700"]
+    }
+  ]
+}

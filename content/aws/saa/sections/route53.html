@@ -1,0 +1,177 @@
+<details class="topic" data-track="DNS &amp; Amazon Route 53 fundamentals">
+<summary><span class="t-title">DNS &amp; Amazon Route 53 fundamentals</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Route 53 là Managed DNS Service, giúp phân giải tên miền, đăng ký Domain và lựa chọn Endpoint dựa trên Routing Policy.</p>
+<pre class="flow-diagram"><code class="language-text">Client → DNS Resolver → Root DNS → TLD DNS
+                                        ↓
+                              Route 53 (Authoritative DNS)
+                                        ↓
+                                   Trả về IP
+                                        ↓
+Client ───────────────────────→ Application</code></pre>
+<p>Route 53 chỉ trả lời DNS Query, không trực tiếp nhận và phân phối Request như Load Balancer.</p>
+<h3>TTL (Time to Live)</h3>
+<p>Thời gian DNS Resolver được phép lưu kết quả phân giải trong Cache.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">TTL</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>TTL cao</td><td>Ít DNS Query, thay đổi DNS được cập nhật chậm hơn.</td></tr>
+<tr><td>TTL thấp</td><td>Nhiều DNS Query, thay đổi DNS được cập nhật nhanh hơn.</td></tr></tbody></table></div>
+<p>Thay đổi DNS không làm ngắt các kết nối đang mở.</p>
+<h3>Hosted Zone</h3>
+<p>Hosted Zone là nơi quản lý các DNS Record của một Domain.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Public Hosted Zone</td><td>Phân giải tên miền trên Internet.</td></tr>
+<tr><td>Private Hosted Zone</td><td>Phân giải tên miền nội bộ trong các VPC được Associate hoặc mạng Hybrid.</td></tr></tbody></table></div>
+<p>Có thể mua Domain bên ngoài AWS rồi cập nhật Name Server tại Registrar để sử dụng Route 53.</p>
+<h3>DNS Record Types</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Record</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>A</td><td>Domain → IPv4</td></tr>
+<tr><td>AAAA</td><td>Domain → IPv6</td></tr>
+<tr><td>CNAME</td><td>Domain → Domain khác</td></tr>
+<tr><td>NS</td><td>Xác định Name Server quản lý Domain.</td></tr>
+<tr><td>Alias</td><td>Trỏ đến AWS Resource được hỗ trợ hoặc Record phù hợp trong cùng Hosted Zone.</td></tr></tbody></table></div>
+<h3>Alias vs CNAME</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Alias</th><th scope="col">CNAME</th></tr></thead><tbody><tr><td>Zone Apex (example.com)</td><td>Hỗ trợ</td><td>Không</td></tr>
+<tr><td>AWS Resources</td><td>Có</td><td>Có, nếu đích có hostname phù hợp</td></tr>
+<tr><td>External Hostname</td><td>Không hỗ trợ tùy ý</td><td>Có</td></tr>
+<tr><td>DNS Query Cost</td><td>Miễn phí với AWS Resource được hỗ trợ</td><td>Tính phí thông thường</td></tr></tbody></table></div>
+<p>Alias hỗ trợ ALB, NLB, CloudFront, API Gateway, S3 Website Endpoint, Global Accelerator, Elastic Beanstalk và Interface VPC Endpoint.</p>
+<pre class="flow-diagram"><code class="language-text">example.com     → Alias → ALB
+www.example.com → CNAME → example.com</code></pre>
+<p>Alias không hỗ trợ trỏ trực tiếp đến IP của EC2; trường hợp đó sử dụng A Record.</p>
+</div>
+</details>
+<details class="topic" data-track="Route 53 routing policies">
+<summary><span class="t-title">Route 53 routing policies</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Routing Policy quyết định Endpoint nào được Route 53 trả về khi Client thực hiện DNS Query.</p>
+<div class="flow"><div class="node">Client → DNS Query → Route 53</div>
+<div class="arrow">↓ Routing Policy</div>
+<div class="node">Chọn Endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">Trả về DNS Answer</div></div>
+<h3>Các loại Routing Policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Cách hoạt động</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Simple</td><td>Trả về một hoặc nhiều giá trị DNS.</td><td>Endpoint đơn giản.</td></tr>
+<tr><td>Weighted</td><td>Phân phối DNS Answer theo trọng số.</td><td>Canary Deployment, A/B Testing.</td></tr>
+<tr><td>Latency-based</td><td>Chọn Region có độ trễ đo được thấp nhất.</td><td>Global Application.</td></tr>
+<tr><td>Failover</td><td>Chuyển từ Primary sang Secondary khi lỗi.</td><td>Disaster Recovery.</td></tr>
+<tr><td>Geolocation</td><td>Chọn Endpoint theo vị trí địa lý người truy vấn.</td><td>Nội dung theo quốc gia/ngôn ngữ.</td></tr>
+<tr><td>Geoproximity</td><td>Chọn theo vị trí User/Resource và điều chỉnh bằng Bias.</td><td>Điều chỉnh vùng phục vụ.</td></tr>
+<tr><td>IP-based</td><td>Chọn Endpoint dựa trên dải IP/CIDR nguồn.</td><td>Định tuyến theo ISP hoặc mạng doanh nghiệp.</td></tr>
+<tr><td>Multi-Value Answer</td><td>Trả tối đa 8 Record khỏe mạnh khi cấu hình Health Check.</td><td>Nhiều Endpoint độc lập.</td></tr></tbody></table></div>
+<h3>Weighted Routing</h3>
+<pre class="flow-diagram"><code class="language-text">Route 53
+├── Version A (Weight: 90) → ~90%
+└── Version B (Weight: 10) → ~10%</code></pre>
+<ul><li>Tổng Weight không bắt buộc bằng 100.</li>
+<li>Weight 0 thường không nhận traffic khi còn Record có Weight dương khỏe mạnh.</li>
+<li>Nếu tất cả Weight bằng 0, Route 53 chia đều.</li>
+<li>Tỷ lệ DNS Answer không đảm bảo bằng tỷ lệ HTTP Request thực tế do DNS Cache.</li></ul>
+<h3>Latency vs Geolocation vs Geoproximity</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Tiêu chí lựa chọn</th></tr></thead><tbody><tr><td>Latency</td><td>Region có độ trễ thấp nhất, không nhất thiết gần nhất về địa lý.</td></tr>
+<tr><td>Geolocation</td><td>Quốc gia, châu lục hoặc bang của Mỹ.</td></tr>
+<tr><td>Geoproximity</td><td>Vị trí địa lý kết hợp Bias.</td></tr>
+<tr><td>IP-based</td><td>Dải IP/CIDR nguồn.</td></tr></tbody></table></div>
+<p>Geoproximity Bias:</p>
+<pre class="flow-diagram"><code class="language-text">Bias dương → Mở rộng vùng nhận Traffic
+Bias âm    → Thu hẹp vùng nhận Traffic</code></pre>
+<p>Geolocation nên có Default Record cho các vị trí không khớp.</p>
+<p>Multi-Value Answer không thay thế ELB vì chỉ trả DNS Answer, không quản lý kết nối.</p>
+</div>
+</details>
+<details class="topic" data-track="Route 53 health checks &amp; failover">
+<summary><span class="t-title">Route 53 health checks &amp; failover</span></summary>
+<div class="body">
+<h3>Health Check</h3>
+<p>Kiểm tra trạng thái Endpoint để Route 53 lựa chọn DNS Record phù hợp.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại Health Check</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Endpoint Health Check</td><td>Kiểm tra Public Endpoint qua HTTP, HTTPS hoặc TCP.</td></tr>
+<tr><td>Calculated Health Check</td><td>Tổng hợp kết quả từ nhiều Health Check con.</td></tr>
+<tr><td>CloudWatch Alarm Health Check</td><td>Xác định trạng thái dựa trên CloudWatch Alarm, phù hợp Private Resource.</td></tr></tbody></table></div>
+<p>Route 53 Health Checker không thể trực tiếp kiểm tra Private IP trong VPC.</p>
+<div class="flow"><div class="node">Private Application</div>
+<div class="arrow">↓</div>
+<div class="node">Monitoring / Metric</div>
+<div class="arrow">↓</div>
+<div class="node">CloudWatch Alarm</div>
+<div class="arrow">↓</div>
+<div class="node">Route 53 Health Check</div></div>
+<h3>Evaluate Target Health</h3>
+<p>Cho phép Alias Record sử dụng trạng thái Health của AWS Resource đích mà không cần tạo Endpoint Health Check riêng.</p>
+<div class="flow"><div class="node">Route 53 Alias Record</div>
+<div class="arrow">↓ Evaluate Target Health = Yes</div>
+<div class="node">Application Load Balancer</div>
+<div class="arrow">↓</div>
+<div class="node">Target Health</div></div>
+<p>Không phải mọi Alias Target đều hỗ trợ tính năng này. CloudFront không hỗ trợ Evaluate Target Health = Yes.</p>
+<h3>Failover Routing</h3>
+<p>Chuyển DNS từ Primary Endpoint sang Secondary Endpoint khi Primary gặp sự cố.</p>
+<pre class="flow-diagram"><code class="language-text">Route 53
+├── Primary   → ALB Singapore
+└── Secondary → ALB Tokyo</code></pre>
+<pre class="flow-diagram"><code class="language-text">Primary Healthy   → Trả về Primary
+Primary Unhealthy → Trả về Secondary</code></pre>
+<p>Failover không diễn ra tức thì vì phụ thuộc vào Health Check, TTL, DNS Cache và Client Retry.</p>
+<p>Secondary cần có đủ Capacity và dữ liệu để tiếp tục phục vụ. Nếu tất cả Endpoint đều Unhealthy, Route 53 có thể Fail-open tùy Routing Policy.</p>
+</div>
+</details>
+<details class="topic" data-track="Hybrid DNS &amp; Route 53 Resolver">
+<summary><span class="t-title">Hybrid DNS &amp; Route 53 Resolver</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Route 53 Resolver giúp AWS VPC và mạng On-premises phân giải tên miền DNS của nhau.</p>
+<p>VPN hoặc Direct Connect chỉ cung cấp kết nối mạng, không tự động giải quyết Hybrid DNS.</p>
+<h3>Inbound Endpoint</h3>
+<p>Cho phép On-premises phân giải tên miền Private trên AWS.</p>
+<div class="flow"><div class="node">On-premises Application</div>
+<div class="arrow">↓</div>
+<div class="node">On-premises DNS Server</div>
+<div class="arrow">↓ VPN / Direct Connect</div>
+<div class="node">Route 53 Inbound Endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">VPC Resolver</div>
+<div class="arrow">↓</div>
+<div class="node">Private Hosted Zone</div></div>
+<p>Dùng khi: Máy tính tại công ty cần phân giải tên miền nội bộ của ứng dụng hoặc Database trên AWS.</p>
+<h3>Outbound Endpoint</h3>
+<p>Cho phép AWS gửi DNS Query đến DNS Server bên ngoài VPC, thông qua Resolver Rule.</p>
+<div class="flow"><div class="node">EC2</div>
+<div class="arrow">↓</div>
+<div class="node">VPC Resolver</div>
+<div class="arrow">↓ Forward Rule: corp.example.com</div>
+<div class="node">Route 53 Outbound Endpoint</div>
+<div class="arrow">↓ VPN / Direct Connect</div>
+<div class="node">On-premises DNS Server</div></div>
+<p>Dùng khi: EC2 cần phân giải tên miền nội bộ của công ty, ví dụ Active Directory Domain.</p>
+<h3>Resolver Rules</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rule</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Forward Rule</td><td>Chuyển DNS Query của Domain chỉ định đến DNS Server bên ngoài VPC.</td></tr>
+<tr><td>System Rule</td><td>Giữ một Domain/Subdomain lại để VPC Resolver xử lý, tạo ngoại lệ cho Forward Rule.</td></tr>
+<tr><td>Delegation Rule</td><td>Ủy quyền phân giải Subdomain dựa trên NS Record đến Authoritative DNS Server.</td></tr></tbody></table></div>
+<p>Ví dụ:</p>
+<pre class="flow-diagram"><code class="language-text">Forward Rule: corp.example.com
+→ DNS On-premises</code></pre>
+<pre class="flow-diagram"><code class="language-text">System Rule: aws.corp.example.com
+→ AWS VPC Resolver</code></pre>
+<p>Forward Rule phải được Associate với Workload VPC cần sử dụng. Có thể chia sẻ Rule giữa nhiều AWS Account bằng AWS RAM.</p>
+<h3>Cấu hình Hybrid DNS</h3>
+<ul><li>Endpoint có ít nhất hai IP trên các AZ khác nhau để tăng HA.</li>
+<li>Security Group cho phép DNS qua TCP/UDP port 53 theo chiều phù hợp.</li>
+<li>Có kết nối mạng qua VPN hoặc Direct Connect.</li>
+<li>Tránh DNS Forwarding Loop giữa AWS và On-premises.</li>
+<li>Phân giải DNS thành công không đồng nghĩa với có quyền hoặc đường mạng truy cập Resource.</li></ul>
+<h3>Inbound vs Outbound</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Inbound Endpoint</th><th scope="col">Outbound Endpoint</th></tr></thead><tbody><tr><td>Chiều DNS Query</td><td>On-premises → AWS</td><td>AWS → On-premises</td></tr>
+<tr><td>Mục đích</td><td>Phân giải Private DNS trên AWS.</td><td>Phân giải DNS bên ngoài VPC.</td></tr>
+<tr><td>Forward Rule</td><td>Cấu hình forwarding tại DNS On-premises.</td><td>Cấu hình Resolver Rule trên AWS.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">On-premises → Inbound  → AWS DNS
+On-premises ← Outbound ← AWS DNS</code></pre>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-route53" class="exam-tips"><h3 id="exam-tips-route53">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chủ đề</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>Route 53</td><td>Phân giải DNS, không proxy Application Request.</td></tr>
+<tr><td>Hosted Zone</td><td>Public DNS hoặc Private DNS.</td></tr>
+<tr><td>Alias</td><td>Trỏ đến AWS Resource được hỗ trợ, dùng được tại Zone Apex.</td></tr>
+<tr><td>Routing Policies</td><td>Lựa chọn Endpoint theo Weight, Latency, Location, Health...</td></tr>
+<tr><td>Health Check</td><td>Kiểm tra trạng thái Endpoint.</td></tr>
+<tr><td>Failover</td><td>Chuyển DNS sang Endpoint dự phòng.</td></tr>
+<tr><td>Inbound Endpoint</td><td>On-premises truy vấn DNS trên AWS.</td></tr>
+<tr><td>Outbound Endpoint</td><td>AWS truy vấn DNS bên ngoài VPC.</td></tr>
+<tr><td>Resolver Rule</td><td>Quy định cách xử lý DNS Query của từng Domain.</td></tr></tbody></table></div>
+</div></aside>

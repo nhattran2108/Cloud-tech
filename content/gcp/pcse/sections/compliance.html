@@ -1,0 +1,107 @@
+<details class="topic" data-track="Shared responsibility và xác định phạm vi tuân thủ">
+<summary><span class="t-title">Shared responsibility và xác định phạm vi tuân thủ</span></summary>
+<div class="body">
+<h3>Mô hình trách nhiệm chung</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">IaaS (Compute Engine)</th><th scope="col">PaaS / serverless (GKE Autopilot, Cloud Run, Cloud SQL)</th><th scope="col">SaaS (Workspace)</th></tr></thead><tbody>
+<tr><td>Hạ tầng vật lý, mạng lõi, hypervisor</td><td>Google</td><td>Google</td><td>Google</td></tr>
+<tr><td>OS, runtime, vá lỗi</td><td>Khách hàng</td><td>Phần lớn Google</td><td>Google</td></tr>
+<tr><td>Cấu hình mạng, firewall, kết nối</td><td>Khách hàng</td><td>Khách hàng (ở mức dịch vụ cho phép)</td><td>Google</td></tr>
+<tr><td>Identity, IAM, dữ liệu, phân loại dữ liệu, key</td><td>Khách hàng</td><td>Khách hàng</td><td>Khách hàng</td></tr></tbody></table></div>
+<ul><li>Google còn nói tới <em>shared fate</em>: cung cấp blueprint, default an toàn (secure by default org policy), Assured Workloads, Risk Protection Program để giúp khách hàng làm đúng phần của mình.</li>
+<li>Bằng chứng phía Google: báo cáo/chứng chỉ (ISO/IEC 27001, 27017, 27018, SOC 1/2/3, PCI DSS, FedRAMP, HIPAA BAA...) tải từ Compliance Reports Manager — dịch vụ đạt chứng chỉ không có nghĩa workload của bạn tự đạt.</li></ul>
+<h3>Xác định phạm vi (scope)</h3>
+<div class="flow"><div class="node">Xác định dữ liệu được quy định (thẻ thanh toán, dữ liệu sức khỏe, dữ liệu chính phủ, PII theo vùng)</div>
+<div class="arrow">↓</div>
+<div class="node">Gom workload liên quan vào folder/project riêng (thu nhỏ phạm vi, ví dụ cardholder data environment của PCI DSS)</div>
+<div class="arrow">↓</div>
+<div class="node">Cô lập: Shared VPC/VPC riêng, firewall policy, VPC SC perimeter, IAM riêng</div>
+<div class="arrow">↓</div>
+<div class="node">Chỉ dùng dịch vụ nằm trong phạm vi chứng nhận của chuẩn đó (kiểm tra danh sách dịch vụ in-scope)</div></div>
+<h3>Nhu cầu kỹ thuật theo lớp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Câu hỏi cần trả lời</th></tr></thead><tbody>
+<tr><td>Compute</td><td>Có cần sole-tenant node, Confidential VM, image hardened, quản lý bản vá?</td></tr>
+<tr><td>Data/Storage</td><td>Location nào, CMEK/EKM, retention bao lâu, WORM, xóa dữ liệu thế nào?</td></tr>
+<tr><td>Network</td><td>Phân đoạn ra sao, mã hóa đường truyền, private connectivity, kiểm soát egress?</td></tr>
+<tr><td>Vận hành</td><td>Ai (kể cả nhân viên Google) truy cập được, log những gì, giữ log bao lâu?</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Assured Workloads">
+<summary><span class="t-title">Assured Workloads</span></summary>
+<div class="body">
+<p>Assured Workloads tạo ranh giới dữ liệu và truy cập (data boundary) cho workload bị quản lý: tự cấu hình org policy và kiểm soát theo gói control đã chọn, rồi giám sát vi phạm.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại boundary</th><th scope="col">Ví dụ</th></tr></thead><tbody>
+<tr><td>Regional</td><td>EU, US, UK, Japan, India, Canada...; biến thể "and Support" giới hạn thêm nhân sự hỗ trợ của Google</td></tr>
+<tr><td>Regulatory</td><td>FedRAMP Moderate/High, IL2/IL4/IL5, CJIS, ITAR, IRS Publication 1075, HIPAA/HITRUST</td></tr>
+<tr><td>Sovereign Controls by Partners</td><td>Đối tác địa phương vận hành key, access justification, audit</td></tr></tbody></table></div>
+<h3>Assured Workloads làm gì</h3>
+<ul><li>Tạo <strong>folder</strong> (Assured Workloads folder) hoặc áp <strong>framework</strong> lên folder/project có sẵn (chế độ detective hoặc preventive).</li>
+<li>Thực thi bằng org policy: giới hạn location tài nguyên, giới hạn dịch vụ/tính năng không đạt chuẩn, yêu cầu về key.</li>
+<li>Quản lý key theo boundary: CMEK, Cloud EKM, key import, key FIPS 140-2 do Google quản lý.</li>
+<li><strong>Assured Support</strong>: chỉ nhân viên hỗ trợ đạt điều kiện (vị trí, kiểm tra lý lịch) truy cập — cần Enhanced/Premium Support.</li>
+<li>Minh bạch truy cập: Access Transparency, Access Approval, Key Access Justifications.</li>
+<li><strong>Violation monitoring</strong>: báo khi ai đó đổi org policy hoặc tạo resource vi phạm; thêm ngoại lệ kèm lý do; thông báo email.</li></ul>
+<pre><code class="language-bash">gcloud assured workloads create --organization=123456789012 --location=europe-west3 \
+  --display-name="eu-regulated" --compliance-regime=EU_REGIONS_AND_SUPPORT \
+  --billing-account=billingAccounts/000000-AAAAAA-BBBBBB</code></pre>
+<p>Khác với tự đặt <code>gcp.resourceLocations</code>: Assured Workloads đóng gói nhiều control (location, dịch vụ, nhân sự, key, giám sát vi phạm) theo một chế độ tuân thủ và được Google duy trì.</p>
+</div>
+</details>
+<details class="topic" data-track="Access Transparency, Access Approval và Key Access Justifications">
+<summary><span class="t-title">Access Transparency, Access Approval và Key Access Justifications</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Cho bạn</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Access Transparency</td><td><strong>Log</strong> khi nhân viên Google truy cập dữ liệu khách hàng: ai (vị trí/vai trò), lý do (ticket hỗ trợ, điều tra), resource, thời gian</td><td>Bật ở organization; log đi vào Cloud Logging như audit log</td></tr>
+<tr><td>Access Approval</td><td><strong>Phê duyệt trước</strong> khi nhân viên Google được truy cập</td><td>Yêu cầu Access Transparency bật trước; thông báo qua email/Pub/Sub; duyệt/từ chối qua console hoặc API</td></tr>
+<tr><td>Key Access Justifications (KAJ)</td><td>Lý do kèm mỗi request dùng key (EKM/HSM) và quyền từ chối theo lý do</td><td>Kiểm soát ở tầng key: từ chối thì dữ liệu không giải mã được</td></tr></tbody></table></div>
+<ul><li>Access Approval có ngoại lệ: các ngoại lệ của Access Transparency; yêu cầu có thể được <em>auto approved</em> khi xử lý sự cố khẩn cấp (được ghi rõ) — trừ một số boundary (EU Data Boundary with Access Justifications, Sovereign Controls by Partners).</li>
+<li>Yêu cầu được ký bằng key do Google quản lý hoặc key của bạn (Cloud KMS asymmetric / EKM) để xác minh tính toàn vẹn.</li>
+<li>Access Transparency không ghi truy cập của chính nhân viên bạn — đó là Cloud Audit Logs.</li></ul>
+<div class="flow"><div class="node">Nhân viên Google cần truy cập (ví dụ xử lý ticket)</div>
+<div class="arrow">↓ Access Approval: gửi yêu cầu → bạn duyệt</div>
+<div class="node">Truy cập diễn ra → Access Transparency log ghi lại</div>
+<div class="arrow">↓ nếu dữ liệu dùng key EKM</div>
+<div class="node">KAJ: request key kèm lý do → policy EKM cho/không</div></div>
+</div>
+</details>
+<details class="topic" data-track="Ánh xạ yêu cầu compliance sang control">
+<summary><span class="t-title">Ánh xạ yêu cầu compliance sang control</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Control trên Google Cloud</th></tr></thead><tbody>
+<tr><td>Dữ liệu ở trong một vùng (data residency)</td><td><code>gcp.resourceLocations</code>, Assured Workloads regional boundary, regional endpoint, user-managed replication (Secret Manager), regional log bucket</td></tr>
+<tr><td>Giới hạn nhân sự nhà cung cấp truy cập</td><td>Assured Support, Access Approval, Access Transparency, KAJ</td></tr>
+<tr><td>Kiểm soát key mã hóa</td><td>CMEK (HSM), EKM, <code>gcp.restrictNonCmekServices</code>, rotation, crypto-shredding</td></tr>
+<tr><td>Phân đoạn mạng và truy cập</td><td>Folder/project riêng, Shared VPC, firewall policy, VPC SC perimeter, IAM theo group, PAM</td></tr>
+<tr><td>Audit log đầy đủ</td><td>Bật Data Access log cho dịch vụ in-scope, aggregated sink, log bucket locked, giữ đủ thời hạn chuẩn yêu cầu</td></tr>
+<tr><td>Quản lý lỗ hổng và cấu hình</td><td>SCC (SHA, posture theo CIS/PCI/NIST), Artifact Analysis, VM Manager</td></tr>
+<tr><td>Bảo vệ dữ liệu nhạy cảm</td><td>SDP discovery/de-identify, BigQuery policy tag, dynamic data masking</td></tr>
+<tr><td>Lưu trữ bất biến (WORM)</td><td>Cloud Storage retention policy + Bucket Lock, log bucket locked</td></tr>
+<tr><td>Bằng chứng cho auditor</td><td>Compliance Reports Manager (phía Google), SCC compliance dashboard, Policy Analyzer, Assured Workloads violation</td></tr></tbody></table></div>
+<h3>Regionalization dịch vụ</h3>
+<ul><li>Dữ liệu at rest ở đúng location chưa đủ: kiểm tra nơi <em>xử lý</em> (ML processing, global endpoint), metadata, bản sao backup, log.</li>
+<li>Dùng regional endpoint (ví dụ của Agent Platform, Model Armor, Secret Manager regional secret) khi chuẩn yêu cầu xử lý trong vùng.</li>
+<li>Một số dịch vụ global (IAM, Cloud DNS...) không gắn location — xác định chúng có lưu dữ liệu được quy định hay không.</li></ul>
+<p>So với AWS: Assured Workloads gần với AWS Control Tower landing zone kèm control theo chuẩn, GovCloud/European Sovereign Cloud cho trường hợp đặc thù; Access Transparency/Approval không có tương đương trực tiếp phổ biến ở AWS.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cơ quan chính phủ Mỹ cần môi trường FedRAMP High với kiểm soát nhân sự hỗ trợ</td><td>Assured Workloads với chế độ FedRAMP High</td><td>Tự đặt resourceLocations không đủ control về nhân sự/dịch vụ.</td></tr>
+<tr><td>Muốn biết khi nào nhân viên Google truy cập dữ liệu của mình</td><td>Access Transparency</td><td>Cloud Audit Logs không ghi truy cập của nhân viên Google.</td></tr>
+<tr><td>Nhân viên Google chỉ được truy cập sau khi công ty phê duyệt</td><td>Access Approval (bật Access Transparency trước)</td><td>Access Transparency chỉ ghi log, không chặn.</td></tr>
+<tr><td>Quyền từ chối mọi truy cập key không do khách hàng khởi tạo</td><td>Cloud EKM + Key Access Justifications</td><td>Access Approval không áp dụng ở tầng key.</td></tr>
+<tr><td>Auditor PCI hỏi bằng chứng Google tuân thủ PCI DSS ở tầng hạ tầng</td><td>Tải báo cáo từ Compliance Reports Manager</td><td>Báo cáo của Google không chứng nhận cấu hình của bạn.</td></tr>
+<tr><td>Thu nhỏ phạm vi audit PCI DSS</td><td>Tách cardholder data environment vào folder/project/VPC riêng, VPC SC, IAM riêng</td><td>Để chung project mở rộng scope ra mọi workload.</td></tr>
+<tr><td>Ai đó đổi org policy trong folder Assured Workloads làm vi phạm chuẩn</td><td>Assured Workloads violation monitoring (thông báo, khắc phục hoặc ghi ngoại lệ có lý do)</td><td>Bẫy: nghĩ Assured Workloads chặn tuyệt đối mọi thay đổi.</td></tr>
+<tr><td>Theo shared responsibility, ai vá OS của VM Compute Engine?</td><td>Khách hàng (có thể dùng VM Manager)</td><td>Cloud Run/App Engine thì Google lo runtime nền.</td></tr>
+<tr><td>Chuẩn yêu cầu dữ liệu xử lý ML cũng phải ở EU</td><td>Regional endpoint ở EU, tránh global endpoint, kiểm tra bảng data residency của tính năng</td><td>Chỉ đặt bucket ở EU chưa đảm bảo nơi xử lý.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compliance" class="exam-tips"><h3 id="exam-tips-compliance">Tóm tắt</h3><div class="body">
+<ul><li>Shared responsibility thay đổi theo IaaS/PaaS/SaaS; identity, dữ liệu, key luôn là của khách hàng. Báo cáo Google ở Compliance Reports Manager.</li>
+<li>Thu nhỏ scope: folder/project/VPC riêng, VPC SC, chỉ dùng dịch vụ in-scope.</li>
+<li>Assured Workloads: regional/regulatory/sovereign boundary; org policy, key, Assured Support, violation monitoring.</li>
+<li>Access Transparency (log truy cập của Google) → Access Approval (duyệt trước, cần AT) → KAJ (lý do ở tầng key, đi với EKM).</li>
+<li>Data residency: resourceLocations + regional endpoint + kiểm tra nơi xử lý, backup, log.</li></ul>
+</div></aside>

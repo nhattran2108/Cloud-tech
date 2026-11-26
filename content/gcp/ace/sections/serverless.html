@@ -1,0 +1,141 @@
+<details class="topic" data-track="Cloud Run: service, job và cách deploy">
+<summary><span class="t-title">Cloud Run: service, job và cách deploy</span></summary>
+<div class="body">
+<h3>Các loại tài nguyên</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Cloud Run service</td><td>Nhận HTTP/gRPC/WebSocket, có URL <code>*.run.app</code>, autoscale (kể cả về 0), mỗi lần deploy tạo một <strong>revision</strong> bất biến</td><td>API, web app, webhook</td></tr>
+<tr><td>Cloud Run job</td><td>Chạy container tới khi xong, không nhận request; chia task song song</td><td>Batch, migration, xử lý file định kỳ (kèm Cloud Scheduler)</td></tr>
+<tr><td>Cloud Run functions</td><td>Viết hàm, Google build thành container và chạy như Cloud Run service</td><td>Xử lý sự kiện Pub/Sub, Cloud Storage</td></tr>
+<tr><td>Worker pool</td><td>Workload chạy nền không nhận request (pull message)</td><td>Consumer queue</td></tr></tbody></table></div>
+<h3>Deploy</h3>
+<pre><code class="language-bash"># Từ image có sẵn
+gcloud run deploy web --image=asia-southeast1-docker.pkg.dev/a-prod-4821/web-repo/web:v1 \
+    --region=asia-southeast1 --service-account=web-run@a-prod-4821.iam.gserviceaccount.com \
+    --allow-unauthenticated --cpu=1 --memory=512Mi \
+    --set-env-vars=MODE=prod --set-secrets=DB_PASS=db-pass:latest
+
+# Từ source: Cloud Build + buildpacks/Dockerfile, image lưu ở Artifact Registry
+gcloud run deploy web --source=. --region=asia-southeast1
+
+# Job
+gcloud run jobs create nightly-etl --image=.../etl:v3 --tasks=10 --region=asia-southeast1
+gcloud run jobs execute nightly-etl --region=asia-southeast1</code></pre>
+<h3>Bảo mật truy cập</h3>
+<ul><li>Public: <code>--allow-unauthenticated</code> (gán <code>roles/run.invoker</code> cho <code>allUsers</code>).</li>
+<li>Private: bỏ flag trên; caller (user, service account của Pub/Sub push, Eventarc, Cloud Scheduler) cần <code>roles/run.invoker</code> và gửi ID token.</li>
+<li><strong>Ingress setting</strong>: <code>all</code>, <code>internal</code>, <code>internal-and-cloud-load-balancing</code> — giới hạn nguồn traffic.</li>
+<li>Egress ra VPC (Cloud SQL private IP, Memorystore): Direct VPC egress hoặc Serverless VPC Access connector.</li>
+<li>Service identity: gắn <strong>service account riêng</strong> có quyền tối thiểu thay vì default compute SA.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Revision, traffic splitting và rollback">
+<summary><span class="t-title">Revision, traffic splitting và rollback</span></summary>
+<div class="body">
+<h3>Quy trình canary/blue-green</h3>
+<div class="flow"><div class="node">Deploy revision mới với <code>--no-traffic --tag=green</code></div>
+<div class="arrow">↓</div>
+<div class="node">Test qua URL riêng: <code>https://green---web-xxxx.a.run.app</code></div>
+<div class="arrow">↓</div>
+<div class="node"><code>update-traffic</code> chuyển dần 10% → 50% → 100%</div>
+<div class="arrow">↓</div>
+<div class="node">Lỗi → dồn 100% về revision cũ (rollback tức thì, không build lại)</div></div>
+<pre><code class="language-bash">gcloud run deploy web --image=.../web:v2 --no-traffic --tag=green --region=asia-southeast1
+
+gcloud run services update-traffic web --to-tags=green=10 --region=asia-southeast1
+gcloud run services update-traffic web --to-revisions=web-00012-abc=90,web-00013-xyz=10
+gcloud run services update-traffic web --to-latest              # 100% về revision mới nhất
+gcloud run services update-traffic web --to-revisions=web-00012-abc=100   # rollback
+gcloud run services update-traffic web --remove-tags=green
+
+gcloud run revisions list --service=web --region=asia-southeast1</code></pre>
+<ul><li>Tổng phần trăm các revision phải bằng 100.</li>
+<li>Sau khi đã chia traffic hoặc ghim revision cũ, các lần deploy sau <strong>giữ nguyên tỉ lệ</strong> — revision mới không tự nhận traffic cho tới khi dùng <code>--to-latest</code>.</li>
+<li>Cloud Run functions cũng là Cloud Run service nên dùng cùng cơ chế revision/traffic.</li>
+<li>GKE không có lệnh tương đương: chia traffic bằng Gateway API (HTTPRoute weight) hoặc hai Deployment sau cùng Service.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Autoscaling Cloud Run">
+<summary><span class="t-title">Autoscaling Cloud Run</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tham số</th><th scope="col">Giá trị / hành vi</th><th scope="col">Khi nào chỉnh</th></tr></thead><tbody><tr><td>Concurrency</td><td>Mặc định 80 request/instance (gcloud tạo service mới: 80 × số vCPU); tối đa 1000; đặt 1 nếu code không thread-safe</td><td>Tăng để giảm số instance; giảm nếu mỗi request nặng CPU</td></tr>
+<tr><td>Min instances</td><td>Mặc định 0 (scale to zero → có cold start)</td><td>Đặt ≥ 1 để tránh cold start hoặc khi có xử lý nền; tốn phí khi idle</td></tr>
+<tr><td>Max instances</td><td>Mặc định 100 cho mỗi revision; nên đặt giới hạn cấp service</td><td>Bảo vệ backend (DB có giới hạn kết nối), kiểm soát chi phí</td></tr>
+<tr><td>Billing</td><td>Mặc định request-based (CPU chỉ cấp khi xử lý request); instance-based cấp CPU suốt vòng đời instance</td><td>Instance-based cho tác vụ nền, WebSocket dài</td></tr>
+<tr><td>Startup CPU boost</td><td>Cấp thêm CPU lúc khởi động</td><td>Giảm cold start cho Java/.NET</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud run services update web --region=asia-southeast1 \
+    --concurrency=40 --min-instances=1 --max=20 --cpu-boost
+
+# Giới hạn tối đa cấp service (khuyến nghị) vs cấp revision
+gcloud run services update web --max=50
+gcloud run services update web --max-instances=30</code></pre>
+<ul><li>Autoscaler nhắm khoảng 60% CPU và 60% concurrency của instance; request chờ không có instance sẽ trả HTTP 429.</li>
+<li>Instance idle có thể được giữ thêm một thời gian sau request cuối trước khi thu hồi.</li>
+<li>Scale từ 0 chỉ xảy ra khi có request; service không nhận request mà cần chạy nền → min instances hoặc dùng job/worker pool.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Xử lý sự kiện: Pub/Sub, Cloud Storage, Eventarc">
+<summary><span class="t-title">Xử lý sự kiện: Pub/Sub, Cloud Storage, Eventarc</span></summary>
+<div class="body">
+<h3>Cloud Run functions</h3>
+<ul><li>Tên hiện tại của Cloud Functions (2nd gen); bản đời đầu gọi là Cloud Run functions (1st gen). Function được deploy như Cloud Run service, hỗ trợ mọi event type của Eventarc.</li>
+<li>Deploy bằng <code>gcloud functions deploy</code> (mặc định thế hệ mới) hoặc <code>gcloud run deploy</code> với source.</li></ul>
+<pre><code class="language-bash"># HTTP function
+gcloud functions deploy hello --region=asia-southeast1 --runtime=python312 \
+    --source=. --entry-point=hello --trigger-http --no-allow-unauthenticated
+
+# Trigger khi có object mới trong bucket (event finalized)
+gcloud functions deploy thumb --region=asia-southeast1 --runtime=nodejs22 \
+    --source=. --entry-point=onUpload \
+    --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
+    --trigger-event-filters="bucket=upload-bkt-4821" \
+    --trigger-service-account=evt-sa@a-prod-4821.iam.gserviceaccount.com
+
+# Trigger theo Pub/Sub topic
+gcloud functions deploy order-handler --region=asia-southeast1 --runtime=python312 \
+    --source=. --entry-point=handle --trigger-topic=orders</code></pre>
+<h3>Eventarc</h3>
+<p>Dịch vụ định tuyến sự kiện tới Cloud Run, Cloud Run functions, GKE, Workflows, HTTP endpoint nội bộ. Nguồn: sự kiện trực tiếp (Cloud Storage, Pub/Sub, Firestore...), <strong>Cloud Audit Logs</strong> (hầu hết API Google Cloud), bên thứ ba.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Edition</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Eventarc Standard</td><td>Trigger: provider → destination; lọc theo event type/thuộc tính; dead-letter qua Pub/Sub</td></tr>
+<tr><td>Eventarc Advanced</td><td>Message bus trung tâm, nhiều nguồn → nhiều đích, lọc mọi thuộc tính, biến đổi message (CEL), cross-project</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Service agent của Cloud Storage cần publish vào Pub/Sub (Eventarc dùng Pub/Sub làm transport)
+SA="$(gcloud storage service-agent --project=a-prod-4821)"
+gcloud projects add-iam-policy-binding a-prod-4821 \
+    --member="serviceAccount:${SA}" --role="roles/pubsub.publisher"
+
+gcloud eventarc triggers create on-upload --location=asia-southeast1 \
+    --destination-run-service=thumb-svc --destination-run-region=asia-southeast1 \
+    --event-filters="type=google.cloud.storage.object.v1.finalized" \
+    --event-filters="bucket=upload-bkt-4821" \
+    --service-account=evt-sa@a-prod-4821.iam.gserviceaccount.com</code></pre>
+<ul><li>Trigger Cloud Storage phải cùng project và cùng location (region/multi-region) với bucket.</li>
+<li>Service account của trigger cần quyền nhận event và <code>roles/run.invoker</code> trên service đích (nếu service yêu cầu xác thực).</li>
+<li>Pub/Sub push subscription tới Cloud Run cũng là cách đơn giản: cấu hình OIDC token bằng service account có <code>run.invoker</code>.</li></ul>
+<h3>Chọn cơ chế</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>Chạy code khi upload file</td><td>Cloud Run function trigger Cloud Storage finalized (hoặc Eventarc → Cloud Run)</td></tr>
+<tr><td>Phản ứng khi ai đó tạo VM / đổi IAM</td><td>Eventarc với nguồn Cloud Audit Logs</td></tr>
+<tr><td>Tách producer/consumer, buffer tải</td><td>Pub/Sub topic + subscription (push/pull)</td></tr>
+<tr><td>Chạy theo lịch (cron)</td><td>Cloud Scheduler → Cloud Run job/service hoặc Pub/Sub</td></tr>
+<tr><td>Điều phối nhiều bước, retry, chờ</td><td>Workflows</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Thử phiên bản mới với 5% người dùng, rollback nhanh</td><td>Deploy <code>--no-traffic</code> rồi <code>update-traffic</code> 5% cho revision mới</td><td>Tạo service mới + DNS phức tạp hơn, rollback chậm</td></tr>
+<tr><td>QA cần URL riêng để test revision trước khi nhận traffic thật</td><td>Revision tag (<code>--tag</code>) → URL <code>tag---service</code></td><td>Không cần project staging riêng cho việc này</td></tr>
+<tr><td>Deploy revision mới nhưng traffic vẫn ở revision cũ</td><td>Trước đó đã split/pin traffic — chạy <code>update-traffic --to-latest</code></td><td>Không phải lỗi build</td></tr>
+<tr><td>Người dùng đầu tiên mỗi sáng phản ánh chậm</td><td>Đặt min instances ≥ 1 (và/hoặc startup CPU boost)</td><td>Tăng max instances không giải quyết cold start</td></tr>
+<tr><td>Cloud SQL bị quá tải kết nối khi traffic tăng đột biến</td><td>Giới hạn max instances (và connection pool)</td><td>Concurrency cao + scale không giới hạn làm cạn kết nối</td></tr>
+<tr><td>Ứng dụng không thread-safe</td><td>Concurrency = 1</td><td>Giá trị mặc định 80 gây lỗi race</td></tr>
+<tr><td>Tạo thumbnail khi ảnh được upload</td><td>Cloud Run function với trigger <code>object.v1.finalized</code> trên bucket</td><td>Polling bucket định kỳ tốn và trễ</td></tr>
+<tr><td>Trigger Cloud Storage tạo lỗi quyền publish</td><td>Cấp <code>roles/pubsub.publisher</code> cho Cloud Storage service agent</td><td>Thường nhầm sang cấp quyền cho service account của function</td></tr>
+<tr><td>Service nội bộ chỉ được gọi từ Pub/Sub push</td><td>Không cho unauthenticated; SA của push subscription có <code>run.invoker</code>; ingress internal nếu phù hợp</td><td><code>--allow-unauthenticated</code> mở ra Internet</td></tr>
+<tr><td>Xử lý batch 2 giờ mỗi đêm trong container</td><td>Cloud Run job + Cloud Scheduler</td><td>Service bị giới hạn timeout request; function không hợp tác vụ dài</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-serverless" class="exam-tips"><h3 id="exam-tips-serverless">Tóm tắt</h3><div class="body">
+<ul><li>Cloud Run service (request), job (chạy xong dừng), functions (hàm theo sự kiện, chạy trên Cloud Run).</li>
+<li>Mỗi deploy = revision bất biến; <code>--no-traffic</code>, <code>--tag</code>, <code>update-traffic --to-revisions/--to-tags/--to-latest</code>.</li>
+<li>Concurrency mặc định 80 (tối đa 1000), min instances 0 → cold start, max mặc định 100 mỗi revision.</li>
+<li>Private service: <code>roles/run.invoker</code> + ID token; dùng service account riêng cho service.</li>
+<li>Event: Cloud Storage finalized, Pub/Sub topic, Cloud Audit Logs qua Eventarc; Cloud Storage service agent cần Pub/Sub Publisher.</li></ul>
+</div></aside>

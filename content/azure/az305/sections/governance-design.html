@@ -1,0 +1,97 @@
+<details class="topic" data-track="Cấu trúc management group, subscription, resource group">
+<summary><span class="t-title">Cấu trúc management group, subscription, resource group</span></summary>
+<div class="body">
+<h3>Bốn cấp phạm vi (scope)</h3>
+<div class="flow"><div class="node">Management group (tối đa 6 cấp dưới Tenant Root Group)</div><div class="arrow">↓ kế thừa Policy + RBAC</div><div class="node">Subscription (ranh giới billing, quota, quản trị)</div><div class="arrow">↓</div><div class="node">Resource group (đơn vị vòng đời)</div><div class="arrow">↓</div><div class="node">Resource</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cấp</th><th scope="col">Dùng để</th><th scope="col">Điểm hay bị hỏi</th></tr></thead><tbody><tr><td>Management group</td><td>Gom subscription để áp Policy/RBAC chung</td><td>Mỗi subscription chỉ thuộc một MG; một tenant có một root; độ sâu tối đa 6 cấp (không tính root và subscription); tối đa 10.000 MG/tenant.</td></tr>
+<tr><td>Subscription</td><td>Ranh giới billing, quota, giới hạn tài nguyên, cô lập môi trường</td><td>Tin cậy đúng một Entra tenant; tách subscription khi chạm limit, khác billing owner, khác yêu cầu tuân thủ.</td></tr>
+<tr><td>Resource group</td><td>Gom tài nguyên cùng vòng đời (tạo/xóa cùng nhau)</td><td>Tài nguyên chỉ ở một RG; RG có location cho metadata nhưng chứa được tài nguyên ở region khác; không lồng nhau; có thể move tài nguyên giữa RG/subscription (một số loại hạn chế).</td></tr></tbody></table></div>
+<h3>Chiến lược tagging</h3>
+<ul><li>Tối đa 50 tag mỗi resource/RG/subscription; tên tag không phân biệt hoa thường, giá trị có phân biệt.</li>
+<li><strong>Tag không tự kế thừa</strong> từ RG/subscription xuống resource. Muốn kế thừa: Azure Policy effect <code>modify</code> (built-in "Inherit a tag from the resource group if missing") hoặc bật "tag inheritance" trong Cost Management (chỉ cho báo cáo chi phí).</li>
+<li>Tag thường dùng: CostCenter, Owner, Environment, Application, DataClassification, BusinessCriticality.</li>
+<li>Bắt buộc tag bằng Policy <code>deny</code> (require tag) hoặc <code>modify</code> (tự thêm). Không đặt dữ liệu nhạy cảm trong tag (tag hiện trong billing).</li></ul>
+<p><strong>So với AWS/GCP</strong>: MG ≈ AWS Organizations OU ≈ GCP folder; subscription ≈ AWS account ≈ GCP project; Azure Policy ≈ SCP + AWS Config rules ≈ GCP Organization Policy.</p>
+</div>
+</details>
+<details class="topic" data-track="Azure Policy: effect, initiative, remediation">
+<summary><span class="t-title">Azure Policy: effect, initiative, remediation</span></summary>
+<div class="body">
+<ul><li><strong>Policy definition</strong> (điều kiện + effect) → gom thành <strong>initiative</strong> (policy set) → <strong>assignment</strong> ở MG/subscription/RG, có thể loại trừ scope (<em>exclusion</em>) hoặc miễn trừ có thời hạn (<em>exemption</em>: Waiver/Mitigated).</li>
+<li>Đánh giá khi tạo/cập nhật tài nguyên và chu kỳ định kỳ cho tài nguyên hiện có; kết quả compliance theo resource.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Effect</th><th scope="col">Hành vi</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>deny</td><td>Chặn request không tuân thủ</td><td>Allowed locations, allowed VM SKU, cấm public IP</td></tr>
+<tr><td>denyAction</td><td>Chặn hành động (hiện tại: DELETE) trên tài nguyên khớp điều kiện</td><td>Chặn xóa Log Analytics workspace production</td></tr>
+<tr><td>audit / auditIfNotExists</td><td>Chỉ ghi nhận không tuân thủ</td><td>Audit VM không có Azure Backup</td></tr>
+<tr><td>append / modify</td><td>Thêm/sửa thuộc tính hoặc tag lúc tạo; modify hỗ trợ remediation</td><td>Thêm tag CostCenter, tắt public network access</td></tr>
+<tr><td>deployIfNotExists (DINE)</td><td>Triển khai tài nguyên liên quan nếu thiếu</td><td>Tự tạo diagnostic settings gửi về Log Analytics, cài AMA</td></tr>
+<tr><td>manual</td><td>Tự khai báo compliance (attestation)</td><td>Kiểm soát quy trình không kỹ thuật</td></tr>
+<tr><td>disabled</td><td>Tắt policy</td><td>Thử nghiệm</td></tr></tbody></table></div>
+<ul><li>DINE và modify cần <strong>managed identity</strong> trên assignment; tài nguyên đã tồn tại cần <strong>remediation task</strong>.</li>
+<li>Policy khác RBAC: RBAC kiểm soát <em>ai</em> được làm gì; Policy kiểm soát <em>tài nguyên</em> phải có thuộc tính gì (kể cả khi người làm là Owner).</li>
+<li><strong>Resource lock</strong> (CanNotDelete, ReadOnly) chặn cả Owner; ReadOnly có thể làm hỏng thao tác cần POST (vd: list keys của storage).</li></ul>
+<pre><code class="language-json">{
+  "if": {
+    "allOf": [
+      { "field": "type", "equals": "Microsoft.Storage/storageAccounts" },
+      { "field": "Microsoft.Storage/storageAccounts/publicNetworkAccess", "notEquals": "Disabled" }
+    ]
+  },
+  "then": { "effect": "[parameters('effect')]" }
+}</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Quản lý compliance">
+<summary><span class="t-title">Quản lý compliance</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Dashboard tuân thủ theo chuẩn (ISO 27001, PCI DSS, NIST, CIS...) cho tài nguyên Azure/hybrid/multicloud</td><td><strong>Microsoft Defender for Cloud</strong> → Regulatory compliance; mặc định Microsoft cloud security benchmark (MCSB); thêm chuẩn khác cần Defender CSPM</td></tr>
+<tr><td>Áp chuẩn kỹ thuật và tự động sửa</td><td>Azure Policy built-in initiatives (regulatory compliance initiatives), remediation</td></tr>
+<tr><td>Cấu hình bên trong OS (password policy, phần mềm cài)</td><td>Azure Machine Configuration (guest configuration) qua Policy</td></tr>
+<tr><td>Server on-prem, AWS, GCP chịu cùng policy</td><td><strong>Azure Arc</strong>-enabled servers/Kubernetes → Policy, Defender, Update Manager, Monitor</td></tr>
+<tr><td>Data residency</td><td>Policy Allowed locations ở MG; chọn region và redundancy (GRS sang region pair cùng geography)</td></tr>
+<tr><td>Quản lý tuân thủ cấp tổ chức (Microsoft 365 + Azure), điểm tuân thủ, quy trình</td><td>Microsoft Purview Compliance Manager</td></tr>
+<tr><td>Báo cáo audit/chứng chỉ của Microsoft</td><td>Service Trust Portal</td></tr>
+<tr><td>Truy vấn hàng loạt tài nguyên/compliance qua nhiều subscription</td><td>Azure Resource Graph (KQL)</td></tr>
+<tr><td>Microsoft truy cập dữ liệu khi hỗ trợ phải được phê duyệt</td><td>Customer Lockbox</td></tr>
+<tr><td>Kiểm soát chi phí</td><td>Cost Management budgets + alert, Policy giới hạn SKU, tag CostCenter</td></tr></tbody></table></div>
+<pre><code class="language-text">// Azure Resource Graph: storage account còn cho phép public network access
+resources
+| where type == "microsoft.storage/storageaccounts"
+| where properties.publicNetworkAccess != "Disabled"
+| project name, resourceGroup, subscriptionId, location</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Identity governance">
+<summary><span class="t-title">Identity governance</span></summary>
+<div class="body">
+<p>Mục tiêu: đúng người, đúng quyền, đúng thời gian, có bằng chứng kiểm tra. Các tính năng thuộc Microsoft Entra ID Governance (một số có trong Entra ID P2).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Giải quyết</th><th scope="col">Chi tiết</th></tr></thead><tbody><tr><td>Entitlement management</td><td>Cấp quyền theo yêu cầu, cho cả người ngoài</td><td>Access package (group, app, SharePoint site, Entra role), catalog, policy phê duyệt, thời hạn hết hạn, connected organizations cho B2B partner</td></tr>
+<tr><td>Access reviews</td><td>Định kỳ xác nhận lại thành viên group, app, guest, role</td><td>Reviewer: manager, owner, tự review; tự động gỡ quyền nếu không phản hồi</td></tr>
+<tr><td>Privileged Identity Management (PIM)</td><td>Quyền đặc quyền just-in-time</td><td>Eligible vs active assignment, kích hoạt có thời hạn, MFA, phê duyệt, justification, audit; áp cho Entra roles, Azure roles, PIM for Groups</td></tr>
+<tr><td>Lifecycle workflows</td><td>Joiner / mover / leaver tự động</td><td>Gửi TAP cho nhân viên mới, gỡ quyền khi nghỉ việc dựa vào thuộc tính HR</td></tr>
+<tr><td>Terms of use</td><td>Đồng ý điều khoản trước khi truy cập</td><td>Gắn với Conditional Access</td></tr></tbody></table></div>
+<ul><li>Guest không dùng nữa → access review cho guest users + tự xóa. Partner tự đăng ký xin quyền có phê duyệt → entitlement management với connected organization.</li>
+<li>Admin chỉ được làm Owner subscription khi cần, tối đa vài giờ, có phê duyệt → PIM cho Azure resource roles.</li>
+<li>Giữ tối thiểu 2 tài khoản <strong>emergency access (break-glass)</strong> cloud-only, loại khỏi Conditional Access thông thường, giám sát đăng nhập.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Mọi tài nguyên phải có tag CostCenter lấy từ resource group, kể cả tài nguyên đang có</td><td>Azure Policy effect modify (inherit tag from RG) + remediation task</td><td>Tag không tự kế thừa; deny chỉ chặn tài nguyên mới, không sửa tài nguyên cũ.</td></tr>
+<tr><td>Chỉ cho phép tạo tài nguyên ở hai region EU cho toàn công ty, ít công sức quản trị</td><td>Policy Allowed locations gán ở management group gốc (intermediate root)</td><td>Gán từng subscription dễ sót subscription mới; RBAC không giới hạn được location.</td></tr>
+<tr><td>Tự động bật diagnostic settings gửi log về workspace trung tâm cho mọi Key Vault</td><td>Policy deployIfNotExists + managed identity + remediation</td><td>Audit chỉ báo cáo; script thủ công không áp cho tài nguyên mới.</td></tr>
+<tr><td>Báo cáo tuân thủ PCI DSS cho tài nguyên Azure và AWS</td><td>Defender for Cloud regulatory compliance (Defender CSPM, kết nối AWS connector)</td><td>Azure Policy riêng không phủ AWS; Service Trust Portal là tài liệu của Microsoft, không đánh giá tài nguyên của bạn.</td></tr>
+<tr><td>Server Windows on-prem phải được kiểm tra cấu hình bảo mật cùng chuẩn với VM Azure</td><td>Azure Arc-enabled servers + Machine Configuration policy</td><td>Policy không thấy server on-prem nếu chưa Arc; Intune không phải giải pháp cho server.</td></tr>
+<tr><td>Admin cần quyền Contributor production tạm thời, có phê duyệt và audit</td><td>PIM eligible assignment cho Azure role, yêu cầu approval + MFA</td><td>Gán permanent vi phạm least privilege; custom role không giải quyết yếu tố thời gian.</td></tr>
+<tr><td>Hàng quý xác nhận guest còn cần truy cập Teams/app, tự gỡ nếu không</td><td>Access reviews cho guest với auto-apply</td><td>Entitlement management dùng để cấp quyền; Conditional Access không gỡ tài khoản.</td></tr>
+<tr><td>Chặn mọi người (kể cả Owner) xóa ExpressRoute circuit production</td><td>Resource lock CanNotDelete (hoặc policy denyAction)</td><td>RBAC custom role vẫn bị Owner vượt qua; ReadOnly lock làm hỏng thao tác cập nhật cần thiết.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-governance-design" class="exam-tips"><h3 id="exam-tips-governance-design">Tóm tắt</h3><div class="body">
+<ul><li>MG (≤ 6 cấp) → subscription (billing/quota) → RG (vòng đời) → resource; Policy và RBAC kế thừa xuống.</li>
+<li>Tag không kế thừa; dùng Policy modify + remediation. Tối đa 50 tag.</li>
+<li>Effect: deny, denyAction, audit, auditIfNotExists, append, modify, deployIfNotExists, manual, disabled; DINE/modify cần managed identity.</li>
+<li>Compliance: Defender for Cloud regulatory compliance (MCSB mặc định), Azure Arc cho hybrid/multicloud, Resource Graph để truy vấn.</li>
+<li>Identity governance: entitlement management (cấp), access reviews (rà soát), PIM (JIT), lifecycle workflows (JML).</li>
+<li>Lock chặn cả Owner; Policy ≠ RBAC.</li></ul>
+</div></aside>

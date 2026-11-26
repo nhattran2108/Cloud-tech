@@ -1,0 +1,164 @@
+<details class="topic" data-track="Public hosted zone, delegation &amp; DNSSEC">
+<summary><span class="t-title">Public hosted zone, delegation &amp; DNSSEC</span></summary>
+<div class="body">
+<h3>Delegation &amp; đăng ký domain</h3>
+<ul>
+<li>Delegation = đặt NS record của zone con tại zone cha. Chuyển DNS sang Route 53: tạo public hosted zone, cập nhật NS tại registrar (Route 53 hay registrar khác đều được).</li>
+<li>Delegate subdomain (ví dụ <code>dev.example.com</code>) sang hosted zone khác/account khác: tạo NS record cho subdomain trong zone cha trỏ tới 4 name server của zone con.</li>
+<li><strong>Reusable delegation set</strong>: dùng cùng bộ 4 name server cho nhiều hosted zone (white-label name server).</li>
+<li>Route 53 Domains: mặc định 20 domain/account (account mới). Transfer domain cần unlock + auth code; chuyển hosted zone sang account khác là thao tác riêng với chuyển domain.</li>
+<li>Record types hay gặp: A, AAAA, CNAME (không dùng ở zone apex), Alias (miễn phí query tới tài nguyên AWS, dùng được ở apex), TXT (xác minh domain, SPF), PTR (reverse DNS), NS, SOA, CAA, SRV, DS.</li>
+</ul>
+<p>Routing policy (weighted, latency, geolocation, failover…) và health check: xem section Route 53 của SAA; tình huống điều phối toàn cầu so sánh với Global Accelerator nằm ở section Edge networking.</p>
+<h3>DNSSEC signing trên Route 53</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hạng mục</th><th scope="col">Chi tiết</th></tr></thead><tbody>
+<tr><td>Phạm vi</td><td>Chỉ <strong>public hosted zone</strong>. Private hosted zone không ký được.</td></tr>
+<tr><td>KSK</td><td>Dựa trên KMS key <em>customer managed</em>, <strong>asymmetric ECC_NIST_P256</strong>, bắt buộc ở <strong>us-east-1</strong>. Khách hàng quản lý (rotate). Tối đa 2 KSK/zone.</td></tr>
+<tr><td>ZSK</td><td>Route 53 tự quản lý.</td></tr>
+<tr><td>Chain of trust</td><td>Thêm DS record vào zone cha (hoặc qua registrar). Parent phải hỗ trợ DS.</td></tr>
+<tr><td>TTL</td><td>Khi bật DNSSEC, TTL record bị giới hạn tối đa 1 tuần.</td></tr>
+<tr><td>Giám sát</td><td>CloudWatch alarm cho <code>DNSSECInternalFailure</code> và <code>DNSSECKeySigningKeysNeedingAction</code>.</td></tr>
+<tr><td>Hạn chế</td><td>Không hỗ trợ cấu hình multi-vendor (name server từ nhiều nhà cung cấp).</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Tạo KMS key ECC_NIST_P256 ở us-east-1 (key policy cho Route 53)</div>
+<div class="arrow">↓</div>
+<div class="node">Enable DNSSEC signing → tạo KSK</div>
+<div class="arrow">↓</div>
+<div class="node">Đợi zone ký xong → thêm DS record tại parent/registrar</div>
+<div class="arrow">↓</div>
+<div class="node">Bật alarm; kiểm tra bằng resolver có validation</div></div>
+<p>Tắt DNSSEC: gỡ DS record ở parent trước, chờ hết TTL của DS, rồi mới disable signing — làm ngược lại khiến domain không phân giải được với resolver có validation.</p>
+<p><strong>DNSSEC validation</strong> (khác với signing) bật trên VPC Resolver cho VPC để kiểm chứng response từ domain public có ký.</p>
+</div>
+</details>
+<details class="topic" data-track="Private hosted zone, split-horizon &amp; Route 53 Profiles">
+<summary><span class="t-title">Private hosted zone, split-horizon &amp; Route 53 Profiles</span></summary>
+<div class="body">
+<h3>Private hosted zone (PHZ)</h3>
+<ul>
+<li>VPC phải bật <code>enableDnsSupport</code> và <code>enableDnsHostnames</code>.</li>
+<li>Tối đa 300 VPC associate với 1 PHZ; nhiều hơn → dùng Route 53 Profiles.</li>
+<li><strong>Cross-account association</strong>: account sở hữu PHZ tạo <em>authorization</em> (CLI/API), account sở hữu VPC gọi <em>associate</em>; sau đó có thể xóa authorization. Console không làm được bước cross-account.</li>
+<li><strong>Split-horizon</strong>: cùng tên <code>example.com</code> có public zone và private zone; VPC associate PHZ nhận câu trả lời private, Internet nhận public.</li>
+<li>Khi có nhiều PHZ trùng/lồng nhau, Resolver chọn zone khớp cụ thể nhất. Nếu PHZ khớp tên nhưng không có record, Resolver trả NXDOMAIN — <em>không</em> fallback sang public zone.</li>
+<li>Phân giải PHZ chỉ xảy ra khi query đi tới VPC Resolver của VPC đã associate (hoặc qua inbound endpoint ở VPC đó).</li>
+</ul>
+<h3>Route 53 Profiles</h3>
+<p>Gói cấu hình DNS (PHZ, Resolver rules, DNS Firewall rule groups, query logging) chia sẻ qua RAM và associate hàng loạt VPC trong nhiều account.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Quota</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>Profile/account/Region</td><td>5 (tăng được)</td></tr>
+<tr><td>VPC/Profile</td><td>1.000 (tăng được)</td></tr>
+<tr><td>Profile/VPC</td><td>2</td></tr>
+<tr><td>PHZ/Profile</td><td>5.000; Resolver rules/Profile 1.000; DNS Firewall rule groups/Profile 5</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Route 53 VPC Resolver: endpoints &amp; rules">
+<summary><span class="t-title">Route 53 VPC Resolver: endpoints &amp; rules</span></summary>
+<div class="body">
+<h3>VPC Resolver mặc định</h3>
+<ul>
+<li>Tên mới: <strong>Route 53 VPC Resolver</strong> (trước đây Route 53 Resolver). Địa chỉ VPC+2, <code>169.254.169.253</code>, <code>fd00:ec2::253</code>.</li>
+<li>Mỗi ENI được 1.024 packet/giây tới link-local services (DNS, NTP, IMDS…). Vượt quá bị drop; kiểm tra <code>linklocal_allowance_exceeded</code> bằng ethtool. Giải pháp: cache DNS cục bộ, trải tải ra nhiều ENI/instance.</li>
+<li>Không hỗ trợ EDNS Client Subnet khi truy vấn ra name server public.</li>
+</ul>
+<h3>Resolver endpoints</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Inbound endpoint</th><th scope="col">Outbound endpoint</th></tr></thead><tbody>
+<tr><td>Chiều</td><td>On-prem/VPC khác → VPC Resolver</td><td>VPC → DNS server bên ngoài (on-prem, VPC khác)</td></tr>
+<tr><td>Cấu hình ở đâu</td><td>Conditional forwarder trên DNS on-prem trỏ tới IP inbound</td><td>Resolver rule (forward) associate với VPC</td></tr>
+<tr><td>Security Group</td><td>Cho phép inbound TCP/UDP 53 từ DNS on-prem</td><td>Cho phép outbound TCP/UDP 53 tới DNS đích</td></tr>
+<tr><td>Giao thức</td><td>Do53, DoH, DoH-FIPS</td><td>Do53, DoH</td></tr>
+</tbody></table></div>
+<ul>
+<li>Mỗi endpoint: ít nhất 2 IP ở 2 AZ khác nhau, tối đa 6 IP (tăng được). Endpoint/Region mặc định 4.</li>
+<li>Mỗi IP xử lý tới <strong>10.000 UDP QPS</strong>; có thể chỉ còn ~1.500 khi bị connection tracking (SG hạn chế) hoặc đi qua NLB. Vượt 50% capacity → thêm IP.</li>
+<li>Outbound gửi query dự phòng (redundant) nên QPS ra không bằng QPS vào; đo bằng metric theo IP.</li>
+</ul>
+<h3>Resolver rules</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại rule</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Forward</td><td>Chuyển query domain chỉ định tới IP đích qua outbound endpoint.</td></tr>
+<tr><td>System</td><td>Buộc VPC Resolver tự xử lý (ngoại lệ cho forward rule rộng hơn, ví dụ forward <code>corp.com</code> nhưng system <code>aws.corp.com</code>).</td></tr>
+<tr><td>Delegation</td><td>Ủy quyền subdomain theo NS record tới authoritative server.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Rule khớp domain cụ thể nhất thắng. Forward rule cho <code>.</code> (mọi domain) gửi tất cả ra ngoài — trừ các domain AWS nội bộ đặc biệt.</li>
+<li>Rule share qua RAM; account nhận phải tự <em>associate</em> rule với VPC của mình. Quota: 1.000 rule/Region, 2.000 association rule–VPC.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Kiến trúc hybrid DNS tập trung multi-account">
+<summary><span class="t-title">Kiến trúc hybrid DNS tập trung multi-account</span></summary>
+<div class="body">
+<h3>Mô hình hub DNS</h3>
+<pre class="flow-diagram"><code class="language-text">On-prem DNS ── conditional fwd aws.corp.com ──► Inbound endpoint (Shared Services VPC)
+                                                    │
+                                     VPC Resolver hub (PHZ của spoke ĐÃ associate vào hub VPC)
+Spoke VPC (account B) ── query corp.com ──► VPC Resolver spoke
+        rule "corp.com" (share RAM, associate vào spoke) ──► Outbound endpoint (hub VPC)
+                                                    ──► DX/VPN ──► On-prem DNS</code></pre>
+<ul>
+<li>Outbound endpoint có thể nằm ở VPC hub; rule share qua RAM được associate vào spoke VPC — spoke không cần endpoint riêng (tiết kiệm chi phí). Cần đường mạng từ hub VPC tới DNS on-prem.</li>
+<li>Để on-prem phân giải PHZ của spoke: PHZ phải được associate với VPC chứa inbound endpoint (cross-account authorization) hoặc qua Profile.</li>
+<li>Tránh loop: không forward cùng domain qua lại AWS ↔ on-prem; không áp forward rule cho domain mà inbound endpoint đang phục vụ trong chính VPC hub.</li>
+<li>Thay thế cũ (custom DNS EC2 + DHCP option set) chỉ dùng khi đề yêu cầu tính năng DNS mà Resolver không có.</li>
+</ul>
+<h3>DNS cho interface endpoint từ on-prem</h3>
+<div class="flow"><div class="node">Interface endpoint (ví dụ sqs) ở hub VPC, tắt private DNS</div>
+<div class="arrow">↓</div>
+<div class="node">Tạo PHZ <code>sqs.&lt;region&gt;.amazonaws.com</code> với Alias tới DNS của endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">Associate PHZ với hub + spoke VPC</div>
+<div class="arrow">↓</div>
+<div class="node">On-prem forward domain đó tới inbound endpoint</div></div>
+<p>Chi tiết mô hình centralized endpoint xem section PrivateLink &amp; VPC Lattice.</p>
+</div>
+</details>
+<details class="topic" data-track="DNS logging, DNS Firewall &amp; giám sát">
+<summary><span class="t-title">DNS logging, DNS Firewall &amp; giám sát</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại log</th><th scope="col">Ghi gì</th><th scope="col">Đích</th></tr></thead><tbody>
+<tr><td>Public DNS query logging</td><td>Query tới public hosted zone (từ edge Route 53)</td><td>CloudWatch Logs ở us-east-1</td></tr>
+<tr><td>Resolver query logging</td><td>Query xuất phát trong VPC (kể cả query qua inbound endpoint), tên, type, response code, IP nguồn, instance</td><td>CloudWatch Logs, S3, Firehose; share config qua RAM</td></tr>
+</tbody></table></div>
+<ul>
+<li>Quota query log: 20 config/Region, 100 VPC association/Region.</li>
+<li>Resolver endpoint metric theo IP giúp phát hiện quá tải; Route 53 health check metric/alarm cho failover.</li>
+</ul>
+<h3>Route 53 Resolver DNS Firewall</h3>
+<ul>
+<li>Lọc query <em>ra ngoài</em> từ VPC theo domain list (tự tạo hoặc AWS managed: malware, botnet…).</li>
+<li>Action: ALLOW, BLOCK (trả NODATA, NXDOMAIN hoặc OVERRIDE sang domain khác), ALERT.</li>
+<li>Mô hình allowlist: rule ALLOW các domain cho phép + rule BLOCK <code>*</code> ưu tiên thấp hơn.</li>
+<li>Fail-open hoặc fail-closed khi DNS Firewall không đánh giá được.</li>
+<li>Quota: 5 rule group/VPC, 100 rule/rule group; quản lý tập trung bằng Firewall Manager.</li>
+<li>Chỉ chặn được khi client dùng VPC Resolver; client tự dùng DNS ngoài (DoH tới Internet) phải chặn thêm bằng Network Firewall/SG.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>On-prem cần phân giải PHZ <code>aws.corp.com</code> qua DX</td><td>Inbound endpoint + conditional forwarder on-prem trỏ IP endpoint</td><td>On-prem không gửi được tới VPC+2. Bẫy: chọn outbound endpoint.</td></tr>
+<tr><td>50 account, mỗi VPC cần phân giải <code>corp.local</code> on-prem, tối thiểu chi phí</td><td>1 outbound endpoint ở hub + forward rule share qua RAM, associate vào từng VPC</td><td>Không cần endpoint mỗi VPC. Bẫy: DHCP option set trỏ DNS on-prem (mất phân giải PHZ/AWS).</td></tr>
+<tr><td>Bật DNSSEC cho domain public, KMS key ở eu-west-1 lỗi</td><td>Tạo KMS key asymmetric ECC_NIST_P256 ở us-east-1</td><td>Yêu cầu cứng của Route 53. Bẫy: symmetric key hoặc dùng key AWS managed.</td></tr>
+<tr><td>Muốn ký DNSSEC cho private hosted zone</td><td>Không hỗ trợ; dùng DNSSEC validation trên VPC Resolver cho domain public</td><td>Signing chỉ cho public zone.</td></tr>
+<tr><td>Associate PHZ account A với VPC account B</td><td>A: <code>create-vpc-association-authorization</code>; B: <code>associate-vpc-with-hosted-zone</code></td><td>Không làm được qua console. Hoặc dùng Route 53 Profiles nếu nhiều VPC.</td></tr>
+<tr><td>Inbound endpoint đạt giới hạn QPS, SG giới hạn nguồn</td><td>Thêm IP (ENI) cho endpoint; xem xét SG không gây connection tracking</td><td>10.000 QPS/IP có thể giảm còn ~1.500 khi bị conntrack hoặc qua NLB.</td></tr>
+<tr><td>Ứng dụng cache DNS kém, lỗi phân giải ngẫu nhiên khi tải cao trên 1 instance</td><td>Giới hạn 1.024 PPS link-local/ENI; dùng DNS cache cục bộ</td><td>Không tăng quota được. Kiểm tra <code>linklocal_allowance_exceeded</code>.</td></tr>
+<tr><td>Chặn workload truy vấn domain độc hại, ghi log mọi truy vấn</td><td>DNS Firewall (managed domain list) + Resolver query logging</td><td>Network Firewall lọc theo SNI/Host chứ không lọc DNS query. GuardDuty phát hiện, không chặn.</td></tr>
+<tr><td>Tách <code>dev.example.com</code> cho team khác account quản lý</td><td>Tạo hosted zone ở account team, thêm NS record cho subdomain ở zone cha</td><td>Delegation, không cần chuyển cả domain.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-hybrid-dns" class="exam-tips"><h3 id="exam-tips-hybrid-dns">Tóm tắt</h3><div class="body">
+<ul>
+<li>Inbound = on-prem hỏi AWS; Outbound + forward rule = AWS hỏi on-prem.</li>
+<li>Endpoint ≥ 2 IP/2 AZ, tối đa 6 IP, ~10.000 UDP QPS/IP.</li>
+<li>Rule: forward / system / delegation; rule cụ thể nhất thắng; share qua RAM rồi associate.</li>
+<li>PHZ cross-account: authorization + associate (CLI/API); &gt;300 VPC → Route 53 Profiles.</li>
+<li>DNSSEC signing: chỉ public zone, KSK = KMS ECC_NIST_P256 ở us-east-1, ZSK do Route 53 quản lý, DS ở parent.</li>
+<li>Logging: public query log → CW Logs us-east-1; Resolver query log → CW Logs/S3/Firehose.</li>
+<li>DNS Firewall lọc domain outbound; 1.024 PPS link-local/ENI là giới hạn cứng.</li>
+</ul>
+</div></aside>

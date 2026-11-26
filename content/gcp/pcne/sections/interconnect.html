@@ -1,0 +1,142 @@
+<details class="topic" data-track="Dedicated Interconnect &amp; VLAN attachment">
+<summary><span class="t-title">Dedicated Interconnect &amp; VLAN attachment</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>Tốc độ circuit</td><td>10 Gbps (10GBASE-LR), 100 Gbps (100GBASE-LR4), 400 Gbps (400GBASE-LR4), single-mode fiber</td></tr>
+<tr><td>Bundle (link bundle)</td><td>1–8 × 10G (80 Gbps), 1–8 × 100G (800 Gbps), 1–8 × 400G (3,2 Tbps); không đổi loại link sau khi tạo</td></tr>
+<tr><td>Layer 2</td><td>LACP bắt buộc (kể cả một circuit); 802.1Q VLAN cho từng attachment</td></tr>
+<tr><td>Routing</td><td>eBGP qua Cloud Router, địa chỉ IPv4 link-local cho BGP session; mỗi VLAN attachment một BGP session</td></tr>
+<tr><td>MTU attachment</td><td>1.440 / 1.460 / 1.500 / 8.896 (jumbo chỉ trên attachment không mã hóa)</td></tr>
+<tr><td>Mã hóa</td><td>Không mặc định; MACsec tùy chọn; HA VPN over Interconnect</td></tr>
+</tbody></table></div>
+<h3>Quy trình triển khai</h3>
+<ol>
+<li>Chọn colocation facility/metro và edge availability domain (EAD); quyết định có MACsec.</li>
+<li>Đặt connection → Google cấp <strong>LOA-CFA</strong>.</li>
+<li>Gửi LOA-CFA cho nhà cung cấp colocation để kéo cross connect tới port Google.</li>
+<li>Google kiểm tra link (test) → connection sẵn sàng.</li>
+<li>Tạo Cloud Router + <strong>VLAN attachment</strong> (chọn capacity, VLAN ID, MTU, stack type) → cấu hình BGP phía router on-prem.</li>
+</ol>
+<pre><code class="language-bash">gcloud compute routers create cr-ic-usc1 --network=prod-vpc \
+    --region=us-central1 --asn=65001
+gcloud compute interconnects attachments dedicated create att-dc1-z1 \
+    --region=us-central1 --router=cr-ic-usc1 \
+    --interconnect=ic-dc1-zone1 --vlan=101 --bandwidth=10g --mtu=1500
+gcloud compute routers add-interface cr-ic-usc1 --region=us-central1 \
+    --interface-name=if-att-dc1-z1 --interconnect-attachment=att-dc1-z1
+gcloud compute routers add-bgp-peer cr-ic-usc1 --region=us-central1 \
+    --peer-name=dc1-z1 --interface=if-att-dc1-z1 \
+    --peer-ip-address=169.254.10.2 --peer-asn=65100</code></pre>
+<ul>
+<li>Redundant link phải quảng bá cùng prefix và cùng MED để ECMP.</li>
+<li><strong>So với AWS:</strong> connection ~ DX connection; VLAN attachment ~ private VIF; Cloud Router ~ VGW/DXGW phía BGP. Không có “DX gateway” riêng: global dynamic routing của VPC giải quyết đa region.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Partner Interconnect &amp; Cross-Cloud Interconnect">
+<summary><span class="t-title">Partner Interconnect &amp; Cross-Cloud Interconnect</span></summary>
+<div class="body">
+<h3>Partner Interconnect</h3>
+<ul>
+<li>Kết nối qua service provider đã có kết nối với Google; VLAN attachment 50 Mbps – 50 Gbps (tùy partner/location).</li>
+<li>Quy trình: tạo VLAN attachment (chọn EAD) → nhận <strong>pairing key</strong> → đưa cho provider → provider cấu hình → bạn <strong>activate</strong> attachment (Layer 3 có thể pre-activate).</li>
+<li>Cloud Router dùng cho Partner Interconnect phải có <strong>ASN 16550</strong> (ASN public của Google).</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại partner</th><th scope="col">BGP</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>Layer 2</td><td>Bạn tự cấu hình BGP giữa router on-prem và Cloud Router (qua VLAN do provider chuyển)</td><td>Bạn điều khiển MED, prefix; với topology 99,99% cần 4 virtual circuit và 4 BGP session.</td></tr>
+<tr><td>Layer 3</td><td>Provider chạy BGP với Cloud Router thay bạn</td><td>Không gửi/nhận MED được → không đặt priority route theo MED; route do provider quảng bá.</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">gcloud compute routers create cr-partner --network=prod-vpc \
+    --region=us-east4 --asn=16550
+gcloud compute interconnects attachments partner create att-p1 \
+    --region=us-east4 --router=cr-partner \
+    --edge-availability-domain=availability-domain-1
+gcloud compute interconnects attachments describe att-p1 \
+    --region=us-east4 --format="value(pairingKey)"</code></pre>
+<h3>Cross-Cloud Interconnect</h3>
+<ul>
+<li>Kết nối vật lý trực tiếp Google Cloud ↔ AWS, Microsoft Azure, Oracle Cloud Infrastructure, Alibaba Cloud.</li>
+<li>Tốc độ: AWS và OCI 10/100/400 Gbps; Azure và Alibaba 10/100 Gbps.</li>
+<li>Bạn mua cổng primary + redundant ở cloud kia, gửi tài liệu ủy quyền cho Google; Google lo phần kết nối vật lý. Thời gian khoảng 1–4 tuần.</li>
+<li>SLA: 99,9% cần 2 connection ở 2 EAD trong một metro; 99,99% cần 2 cặp ở 2 metro (hoặc cấu hình single-region theo hướng dẫn).</li>
+<li>Hỗ trợ MACsec, jumbo MTU (kiểm tra giới hạn MTU phía cloud kia).</li>
+<li>Lựa chọn khác: Partner Cross-Cloud Interconnect (qua provider, ví dụ tới OCI/AWS); HA VPN tới cloud khác khi băng thông nhỏ.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Topology SLA 99,9% &amp; 99,99%">
+<summary><span class="t-title">Topology SLA 99,9% &amp; 99,99%</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">SLA</th><th scope="col">Connection</th><th scope="col">Cloud Router / region</th><th scope="col">Routing mode</th></tr></thead><tbody>
+<tr><td>99,9% (non-critical)</td><td>≥ 2 connection cùng metro, khác EAD (zone1, zone2)</td><td>Có thể 1 region</td><td>Regional hoặc global</td></tr>
+<tr><td>99,99% (critical, multi-region)</td><td>≥ 4 connection: 2 metro × 2 EAD</td><td>≥ 2 Cloud Router ở 2 region; ≥ 4 VLAN attachment (2 mỗi region, mỗi cái trên một connection khác nhau)</td><td><strong>Global</strong></td></tr>
+<tr><td>99,99% (single-region)</td><td>≥ 4 connection trong một metro hỗ trợ, đặt qua connection group <code>PRODUCTION_CRITICAL</code></td><td>≥ 1 Cloud Router ở region low-latency của metro</td><td>Regional hoặc global</td></tr>
+<tr><td>Không SLA</td><td>1 connection</td><td>—</td><td>—</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">99,99% multi-region (Dedicated)
+DC ─ router A ─ metro LGA zone1 ─ att-1 ┐
+DC ─ router B ─ metro LGA zone2 ─ att-2 ┴─ Cloud Router us-east4 ─┐
+DC ─ router C ─ metro IAD zone1 ─ att-3 ┐                         ├─ VPC (global routing)
+DC ─ router D ─ metro IAD zone2 ─ att-4 ┴─ Cloud Router us-east1 ─┘
+On-prem quảng bá cùng prefix trên mọi session; dùng MED để chọn active/passive</code></pre>
+<ul>
+<li>Thêm Cloud Router thứ ba trở lên không tăng độ tin cậy.</li>
+<li>Partner Interconnect 99,99%: 4 VLAN attachment ở 2 metro (mỗi EAD một cái), 2 Cloud Router ở 2 region, global routing.</li>
+<li>SLA chỉ phủ phía Google; bạn chịu trách nhiệm dự phòng phía on-prem (router, đường fiber riêng).</li>
+<li>Có thể thêm HA VPN làm đường dự phòng chi phí thấp (route Interconnect ưu tiên hơn nhờ MED/priority).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="MACsec &amp; HA VPN over Cloud Interconnect">
+<summary><span class="t-title">MACsec &amp; HA VPN over Cloud Interconnect</span></summary>
+<div class="body">
+<h3>MACsec for Cloud Interconnect</h3>
+<ul>
+<li>Mã hóa L2 <strong>hop-by-hop</strong> giữa router on-prem và edge router Google; không mã hóa bên trong mạng Google → kết hợp IPsec/TLS nếu cần end-to-end.</li>
+<li>Dedicated 10/100/400 Gbps (100G/400G mọi link đều hỗ trợ; 10G giới hạn location). Partner: chỉ đoạn Google ↔ edge router của provider. Không tính phí thêm.</li>
+<li>Cipher khuyến nghị <code>GCM-AES-256-XPN</code>; CAK/CKN tạo bằng gcloud/console, rotate không gián đoạn tới 5 key; SAK rekey 28.800 s.</li>
+</ul>
+<h3>HA VPN over Cloud Interconnect</h3>
+<ul>
+<li>Tạo <strong>encrypted VLAN attachment</strong> (encryption IPSEC) + HA VPN gateway gắn với các attachment đó; interface HA VPN dùng IP nội bộ regional.</li>
+<li>Traffic không đi Internet; tunnel IPsec chạy trên Interconnect. Phù hợp yêu cầu compliance “phải mã hóa IPsec” hoặc Partner Interconnect qua bên thứ ba.</li>
+<li>Gateway MTU 1.440; không jumbo; encrypted attachment không hỗ trợ dual-stack IPv6 (Partner).</li>
+<li>Cần Cloud Router riêng cho attachment (underlay) và cho tunnel HA VPN (overlay).</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">On-prem VPN device ═ IPsec ═╗
+On-prem router ─ VLAN att (encryption=IPSEC) ─ Cloud Router underlay (quảng bá IP gateway)
+                            ╚═ HA VPN gateway (IP nội bộ) ─ Cloud Router overlay ─ VPC routes</code></pre>
+<h3>Giám sát &amp; sự cố Interconnect</h3>
+<ul>
+<li>Metric: trạng thái link/circuit (operational status), light level quang (Rx/Tx), lưu lượng và drop theo VLAN attachment, trạng thái BGP.</li>
+<li>Sự cố thường gặp: light level thấp (fiber/optic), LACP chưa đúng, VLAN ID sai, BGP IP/ASN/MD5 không khớp, vượt quota prefix, MTU không khớp.</li>
+<li>Thông báo bảo trì của Google gửi trước; topology 99,99% giúp không gián đoạn khi một EAD bảo trì (các EAD không bảo trì cùng lúc).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Ứng dụng critical cần SLA 99,99% với Dedicated Interconnect</td><td>4 connection ở 2 metro × 2 EAD, 2 Cloud Router ở 2 region, global routing</td><td>2 connection cùng metro chỉ đạt 99,9%. Bẫy: 4 connection cùng EAD.</td></tr>
+<tr><td>Cần 99,9% chi phí thấp nhất</td><td>2 connection cùng metro, khác EAD</td><td>Một connection không có SLA.</td></tr>
+<tr><td>Tạo Cloud Router cho Partner Interconnect báo lỗi ASN</td><td>Dùng ASN 16550</td><td>Partner Interconnect yêu cầu ASN Google 16550.</td></tr>
+<tr><td>Muốn tự kiểm soát BGP, MED, prefix qua provider</td><td>Partner Interconnect Layer 2</td><td>Layer 3 do provider chạy BGP, không MED.</td></tr>
+<tr><td>Đã nhận pairing key nhưng traffic chưa chạy sau khi provider cấu hình</td><td>Activate VLAN attachment</td><td>Attachment Partner cần activate (trừ pre-activate Layer 3).</td></tr>
+<tr><td>Compliance yêu cầu IPsec cho mọi traffic hybrid, băng thông vài Gbps, không qua Internet</td><td>HA VPN over Cloud Interconnect (encrypted VLAN attachment)</td><td>HA VPN thường đi Internet. MACsec không phải IPsec.</td></tr>
+<tr><td>VLAN attachment UP nhưng không có route học được</td><td>Kiểm tra BGP: IP link-local, ASN, MD5, Cloud Router interface</td><td>Bẫy: tăng bandwidth attachment.</td></tr>
+<tr><td>Nối GCP ↔ Azure 100 Gbps</td><td>Cross-Cloud Interconnect</td><td>Partner/Dedicated là cho on-prem; VPN không đạt 100 Gbps.</td></tr>
+<tr><td>Cần tăng từ 10G lên 100G trên connection hiện tại</td><td>Tạo connection 100G mới rồi chuyển attachment</td><td>Loại link không đổi được sau khi tạo.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-interconnect" class="exam-tips"><h3 id="exam-tips-interconnect">Tóm tắt</h3><div class="body">
+<ul>
+<li>Dedicated: 10/100/400G, 1–8 circuit/bundle, LACP bắt buộc, LOA-CFA, VLAN attachment + Cloud Router.</li>
+<li>Partner: 50 Mbps–50 Gbps, pairing key, activate; Layer 2 (bạn chạy BGP) vs Layer 3 (provider, không MED); ASN 16550.</li>
+<li>Cross-Cloud: AWS/OCI 10/100/400G, Azure/Alibaba 10/100G; bạn mua cổng phía cloud kia.</li>
+<li>99,9%: 2 connection, 1 metro, 2 EAD. 99,99%: 4 connection, 2 metro × 2 EAD, 2 Cloud Router 2 region, global routing.</li>
+<li>MTU attachment 1.440/1.460/1.500/8.896; cùng MTU với VPC.</li>
+<li>MACsec: L2 hop-by-hop, GCM-AES-256-XPN, không phí; HA VPN over IC: IPsec trên encrypted attachment, MTU 1.440.</li>
+</ul>
+</div></aside>

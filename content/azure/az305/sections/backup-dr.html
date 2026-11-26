@@ -1,0 +1,91 @@
+<details class="topic" data-track="RPO, RTO &amp; chiến lược phục hồi">
+<summary><span class="t-title">RPO, RTO &amp; chiến lược phục hồi</span></summary>
+<div class="body">
+<ul><li><strong>RPO</strong>: dữ liệu tối đa chấp nhận mất (đo bằng thời gian) → tần suất backup hoặc độ trễ replication.</li>
+<li><strong>RTO</strong>: thời gian tối đa để dịch vụ chạy lại → mức hạ tầng chạy sẵn và mức tự động hóa.</li>
+<li><strong>Backup ≠ DR ≠ HA</strong>: HA chống lỗi cục bộ (zone), DR chống mất region, backup chống xóa nhầm/hỏng dữ liệu/ransomware. Replication sao chép cả lỗi và mã độc, nên luôn cần backup.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Ở region DR</th><th scope="col">RTO / RPO</th><th scope="col">Dịch vụ Azure</th></tr></thead><tbody><tr><td>Backup &amp; restore</td><td>Chỉ có backup (GRS vault, geo-backup)</td><td>Giờ–ngày / giờ</td><td>Azure Backup Cross Region Restore, SQL geo-restore</td></tr>
+<tr><td>Pilot light / warm standby</td><td>Dữ liệu replicate liên tục, compute tối thiểu hoặc dựng khi cần</td><td>Phút–giờ / giây–phút</td><td>Azure Site Recovery, SQL failover group, IaC dựng app tier</td></tr>
+<tr><td>Active-passive hot</td><td>Đầy đủ, chờ nhận traffic</td><td>Phút / giây</td><td>Front Door/Traffic Manager priority routing + replica</td></tr>
+<tr><td>Active-active</td><td>Cả hai region phục vụ</td><td>~0 / ~0 (tùy dữ liệu)</td><td>Front Door, Cosmos DB multi-region writes</td></tr></tbody></table></div>
+<ul><li><strong>Region pair</strong>: nhiều region có cặp cùng geography (GRS replicate sang region pair, cập nhật nền tảng tuần tự, ưu tiên phục hồi). Một số region mới không có pair → cần chủ động chọn region DR và cơ chế replication.</li>
+<li>Diễn tập failover định kỳ (ASR test failover vào VNet cô lập, failover group thử nghiệm), runbook tự động hóa.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Azure Backup: vault &amp; workload">
+<summary><span class="t-title">Azure Backup: vault &amp; workload</span></summary>
+<div class="body">
+<h3>Hai loại vault</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Recovery Services vault</th><th scope="col">Backup vault</th></tr></thead><tbody><tr><td>Azure VM, SQL Server trong VM, SAP HANA/ASE trong VM, Azure Files, MARS agent (file/folder on-prem), MABS/DPM, và Azure Site Recovery</td><td>Azure Disks, Azure Blobs (operational/vaulted), Azure Database for PostgreSQL (Flexible Server), AKS, Azure Data Lake Storage và các workload mới</td></tr></tbody></table></div>
+<p>Quản lý tập trung qua <strong>Azure Business Continuity Center</strong> (trải nghiệm hợp nhất cho backup và DR trên nhiều vault/subscription). Bảo mật vault cũng dùng chung các tính năng sau.</p>
+<h3>Workload thường hỏi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Workload</th><th scope="col">Cách backup</th><th scope="col">Điểm chính</th></tr></thead><tbody><tr><td>Azure VM</td><td>Snapshot + chuyển vào vault; <strong>Enhanced policy</strong> cho nhiều lần/ngày (theo giờ), Trusted Launch, disk lớn</td><td>Instant restore từ snapshot (nhanh); app-consistent (VSS/pre-post script Linux); file-level restore</td></tr>
+<tr><td>SQL Server/SAP HANA trong VM</td><td>Backup cấp database (stream-based) vào Recovery Services vault</td><td>Log backup mỗi 15 phút → RPO thấp, PITR</td></tr>
+<tr><td>Azure Files</td><td>Snapshot share hoặc vaulted backup</td><td>Phục hồi file/share</td></tr>
+<tr><td>Blob</td><td>Operational (local, PITR liên tục) / vaulted (bản sao ngoài account)</td><td>Vaulted chống xóa cả account</td></tr>
+<tr><td>Azure Disks</td><td>Incremental snapshot do Backup vault quản lý</td><td>Nhiều lần/ngày</td></tr>
+<tr><td>On-prem file/folder Windows</td><td>MARS agent → Recovery Services vault</td><td>Không cần server trung gian</td></tr>
+<tr><td>On-prem VM Hyper-V/VMware, SQL, Exchange</td><td>Microsoft Azure Backup Server (MABS) hoặc DPM → vault</td><td>Backup local disk + offload lên Azure</td></tr>
+<tr><td>AKS</td><td>AKS backup (extension) → Backup vault</td><td>Cluster state + persistent volume</td></tr></tbody></table></div>
+<h3>Bảo vệ backup (chống ransomware)</h3>
+<ul><li><strong>Soft delete</strong> (mặc định 14 ngày, mở rộng; có "always-on" soft delete không tắt được).</li>
+<li><strong>Immutable vault</strong>: chặn thao tác làm giảm bảo vệ (xóa recovery point, giảm retention); khi <em>locked</em> thì không đảo ngược.</li>
+<li><strong>Multi-user authorization (MUA)</strong> với <strong>Resource Guard</strong> ở subscription/tenant khác: thao tác nhạy cảm (tắt soft delete, giảm retention, stop backup) cần quyền của người thứ hai.</li>
+<li>Vault redundancy: LRS/ZRS/GRS (chọn trước khi backup item đầu tiên); <strong>Cross Region Restore</strong> với GRS để restore ở region phụ bất kỳ lúc nào.</li>
+<li>CMK cho dữ liệu backup, private endpoint cho vault, RBAC tách Backup Operator/Contributor.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Azure Site Recovery">
+<summary><span class="t-title">Azure Site Recovery</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kịch bản</th><th scope="col">Thành phần</th></tr></thead><tbody><tr><td>Azure VM → region Azure khác</td><td>Không cần appliance; replication liên tục, có thể sang zone khác cùng region (zone-to-zone)</td></tr>
+<tr><td>VMware VM / physical server → Azure</td><td>Azure Site Recovery replication appliance on-prem (bản modernized)</td></tr>
+<tr><td>Hyper-V → Azure</td><td>Provider trên host Hyper-V (có/không System Center VMM)</td></tr></tbody></table></div>
+<ul><li>Replication liên tục; recovery point crash-consistent theo chu kỳ vài phút, app-consistent theo tần suất cấu hình.</li>
+<li><strong>Recovery plan</strong>: nhóm VM theo thứ tự khởi động (DB → app → web), script/Automation runbook, manual action.</li>
+<li><strong>Test failover</strong> vào VNet cô lập, không ảnh hưởng replication (diễn tập DR an toàn).</li>
+<li>Failover → commit → reprotect → failback. Chuẩn bị trước: VNet, IP, NSG, quota ở region đích; capacity reservation nếu cần chắc chắn có tài nguyên.</li>
+<li>ASR cũng dùng cho migration nhưng thiết kế mới nên dùng Azure Migrate cho migration.</li></ul>
+<p><strong>So với AWS/GCP</strong>: Azure Backup ≈ AWS Backup ≈ Backup and DR Service; ASR ≈ AWS Elastic Disaster Recovery ≈ (Backup and DR + Migrate to VMs); immutable vault ≈ AWS Backup Vault Lock ≈ backup vault enforced retention.</p>
+</div>
+</details>
+<details class="topic" data-track="Backup &amp; recovery cho database và dữ liệu phi cấu trúc">
+<summary><span class="t-title">Backup &amp; recovery cho database và dữ liệu phi cấu trúc</span></summary>
+<div class="body">
+<h3>Azure SQL Database / Managed Instance</h3>
+<ul><li>Backup tự động: full hằng tuần, differential mỗi 12 hoặc 24 giờ, transaction log mỗi 5–10 phút.</li>
+<li><strong>PITR</strong>: 1–35 ngày (Basic tối đa 7), mặc định 7 ngày; restore tạo DB mới trên cùng server.</li>
+<li><strong>Long-term retention (LTR)</strong>: giữ full backup hằng tuần/tháng/năm đến 10 năm (compliance).</li>
+<li>Backup storage redundancy: LRS, ZRS, GRS (mặc định GRS); <strong>geo-restore</strong> chỉ có khi backup là GRS; RTO/RPO geo-restore ở mức phút đến giờ.</li>
+<li>DB bị xóa: restore deleted database trong thời gian retention nếu server còn.</li></ul>
+<h3>Database khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Backup/recovery</th></tr></thead><tbody><tr><td>PostgreSQL/MySQL Flexible Server</td><td>Backup tự động + PITR (đến 35 ngày), geo-redundant backup để restore ở region pair; Azure Backup vaulted cho PostgreSQL retention dài</td></tr>
+<tr><td>Cosmos DB</td><td>Periodic (mặc định) hoặc continuous (PITR 7/30 ngày); restore sang account mới</td></tr>
+<tr><td>SQL Server trên VM</td><td>Azure Backup cho SQL trong VM (log 15 phút) hoặc automated backup ra blob</td></tr></tbody></table></div>
+<h3>Dữ liệu phi cấu trúc</h3>
+<ul><li>Blob: soft delete, versioning, PITR, immutable, Azure Backup operational/vaulted, object replication, RA-GZRS.</li>
+<li>Azure Files: share snapshot, Azure Backup, soft delete share.</li>
+<li>Data Lake: Azure Backup cho ADLS (Backup vault), soft delete; lưu ý PITR blob không hỗ trợ khi bật hierarchical namespace.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>VM Azure phải chạy lại ở region khác trong 1 giờ khi mất region, RPO vài phút</td><td>Azure Site Recovery Azure-to-Azure + recovery plan</td><td>Azure Backup Cross Region Restore có RTO/RPO cao hơn nhiều; snapshot thủ công không tự động.</td></tr>
+<tr><td>Backup phải chống ransomware: không ai, kể cả backup admin, xóa hoặc giảm retention</td><td>Immutable vault (locked) + soft delete always-on + MUA với Resource Guard ở subscription khác</td><td>RBAC đơn thuần có thể bị admin bị chiếm quyền vượt qua; resource lock có thể bị gỡ.</td></tr>
+<tr><td>Backup file/folder trên vài server Windows on-prem, không có hạ tầng backup</td><td>MARS agent → Recovery Services vault</td><td>MABS cần server riêng; ASR không phải backup.</td></tr>
+<tr><td>Backup VMware VM và SQL on-prem, cần backup local để restore nhanh và bản trên cloud</td><td>Microsoft Azure Backup Server (MABS) + Recovery Services vault</td><td>MARS chỉ file/folder/system state; Backup vault không hỗ trợ MABS.</td></tr>
+<tr><td>Azure SQL Database phải giữ backup hằng tháng trong 7 năm</td><td>Long-term retention (LTR) policy</td><td>PITR tối đa 35 ngày; export BACPAC thủ công không phải backup nhất quán giao dịch được quản lý.</td></tr>
+<tr><td>VM chạy SQL Server cần RPO 15 phút và restore point-in-time từng DB</td><td>Azure Backup cho SQL Server trong Azure VM (log backup 15 phút)</td><td>VM backup chỉ snapshot theo lịch (không PITR DB).</td></tr>
+<tr><td>Restore VM ở region phụ bất cứ lúc nào để kiểm tra, không chờ Microsoft tuyên bố sự cố</td><td>Recovery Services vault GRS + Cross Region Restore</td><td>LRS/ZRS vault không có dữ liệu ở region phụ.</td></tr>
+<tr><td>Diễn tập DR hằng quý mà không gián đoạn production</td><td>ASR test failover vào VNet cô lập</td><td>Planned/unplanned failover thật ảnh hưởng production.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-backup-dr" class="exam-tips"><h3 id="exam-tips-backup-dr">Tóm tắt</h3><div class="body">
+<ul><li>RPO ↔ backup/replication; RTO ↔ chạy sẵn + tự động hóa; backup luôn cần dù có replication.</li>
+<li>Recovery Services vault: VM, SQL/HANA trong VM, Files, MARS, MABS, ASR. Backup vault: disk, blob, PostgreSQL, AKS, ADLS.</li>
+<li>Chống ransomware: soft delete, immutable vault locked, MUA + Resource Guard, CMK, private endpoint.</li>
+<li>ASR: Azure-to-Azure, VMware/physical (appliance), Hyper-V; recovery plan, test failover cô lập, reprotect/failback.</li>
+<li>Azure SQL: PITR 1–35 ngày, LTR 10 năm, geo-restore cần backup GRS.</li>
+<li>Cross Region Restore cần vault GRS.</li></ul>
+</div></aside>

@@ -1,0 +1,100 @@
+<details class="topic" data-track="Cloud Workstations">
+<summary><span class="t-title">Cloud Workstations</span></summary>
+<div class="body">
+<h3>Kiến trúc</h3>
+<pre class="flow-diagram"><code class="language-text">Workstation cluster (theo region, gắn VPC — có thể Shared VPC, private)
+└── Workstation configuration (template do admin quản lý)
+    ├── machine type, persistent disk cho /home, container image (predefined hoặc custom)
+    ├── IDE: Code OSS (browser), JetBrains, kết nối VS Code/SSH
+    ├── idle timeout, running timeout, service account của workstation
+    └── IAM: ai được tạo/dùng workstation từ config này
+        └── Workstation (VM Compute Engine trong project của bạn, mỗi developer)</code></pre>
+<ul><li>Môi trường phát triển chạy trên Google Cloud, truy cập qua trình duyệt hoặc IDE local → <strong>mã nguồn nằm trong VPC của tổ chức</strong>, truy cập tài nguyên private (Artifact Registry, DB staging) không cần VPN rộng.</li>
+<li>Chuẩn hóa: mọi developer dùng cùng image → hết lỗi "chạy được trên máy tôi"; onboarding nhanh.</li>
+<li>Persistent disk giữ thư mục home giữa các phiên; dữ liệu khác mất khi VM dừng.</li>
+<li>Idle/running timeout tự tắt workstation → tiết kiệm chi phí và buộc nhận image mới khi khởi động lại.</li>
+<li>Bảo mật: cluster private (không public IP), VPC Service Controls, service account riêng của workstation, audit log.</li></ul>
+<h3>Bootstrap tooling bằng custom image</h3>
+<pre><code class="language-bash"># Dockerfile mở rộng base image Code OSS của Cloud Workstations (minh họa)
+# FROM us-central1-docker.pkg.dev/cloud-workstations-images/predefined/code-oss:latest
+# RUN apt-get update &amp;&amp; apt-get install -y terraform kubectl
+# COPY extensions/ /opt/code-oss/extensions/
+
+gcloud builds submit --tag us-central1-docker.pkg.dev/prj-tools/ws/code-oss-acme:2026.11
+gcloud workstations configs update cfg-backend --cluster=ws-cluster --region=us-central1 \
+  --container-custom-image=us-central1-docker.pkg.dev/prj-tools/ws/code-oss-acme:2026.11</code></pre>
+<p>Pipeline định kỳ rebuild custom image (vá lỗi, cập nhật SDK) và cập nhật configuration; workstation nhận image mới khi khởi động lại.</p>
+</div>
+</details>
+<details class="topic" data-track="Cloud Shell &amp; Google Cloud SDK">
+<summary><span class="t-title">Cloud Shell &amp; Google Cloud SDK</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Cloud Shell</th><th scope="col">Cloud Workstations</th></tr></thead><tbody><tr><td>Mục đích</td><td>Terminal quản trị nhanh trong console, có sẵn gcloud, kubectl, terraform</td><td>Môi trường dev đầy đủ, quản lý tập trung cho team</td></tr>
+<tr><td>Tài nguyên</td><td>VM tạm thời miễn phí, home directory bền 5 GB</td><td>Machine type tùy chọn, disk tùy chọn, có GPU nếu cần</td></tr>
+<tr><td>Mạng</td><td>Không nằm trong VPC của bạn</td><td>Gắn VPC, truy cập resource private</td></tr>
+<tr><td>Kiểm soát quản trị</td><td>Ít (có thể tắt Cloud Shell cho tổ chức)</td><td>Image, timeout, IAM, network do admin đặt</td></tr></tbody></table></div>
+<h3>Google Cloud SDK — điểm DevOps cần nhớ</h3>
+<ul><li><code>gcloud config configurations create prod</code> — tách profile theo môi trường (project, region, account).</li>
+<li><code>gcloud config set auth/impersonate_service_account sa-deploy@prj.iam.gserviceaccount.com</code> — chạy lệnh dưới danh tính SA mà không cần key.</li>
+<li><code>gcloud auth application-default login</code> — ADC cho thư viện client/Terraform khi chạy local.</li>
+<li><code>--format</code> và <code>--filter</code> để script hóa đầu ra (json, value(...)).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="AI hỗ trợ phát triển &amp; vận hành">
+<summary><span class="t-title">AI hỗ trợ phát triển &amp; vận hành</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Ở đâu</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Gemini Code Assist</td><td>IDE (VS Code, JetBrains, Cloud Workstations, Cloud Shell Editor)</td><td>Gợi ý/sinh code, giải thích code, sinh test; có trích dẫn nguồn khi gợi ý trùng dài với nguồn</td></tr>
+<tr><td>Gemini Cloud Assist</td><td>Google Cloud console, Cloud Hub, mobile app</td><td>Hỏi đáp về môi trường, thiết kế, phân tích log/metric/trace, <strong>investigation</strong> tìm root cause, gợi ý tối ưu chi phí</td></tr>
+<tr><td>Gemini CLI</td><td>Terminal (open source)</td><td>Agent dòng lệnh: đọc repo, chạy lệnh, gọi công cụ qua MCP</td></tr>
+<tr><td>Google Antigravity</td><td>Nền tảng phát triển agentic (desktop app, CLI, SDK)</td><td>Điều phối nhiều agent làm task song song; có thể dùng model qua project Gemini Enterprise Agent Platform của tổ chức</td></tr></tbody></table></div>
+<h3>Gemini Cloud Assist investigations</h3>
+<ul><li>Khởi chạy từ Logs Explorer (log Warning trở lên), từ alert của Cloud Monitoring, từ chat Cloud Assist hoặc trang Investigations.</li>
+<li>Kết quả: <strong>observations</strong> (có liên kết dữ liệu gốc), <strong>hypotheses</strong> (nguyên nhân khả dĩ), <strong>recommendations</strong>.</li>
+<li>Chỉ thấy những gì người/SA chạy investigation có quyền xem → vẫn tuân theo IAM.</li>
+<li>Là công cụ hỗ trợ: kỹ sư vẫn xác minh giả thuyết trước khi thay đổi production.</li></ul>
+<h3>Nguyên tắc dùng AI an toàn trong DevOps</h3>
+<ul><li>Code do AI sinh vẫn đi qua review, test, quét bảo mật trong pipeline như code thường.</li>
+<li>Agent thao tác hạ tầng dùng danh tính riêng, least privilege; thao tác phá hủy cần xác nhận của người.</li>
+<li>Không đưa secret vào prompt; dùng Secret Manager.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Model Context Protocol (MCP) servers">
+<summary><span class="t-title">Model Context Protocol (MCP) servers</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul><li>MCP là giao thức chuẩn để AI client (Gemini CLI, Antigravity, IDE agent) gọi <strong>tool</strong> và đọc <strong>context</strong> từ hệ thống bên ngoài.</li>
+<li><strong>Remote MCP server do Google quản lý</strong>: chạy trên hạ tầng Google, giao tiếp qua Streamable HTTP; endpoint khả dụng khi bật API của sản phẩm (ví dụ gcloud MCP, Gemini Cloud Assist MCP).</li>
+<li><strong>Local MCP server</strong>: process chạy trên máy dev/workstation (stdio), ví dụ server open source cho một công cụ nội bộ.</li></ul>
+<h3>Bảo mật &amp; quản trị</h3>
+<ul><li>Gọi MCP server của Google cần role <code>roles/mcp.toolUser</code> cộng với quyền của dịch vụ bên dưới; xác thực bằng danh tính người dùng (ADC/OAuth), không dùng API key cho Cloud Assist MCP.</li>
+<li>Có thể bật Model Armor để lọc prompt/response và ghi audit log tập trung cho các lần gọi tool.</li>
+<li>Agent chỉ làm được những gì danh tính của nó được phép → cấp quyền read-only cho tác vụ phân tích, tách SA cho tác vụ thay đổi.</li></ul>
+<h3>Cấu hình trong Gemini CLI (minh họa)</h3>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "cloud-assist": {
+      "httpUrl": "https://geminicloudassist.googleapis.com/mcp"
+    }
+  }
+}</code></pre>
+<p>Kiểm tra trong Gemini CLI bằng lệnh <code>/mcp list</code>. Cấu hình tương tự có thể đưa vào custom image của Cloud Workstations để mọi developer có sẵn.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Không cho mã nguồn lưu trên laptop, dev cần truy cập DB staging private</td><td>Cloud Workstations trong cluster private gắn VPC</td><td>Cloud Shell không nằm trong VPC; VPN cho mọi laptop mở rộng bề mặt tấn công</td></tr>
+<tr><td>Onboarding mất 2 ngày vì cài công cụ, mỗi người một phiên bản</td><td>Custom container image cho workstation configuration, rebuild bằng pipeline</td><td>Wiki hướng dẫn cài tay không chuẩn hóa được</td></tr>
+<tr><td>Chi phí workstation cao do dev quên tắt</td><td>Idle timeout và running timeout trong configuration</td><td>Script tắt VM thủ công là toil</td></tr>
+<tr><td>Admin cần chạy nhanh vài lệnh gcloud/kubectl, không cần môi trường dev</td><td>Cloud Shell</td><td>Dựng workstation cho việc này là thừa</td></tr>
+<tr><td>On-call muốn AI phân tích log lỗi và đề xuất nguyên nhân từ alert</td><td>Gemini Cloud Assist investigation từ alert/Logs Explorer</td><td>Gemini Code Assist tập trung vào code trong IDE</td></tr>
+<tr><td>Agent trong Gemini CLI cần gọi API Google Cloud qua MCP</td><td>Remote MCP server của Google + <code>roles/mcp.toolUser</code> + quyền dịch vụ tối thiểu</td><td>Cấp Owner cho agent "cho tiện" vi phạm least privilege</td></tr>
+<tr><td>Chạy lệnh với quyền SA deploy mà không tải key</td><td><code>auth/impersonate_service_account</code> + role Token Creator trên SA</td><td>Tải JSON key về máy dev</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-dev-environments" class="exam-tips"><h3 id="exam-tips-dev-environments">Tóm tắt</h3><div class="body">
+<ul><li>Cloud Workstations: cluster → configuration → workstation; custom image, idle/running timeout, private VPC, persistent home.</li>
+<li>Cloud Shell: terminal tạm có sẵn công cụ, home 5 GB, không trong VPC.</li>
+<li>Gemini Code Assist (IDE), Gemini Cloud Assist (console, investigations), Gemini CLI (terminal), Antigravity (agentic platform).</li>
+<li>MCP: remote server do Google quản lý qua HTTP, role <code>roles/mcp.toolUser</code>, Model Armor, audit log; agent luôn bị giới hạn bởi IAM.</li></ul>
+</div></aside>

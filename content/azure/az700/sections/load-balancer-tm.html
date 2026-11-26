@@ -1,0 +1,142 @@
+<details class="topic">
+<summary><span class="t-title">Chọn dịch vụ cân bằng tải</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Lớp</th><th scope="col">Phạm vi</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Azure Load Balancer</td><td>L4 (TCP/UDP), passthrough</td><td>Regional (Global tier cho cross-region)</td><td>Mọi giao thức TCP/UDP, độ trễ cực thấp, HA ports cho NVA, giữ IP client</td></tr>
+<tr><td>Gateway Load Balancer</td><td>L3/L4 transparent (VXLAN)</td><td>Regional</td><td>Chèn NVA bên thứ ba (firewall, IDS) trong suốt vào đường đi của LB/VM public IP</td></tr>
+<tr><td>Application Gateway</td><td>L7 HTTP(S) (và TCP/TLS proxy)</td><td>Regional</td><td>Path/host routing, TLS offload, WAF, rewrite, cookie affinity trong một region</td></tr>
+<tr><td>Front Door</td><td>L7 HTTP(S) tại edge</td><td>Global</td><td>Web toàn cầu, CDN, tăng tốc, WAF edge, failover đa region nhanh</td></tr>
+<tr><td>Traffic Manager</td><td>DNS</td><td>Global</td><td>Mọi giao thức (non-HTTP), định tuyến DNS theo priority/weighted/performance/geo, endpoint ngoài Azure</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Traffic HTTP(S)?</div><div class="arrow">↓ có → Internet-facing đa region? → Front Door; một region / nội bộ → Application Gateway</div><div class="node">Không HTTP(S): cần global?</div><div class="arrow">↓ có → cross-region Load Balancer (TCP/UDP, IP anycast) hoặc Traffic Manager (DNS)</div><div class="node">Regional L4</div><div class="arrow">↓ → Standard Load Balancer (public hoặc internal); cần chèn NVA trong suốt → Gateway Load Balancer</div></div>
+<ul>
+<li>Kết hợp phổ biến: Front Door → Application Gateway (WAF) → backend; Traffic Manager → Application Gateway ở nhiều region.</li>
+<li><strong>Basic Load Balancer đã retire 30/9/2025</strong>: thiết kế mới chỉ dùng Standard (hoặc Gateway); không trộn Basic/Standard.</li>
+</ul>
+<p><strong>So với AWS:</strong> Load Balancer ~ NLB; Gateway LB ~ GWLB; Application Gateway ~ ALB (+ WAF); Front Door ~ CloudFront + Global Accelerator; Traffic Manager ~ Route 53 routing policies.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Standard Load Balancer: public/internal, cross-region, Gateway LB</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Đặc điểm Standard LB</th><th scope="col">Chi tiết</th></tr></thead><tbody>
+<tr><td>Backend pool</td><td>VM/VMSS trong <strong>một VNet</strong>, NIC-based hoặc IP-based; tới 1.000 instance</td></tr>
+<tr><td>Health probe</td><td>TCP, HTTP, HTTPS; nguồn probe <code>168.63.129.16</code> (service tag <code>AzureLoadBalancer</code>) – NSG phải cho phép</td></tr>
+<tr><td>Secure by default</td><td>Public LB đóng inbound cho tới khi NSG cho phép</td></tr>
+<tr><td>Zone</td><td>Frontend zone-redundant hoặc zonal</td></tr>
+<tr><td>HA ports</td><td>Chỉ internal LB: một rule cân bằng mọi port/protocol – dùng cho NVA HA</td></tr>
+<tr><td>SLA</td><td>99,99%</td></tr>
+</tbody></table></div>
+<h3>Public vs internal</h3>
+<ul>
+<li><strong>Public</strong>: frontend Standard public IP/prefix; nhận traffic Internet; cung cấp outbound qua outbound rules.</li>
+<li><strong>Internal (ILB)</strong>: frontend IP private trong subnet; cân bằng tầng app/data, NVA (HA ports), nguồn cho <strong>Private Link service</strong>, truy cập qua peering (kể cả global) và từ on-prem. VM sau ILB cần outbound tường minh (NAT Gateway).</li>
+</ul>
+<h3>Regional vs cross-region (Global tier)</h3>
+<ul>
+<li>Cross-region LB: frontend <strong>Global public IP</strong> (anycast, static), backend là các <strong>Standard public LB regional</strong>; định tuyến tới region gần nhất còn khỏe, failover tức thì, giữ IP client, TCP/UDP. Triển khai ở một trong các <em>home region</em> được hỗ trợ. Chỉ public.</li>
+<li>Khác Traffic Manager: không phụ thuộc TTL DNS; khác Front Door: hỗ trợ mọi TCP/UDP chứ không chỉ HTTP.</li>
+</ul>
+<h3>Gateway Load Balancer</h3>
+<pre class="flow-diagram"><code class="language-text">Client ─▶ Public LB frontend (chained) ─▶ Gateway LB ─VXLAN(internal/external)─▶ NVA pool ─▶ Gateway LB ─▶ backend VM
+          (hoặc public IP của VM)           consumer chỉ cần tham chiếu frontend GWLB; NVA trong suốt, giữ flow symmetry</code></pre>
+<ul>
+<li>Chain bằng cách đặt <code>gatewayLoadBalancer</code> trên frontend IP config của Standard public LB hoặc NIC IP config có public IP.</li>
+<li>Backend pool cấu hình tunnel interface VXLAN (internal + external: identifier, port). Rule dùng HA ports.</li>
+<li>Provider (NVA) và consumer (ứng dụng) có thể khác subscription/tenant.</li>
+</ul>
+<pre><code class="language-bash">az network lb create -g rg-app -n lb-web --sku Standard \
+  --public-ip-address pip-lbweb --frontend-ip-name fe-web --backend-pool-name be-web
+az network lb create -g rg-net -n ilb-nva --sku Standard --vnet-name vnet-hub \
+  --subnet snet-nva --frontend-ip-name fe-nva --private-ip-address 10.0.5.10 --backend-pool-name be-nva
+az network lb rule create -g rg-net --lb-name ilb-nva -n ha-ports --protocol All \
+  --frontend-port 0 --backend-port 0 --frontend-ip fe-nva --backend-pool-name be-nva --probe probe-nva</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Load balancing rule, inbound NAT rule &amp; outbound rule</span></summary>
+<div class="body">
+<h3>Load balancing rule</h3>
+<ul>
+<li>Map frontend IP:port → backend pool:port, protocol TCP/UDP/All (HA ports), gắn health probe.</li>
+<li><strong>Distribution / session persistence</strong>: None (hash 5-tuple, mặc định), Client IP (2-tuple), Client IP and protocol (3-tuple).</li>
+<li><strong>Floating IP</strong> (direct server return): backend nhận gói với IP đích là frontend – cần cho SQL Always On listener, nhiều frontend cùng backend port.</li>
+<li>Idle timeout (mặc định 4 phút, có thể tăng) và <strong>TCP reset</strong> khi idle.</li>
+<li>Khi dùng outbound rule, đặt <code>disableOutboundSnat = true</code> trên load balancing rule.</li>
+</ul>
+<h3>Inbound NAT rule</h3>
+<ul>
+<li>Chuyển port frontend tới một VM cụ thể (ví dụ 50001 → VM1:22) hoặc dạng mới cho cả backend pool với <strong>frontend port range</strong> (mỗi instance một port).</li>
+<li>Thay thế an toàn hơn cho quản trị: Azure Bastion.</li>
+</ul>
+<h3>Outbound rule (SNAT)</h3>
+<ul>
+<li>Định nghĩa tường minh outbound cho backend pool qua frontend public IP/prefix; mỗi frontend IP cung cấp 64.000 SNAT port, chia cho instance (<em>allocated outbound ports</em> thủ công). Thêm frontend IP để tăng port.</li>
+<li>Không có outbound rule, VM sau public LB không được dùng frontend để ra Internet theo cách khuyến nghị; Microsoft khuyến nghị <strong>NAT Gateway</strong> cho outbound (ưu tiên hơn outbound rule).</li>
+<li>Triệu chứng SNAT exhaustion: kết nối outbound thất bại theo đợt; metric <code>SnatConnectionCount</code> với trạng thái Failed, <code>UsedSnatPorts</code>.</li>
+</ul>
+<pre><code class="language-bash">az network lb probe create -g rg-app --lb-name lb-web -n probe-http \
+  --protocol Http --port 80 --path /health --interval 5
+az network lb rule create -g rg-app --lb-name lb-web -n rule-https --protocol Tcp \
+  --frontend-port 443 --backend-port 443 --frontend-ip fe-web --backend-pool-name be-web \
+  --probe probe-http --load-distribution SourceIP --disable-outbound-snat true --enable-tcp-reset true
+az network lb inbound-nat-rule create -g rg-app --lb-name lb-web -n nat-ssh \
+  --protocol Tcp --frontend-ip fe-web --frontend-port-range-start 50000 \
+  --frontend-port-range-end 50099 --backend-port 22 --backend-pool-name be-web
+az network lb outbound-rule create -g rg-app --lb-name lb-web -n ob-web \
+  --frontend-ip-configs fe-web --address-pool be-web --protocol All \
+  --outbound-ports 10000 --idle-timeout 15</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure Traffic Manager</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Routing method</th><th scope="col">Hành vi</th><th scope="col">Ví dụ</th></tr></thead><tbody>
+<tr><td>Priority</td><td>Trả endpoint ưu tiên cao nhất còn khỏe</td><td>Active/passive DR</td></tr>
+<tr><td>Weighted</td><td>Chia theo trọng số (1–1000)</td><td>Canary, blue-green</td></tr>
+<tr><td>Performance</td><td>Endpoint có độ trễ mạng thấp nhất tới DNS resolver của client</td><td>Người dùng toàn cầu, nhiều region</td></tr>
+<tr><td>Geographic</td><td>Theo vị trí địa lý của truy vấn DNS (một vùng chỉ map một endpoint)</td><td>Chủ quyền dữ liệu, nội dung theo quốc gia; cần vùng "World" để không bỏ sót</td></tr>
+<tr><td>MultiValue</td><td>Trả nhiều endpoint khỏe (chỉ endpoint external IPv4/IPv6)</td><td>Client tự retry nhiều IP</td></tr>
+<tr><td>Subnet</td><td>Map dải IP nguồn của client resolver → endpoint</td><td>Người dùng mạng công ty tới endpoint riêng</td></tr>
+</tbody></table></div>
+<ul>
+<li>Endpoint: <strong>Azure</strong> (public IP có DNS name, App Service, cloud service), <strong>External</strong> (FQDN/IP ngoài Azure, on-prem), <strong>Nested</strong> (profile con – kết hợp phương thức, ví dụ Performance cha + Weighted con; <em>minimum child endpoints</em>).</li>
+<li>Health monitoring: HTTP/HTTPS/TCP, path, port, khoảng probe 30 s hoặc 10 s (fast), số lần lỗi chấp nhận, expected status code. Endpoint bị lỗi bị loại khỏi câu trả lời DNS.</li>
+<li>Failover phụ thuộc <strong>DNS TTL</strong> và cache của client – không tức thì; giảm TTL để failover nhanh hơn.</li>
+<li>Traffic Manager không là proxy: client kết nối thẳng endpoint, mọi giao thức đều được.</li>
+<li>Tên miền: <code>&lt;profile&gt;.trafficmanager.net</code>; dùng CNAME hoặc alias record ở apex trong Azure DNS. Traffic View, Real User Measurements để phân tích.</li>
+</ul>
+<pre><code class="language-bash">az network traffic-manager profile create -g rg-web -n tm-web \
+  --routing-method Priority --unique-dns-name contoso-web-tm --ttl 30 \
+  --protocol HTTPS --port 443 --path /health
+az network traffic-manager endpoint create -g rg-web --profile-name tm-web \
+  -n ep-eus --type azureEndpoints --target-resource-id pip-appgw-eus-id --priority 1
+az network traffic-manager endpoint create -g rg-web --profile-name tm-web \
+  -n ep-onprem --type externalEndpoints --target web.onprem.contoso.com --priority 2</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Cân bằng UDP game server toàn cầu, IP tĩnh duy nhất, failover tức thì</td><td>Cross-region Load Balancer (Global tier)</td><td>Front Door chỉ HTTP(S); Traffic Manager phụ thuộc TTL DNS.</td></tr>
+<tr><td>Hai NVA firewall HA cho mọi port trong hub</td><td>Internal Standard LB với HA ports</td><td>HA ports không có trên public LB; App Gateway chỉ L7.</td></tr>
+<tr><td>Chèn firewall bên thứ ba trong suốt trước public LB của ứng dụng, khác tenant</td><td>Gateway Load Balancer chain vào frontend</td><td>UDR không áp được cho traffic inbound tới public LB theo cách trong suốt.</td></tr>
+<tr><td>VM sau public LB lỗi kết nối outbound theo đợt</td><td>SNAT exhaustion → NAT Gateway hoặc thêm frontend IP/outbound ports</td><td>Tăng size VM không tăng SNAT port.</td></tr>
+<tr><td>Health probe lỗi dù app chạy, NSG có deny-all inbound</td><td>Cho phép service tag AzureLoadBalancer</td><td>Probe đến từ 168.63.129.16.</td></tr>
+<tr><td>SQL Server Always On listener sau ILB</td><td>Bật Floating IP trên rule</td><td>Không floating IP thì listener không nhận đúng IP đích.</td></tr>
+<tr><td>Người dùng EU chỉ tới endpoint EU vì quy định dữ liệu</td><td>Traffic Manager Geographic</td><td>Performance theo độ trễ, có thể đưa EU sang region khác.</td></tr>
+<tr><td>SSH tới từng VM trong pool qua một public IP</td><td>Inbound NAT rule (frontend port range) – hoặc tốt hơn Bastion</td><td>Load balancing rule phân phối ngẫu nhiên.</td></tr>
+<tr><td>Ứng dụng cần sticky theo IP client trên LB L4</td><td>Session persistence Client IP</td><td>Cookie affinity là tính năng App Gateway.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-load-balancer-tm" class="exam-tips"><h3 id="exam-tips-load-balancer-tm">Tóm tắt</h3><div class="body">
+<ul>
+<li>HTTP global → Front Door; HTTP regional → App Gateway; L4 regional → Standard LB; L4 global → cross-region LB; DNS mọi giao thức → Traffic Manager.</li>
+<li>Standard LB: một VNet, 1.000 instance, secure by default, HA ports (internal), 99,99%; Basic đã retire.</li>
+<li>Rule: 5-tuple mặc định, Client IP/Client IP+protocol, floating IP, TCP reset; inbound NAT; outbound rule 64.000 port/IP.</li>
+<li>Gateway LB: chain NVA trong suốt qua VXLAN.</li>
+<li>Traffic Manager: Priority, Weighted, Performance, Geographic, MultiValue, Subnet; nested; failover theo TTL.</li>
+</ul>
+</div></aside>

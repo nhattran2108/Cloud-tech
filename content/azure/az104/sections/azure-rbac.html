@@ -1,0 +1,155 @@
+<details class="topic" data-track="Mô hình Azure RBAC">
+<summary><span class="t-title">Mô hình Azure RBAC</span></summary>
+<div class="body">
+<h3>Ba thành phần của role assignment</h3>
+<div class="flow flow-h"><div class="node">Security principal<br>(user, group, service principal, managed identity)</div><div class="arrow">→</div><div class="node">Role definition<br>(tập permission)</div><div class="arrow">→</div><div class="node">Scope<br>(MG, subscription, RG, resource)</div></div>
+<ul><li><strong>Role assignment</strong> = principal + role + scope. Quyền hiệu lực = <strong>hợp (union)</strong> mọi assignment áp lên principal (trực tiếp và qua group) tại scope đó và các scope cha.</li>
+<li>Mô hình <strong>additive</strong>: không có "deny" trong role assignment. <code>NotActions</code> chỉ là trừ bớt khỏi role đó, <strong>không</strong> chặn quyền mà role khác cấp.</li>
+<li><strong>Deny assignment</strong> chặn tuyệt đối, được đánh giá trước; bạn không tự tạo trực tiếp — do Azure tạo cho managed application, <strong>deployment stacks</strong> (deny settings)...</li>
+<li>Thay đổi assignment có thể mất vài phút để có hiệu lực (cache token); đăng xuất/đăng nhập lại khi thử.</li></ul>
+<h3>Entra role vs Azure role</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đặc điểm</th><th scope="col">Microsoft Entra role</th><th scope="col">Azure RBAC role</th></tr></thead><tbody><tr><td>Quản lý</td><td>Object directory: user, group, app, license, domain</td><td>Resource Azure: VM, storage, network...</td></tr>
+<tr><td>Scope</td><td>Tenant, administrative unit, app</td><td>Management group, subscription, resource group, resource</td></tr>
+<tr><td>Ví dụ</td><td>Global Administrator, User Administrator</td><td>Owner, Contributor, Reader</td></tr></tbody></table></div>
+<ul><li>Global Administrator mặc định <strong>không</strong> có quyền trên subscription; có thể bật <em>Access management for Azure resources</em> (elevate access) để nhận User Access Administrator tại root scope <code>/</code> — dùng để lấy lại quyền khi subscription "mồ côi", sau đó tắt.</li></ul>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Role assignment tại scope, kế thừa xuống</td><td>Policy gắn identity/resource; không kế thừa giữa account</td><td>Allow policy binding, kế thừa org → folder → project</td></tr>
+<tr><td>Deny assignment (hệ thống tạo)</td><td>Explicit Deny, SCP</td><td>Deny policy</td></tr>
+<tr><td>Managed identity</td><td>IAM role cho EC2/Lambda</td><td>Service account gắn VM</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Built-in role cần thuộc">
+<summary><span class="t-title">Built-in role cần thuộc</span></summary>
+<div class="body">
+<h3>Role tổng quát (control plane)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Quản lý resource</th><th scope="col">Gán quyền cho người khác</th></tr></thead><tbody><tr><td><strong>Owner</strong></td><td>Toàn quyền</td><td>Có</td></tr>
+<tr><td><strong>Contributor</strong></td><td>Toàn quyền tạo/sửa/xóa</td><td><strong>Không</strong> (NotActions gồm <code>Microsoft.Authorization/*/Write</code>, Delete), không quản lý Blueprint/share gallery</td></tr>
+<tr><td><strong>Reader</strong></td><td>Chỉ xem</td><td>Không</td></tr>
+<tr><td><strong>User Access Administrator</strong></td><td>Không quản lý resource</td><td>Có — quản lý role assignment</td></tr>
+<tr><td><strong>Role Based Access Control Administrator</strong></td><td>Không</td><td>Có, và hỗ trợ <em>condition</em> giới hạn role nào được gán (an toàn hơn UAA)</td></tr></tbody></table></div>
+<h3>Role theo dịch vụ hay ra đề</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Cho phép</th><th scope="col">Không cho phép</th></tr></thead><tbody><tr><td>Virtual Machine Contributor</td><td>Tạo/quản lý VM, disk, extension</td><td>Đăng nhập VM; quản lý VNet/storage account mà VM nối tới (cần thêm role ở đó)</td></tr>
+<tr><td>Virtual Machine Administrator Login / User Login</td><td>Đăng nhập VM bằng Entra ID (admin / user thường)</td><td>Quản lý VM</td></tr>
+<tr><td>Network Contributor</td><td>VNet, NSG, LB, public IP, DNS... </td><td>VM</td></tr>
+<tr><td>Storage Account Contributor</td><td>Quản lý storage account, <strong>list keys</strong> (nên gián tiếp đọc được dữ liệu bằng key)</td><td>Data action qua Entra</td></tr>
+<tr><td>Storage Blob Data Owner / Contributor / Reader</td><td>Data plane blob qua Entra ID (Owner thêm quyền set ACL POSIX trên ADLS Gen2)</td><td>Quản lý account</td></tr>
+<tr><td>Storage File Data SMB Share Reader / Contributor / Elevated Contributor</td><td>Share-level permission cho Azure Files</td><td>—</td></tr>
+<tr><td>Backup Contributor / Operator / Reader</td><td>Quản lý backup / chạy backup-restore không xóa backup / chỉ xem</td><td>Operator không xóa backup hay tạo vault</td></tr>
+<tr><td>Monitoring Contributor / Reader</td><td>Cấu hình alert, diagnostic / chỉ đọc dữ liệu monitor</td><td>—</td></tr>
+<tr><td>Key Vault Secrets User / Administrator</td><td>Đọc secret / quản lý data plane Key Vault (RBAC model)</td><td>—</td></tr>
+<tr><td>Cost Management Reader / Contributor</td><td>Xem chi phí / tạo budget, export</td><td>Quản lý resource</td></tr>
+<tr><td>Tag Contributor</td><td>Quản lý tag mà không có quyền với resource</td><td>Sửa resource</td></tr></tbody></table></div>
+<ul><li>Phân biệt <strong>Actions</strong> (control plane, qua ARM) và <strong>DataActions</strong> (data plane: đọc blob, gửi message). Owner/Contributor không tự có DataActions blob — truy cập dữ liệu qua portal có thể dùng access key nếu account cho phép shared key.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Scope và kế thừa">
+<summary><span class="t-title">Scope và kế thừa</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Root management group ("/")  ← Tenant Root Group
+└── Management group: Corp
+    ├── Management group: Prod
+    │   └── Subscription: Prod-01
+    │       ├── Resource group: rg-web
+    │       │   └── Resource: vm-web01
+    │       └── Resource group: rg-data
+    └── Subscription: Dev-01
+Role gán ở cấp nào → áp cho mọi cấp con bên dưới (không gỡ được ở cấp con).</code></pre>
+<pre><code class="language-bash"># Gán role ở các scope khác nhau
+az role assignment create --assignee "sg-ops@contoso.com" --role "Reader" \
+  --scope "/providers/Microsoft.Management/managementGroups/Corp"
+az role assignment create --assignee-object-id &lt;group-object-id&gt; --assignee-principal-type Group \
+  --role "Contributor" --scope "/subscriptions/&lt;sub-id&gt;/resourceGroups/rg-web"
+az role assignment create --assignee an.nguyen@contoso.com --role "Virtual Machine Contributor" \
+  --scope "/subscriptions/&lt;sub-id&gt;/resourceGroups/rg-web/providers/Microsoft.Compute/virtualMachines/vm-web01"
+
+# Xem assignment, kể cả kế thừa từ scope cha
+az role assignment list --assignee an.nguyen@contoso.com --all --include-inherited -o table
+az role assignment list --resource-group rg-web --include-inherited --include-groups -o table
+
+# PowerShell
+New-AzRoleAssignment -SignInName an.nguyen@contoso.com -RoleDefinitionName "Reader" -ResourceGroupName rg-data
+Get-AzRoleAssignment -ResourceGroupName rg-data</code></pre>
+<h3>Nguyên tắc chọn scope</h3>
+<ul><li>Least privilege: gán ở <strong>scope hẹp nhất</strong> đủ dùng; gán cho <strong>group</strong> thay vì từng user.</li>
+<li>Quyền chung cho nhiều subscription (auditor, security) → gán ở management group.</li>
+<li>Giới hạn: có giới hạn số role assignment mỗi subscription (hàng nghìn) và custom role mỗi tenant — gán cho group giúp tránh chạm giới hạn.</li>
+<li>Di chuyển resource sang RG/subscription khác: assignment gán <em>trực tiếp</em> trên resource bị mất; assignment kế thừa thì theo scope mới.</li>
+<li>Chuyển subscription sang tenant Entra khác: <strong>mọi role assignment bị xóa</strong>, managed identity phải tạo lại.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Custom role">
+<summary><span class="t-title">Custom role</span></summary>
+<div class="body">
+<pre><code class="language-json">{
+  "Name": "VM Operator (start/stop)",
+  "IsCustom": true,
+  "Description": "Start, restart, deallocate VM; không tạo/xóa",
+  "Actions": [
+    "Microsoft.Compute/virtualMachines/read",
+    "Microsoft.Compute/virtualMachines/start/action",
+    "Microsoft.Compute/virtualMachines/restart/action",
+    "Microsoft.Compute/virtualMachines/deallocate/action",
+    "Microsoft.Resources/subscriptions/resourceGroups/read"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000",
+    "/providers/Microsoft.Management/managementGroups/Corp"
+  ]
+}</code></pre>
+<ul><li>Format permission: <code>{Company}.{ProviderName}/{resourceType}/{action}</code>; wildcard <code>*</code> được phép (vd. <code>Microsoft.Network/*/read</code>).</li>
+<li><strong>AssignableScopes</strong> quyết định role dùng được ở đâu (management group, subscription, RG). Chỉ có thể chứa <strong>một</strong> management group; custom role có DataActions không gán ở scope management group.</li>
+<li>Tạo/sửa custom role cần <code>Microsoft.Authorization/roleDefinitions/write</code> trên mọi assignable scope (Owner hoặc User Access Administrator).</li>
+<li>Cách nhanh: clone built-in role trong portal (<em>Access control (IAM) &gt; Add &gt; Add custom role &gt; Clone a role</em>) hoặc xuất JSON role có sẵn rồi sửa.</li></ul>
+<pre><code class="language-bash">az role definition list --name "Virtual Machine Contributor" --output json &gt; vmc.json
+az role definition create --role-definition @vm-operator.json
+az role definition update --role-definition @vm-operator.json
+az provider operation show --namespace Microsoft.Compute -o table   # tra cứu action</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Đọc và kiểm tra quyền truy cập">
+<summary><span class="t-title">Đọc và kiểm tra quyền truy cập</span></summary>
+<div class="body">
+<h3>Công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời câu hỏi</th></tr></thead><tbody><tr><td>Access control (IAM) &gt; <strong>Check access</strong></td><td>Một user/group/SP có role nào tại scope này (trực tiếp, qua group, kế thừa)</td></tr>
+<tr><td>IAM &gt; <strong>Role assignments</strong> (cột Scope: <em>This resource</em> / <em>Inherited</em>)</td><td>Assignment đến từ đâu</td></tr>
+<tr><td>IAM &gt; <strong>Deny assignments</strong></td><td>Có deny nào chặn không</td></tr>
+<tr><td>IAM &gt; Roles &gt; xem permissions</td><td>Role có Actions/NotActions/DataActions nào</td></tr>
+<tr><td>Activity log (Administrative, operation <code>Create role assignment</code>)</td><td>Ai gán/gỡ quyền, khi nào</td></tr>
+<tr><td>Privileged Identity Management (P2)</td><td>Assignment eligible vs active, just-in-time, phê duyệt</td></tr></tbody></table></div>
+<h3>Cách suy luận trong đề</h3>
+<ol><li>Liệt kê mọi assignment của user: trực tiếp + qua <strong>mọi group</strong> user là thành viên.</li>
+<li>Với mỗi assignment, kiểm tra scope có chứa resource đang hỏi không (scope cha bao scope con).</li>
+<li>Gộp permission (union). <code>NotActions</code> của role A không trừ permission của role B.</li>
+<li>Kiểm tra deny assignment và <strong>resource lock</strong> (lock chặn cả Owner) và Azure Policy deny.</li>
+<li>Phân biệt control plane với data plane (Reader trên storage account không đọc blob qua Entra).</li></ol>
+<div class="table-wrap"><table><thead><tr><th scope="col">Ví dụ</th><th scope="col">Kết luận</th></tr></thead><tbody><tr><td>User1: Reader ở subscription, Contributor ở rg-web</td><td>Sửa được resource trong rg-web, chỉ xem ở RG khác</td></tr>
+<tr><td>User2: Contributor ở subscription; RG rg-data có lock ReadOnly</td><td>Không sửa/xóa được gì trong rg-data</td></tr>
+<tr><td>User3: Owner ở rg-web, muốn gán role cho người khác ở subscription</td><td>Không được — chỉ gán được trong rg-web</td></tr>
+<tr><td>User4: Virtual Machine Contributor, muốn gắn VM vào subnet ở rg-net</td><td>Thiếu quyền <code>Microsoft.Network/virtualNetworks/subnets/join/action</code> trên subnet (vd. Network Contributor)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Team cần tạo/xóa mọi resource trong một RG nhưng không được cấp quyền cho ai</td><td>Contributor ở scope RG</td><td>Owner cho phép gán quyền; gán ở subscription quá rộng</td></tr>
+<tr><td>Helpdesk chỉ quản lý role assignment, không đụng resource</td><td>User Access Administrator (hoặc RBAC Administrator có condition)</td><td>Owner dư quyền quản lý resource</td></tr>
+<tr><td>Nhân viên chỉ được start/stop VM</td><td>Custom role với các action start/deallocate/restart/read</td><td>Virtual Machine Contributor cho phép tạo/xóa VM</td></tr>
+<tr><td>Custom role phải dùng được ở 3 subscription</td><td>Thêm 3 subscription (hoặc management group cha) vào AssignableScopes</td><td>Tạo 3 role trùng lặp tốn công; role không tự xuất hiện ngoài assignable scope</td></tr>
+<tr><td>Ứng dụng trên VM đọc blob không dùng key</td><td>Bật managed identity cho VM + Storage Blob Data Reader trên container/account</td><td>Reader là control plane; Storage Account Contributor đọc qua key, không least privilege</td></tr>
+<tr><td>Global Admin không thấy subscription nào sau khi admin cũ nghỉ</td><td>Elevate access (Access management for Azure resources) rồi tự gán role</td><td>Entra role không tự cấp quyền resource; mở ticket không cần thiết</td></tr>
+<tr><td>Auditor cần xem mọi resource trong 40 subscription hiện có và sắp tạo</td><td>Reader cho group auditor tại management group cha</td><td>Gán từng subscription bỏ sót subscription mới</td></tr>
+<tr><td>User có Contributor nhưng xóa RG báo lỗi</td><td>Kiểm tra resource lock CanNotDelete (hoặc policy/deny assignment)</td><td>Contributor đủ quyền xóa; vấn đề không phải thiếu role</td></tr>
+<tr><td>Muốn biết vì sao user có quyền trên VM</td><td>IAM &gt; Check access trên VM; xem cột scope Inherited</td><td>Activity log chỉ cho biết thay đổi, không tổng hợp quyền hiệu lực</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-azure-rbac" class="exam-tips"><h3 id="exam-tips-azure-rbac">Tóm tắt</h3><div class="body">
+<ul><li>Role assignment = principal + role definition + scope; kế thừa từ management group → subscription → RG → resource; quyền cộng dồn.</li>
+<li>Owner (quản lý + gán quyền), Contributor (quản lý, không gán quyền), Reader, User Access Administrator (chỉ gán quyền).</li>
+<li>NotActions không phải deny; deny assignment do hệ thống tạo; lock và policy có thể chặn cả Owner.</li>
+<li>Actions (control plane) ≠ DataActions (data plane): Storage Blob Data * để đọc/ghi blob qua Entra.</li>
+<li>Custom role: JSON với AssignableScopes; tạo bằng clone role hoặc <code>az role definition create</code>.</li>
+<li>Kiểm tra bằng IAM Check access; chuyển subscription sang tenant khác mất mọi role assignment.</li></ul>
+</div></aside>

@@ -1,0 +1,132 @@
+<details class="topic" data-track="CodeArtifact: quản lý package">
+<summary><span class="t-title">CodeArtifact: quản lý package</span></summary>
+<div class="body">
+<h3>Cấu trúc</h3>
+<pre class="flow-diagram"><code class="language-text">Domain (một KMS key, domain policy, dedup lưu trữ giữa các repo)
+├── Repository "team-app"      (package nội bộ)
+│     └── upstream → "shared-libs"
+├── Repository "shared-libs"
+│     └── upstream → "npm-store"
+└── Repository "npm-store"
+      └── external connection → public:npmjs</code></pre>
+<ul><li>Hỗ trợ npm, PyPI, Maven, NuGet, Swift, Ruby, Cargo, generic... Client dùng công cụ quen thuộc (npm, pip, mvn).</li>
+<li><strong>Upstream repository</strong>: request không tìm thấy ở repo hiện tại sẽ tìm tiếp lên chuỗi upstream; package lấy về được giữ lại (cache) ở repo downstream.</li>
+<li><strong>External connection</strong>: kết nối tới public registry; mỗi repository tối đa một external connection. Mô hình khuyến nghị: một repo "store" giữ external connection, các repo khác dùng nó làm upstream.</li>
+<li><strong>Domain</strong>: gom nhiều repo, nhiều account; asset chỉ lưu một lần dù nằm ở nhiều repo. Chia sẻ cross-account qua <strong>domain policy</strong> + <strong>repository policy</strong>.</li></ul>
+<h3>Xác thực</h3>
+<pre><code class="language-text">aws codeartifact login --tool npm --domain corp --domain-owner 111122223333 --repository team-app
+# hoặc lấy token thủ công
+aws codeartifact get-authorization-token --domain corp --query authorizationToken --output text</code></pre>
+<p>Token mặc định sống 12 giờ (cấu hình 15 phút – 12 giờ; giá trị 0 = bằng thời gian còn lại của role session). Trong CodeBuild, chạy <code>login</code> ở phase install/pre_build; service role cần <code>codeartifact:GetAuthorizationToken</code>, <code>codeartifact:ReadFromRepository</code> và <code>sts:GetServiceBearerToken</code>.</p>
+<h3>Kiểm soát &amp; tự động hóa</h3>
+<ul><li>Package version status: Published, Unlisted, Archived, Disposed — dùng để "rút" bản lỗi.</li>
+<li>Package origin controls: chặn publish trực tiếp hoặc chặn ingest từ upstream cho một package (chống dependency confusion).</li>
+<li>Event publish package → EventBridge → kích hoạt pipeline/CodeBuild của service phụ thuộc.</li>
+<li>Truy cập từ VPC không qua Internet: VPC endpoint <code>codeartifact.api</code> và <code>codeartifact.repositories</code> (+ S3 gateway endpoint).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Amazon ECR &amp; image scanning">
+<summary><span class="t-title">Amazon ECR &amp; image scanning</span></summary>
+<div class="body">
+<h3>Tính năng chính cho pipeline</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Tag immutability</td><td>Không cho ghi đè tag (ví dụ <code>v1.2.0</code>); deploy theo tag bất biến hoặc digest</td></tr>
+<tr><td>Lifecycle policy</td><td>Tự xóa image cũ (theo số lượng, tuổi, tag prefix, untagged)</td></tr>
+<tr><td>Replication</td><td>Sao chép image cross-Region / cross-account ở cấp registry (có filter theo repo prefix)</td></tr>
+<tr><td>Pull through cache</td><td>Cache image từ registry upstream (Docker Hub, ECR Public, Quay, GitHub CR...) vào ECR riêng, giảm rate limit và phụ thuộc Internet</td></tr>
+<tr><td>Repository creation template</td><td>Áp cấu hình mặc định (encryption, lifecycle, policy) cho repo tạo tự động bởi replication/pull through cache</td></tr>
+<tr><td>Repository policy</td><td>Cho account khác pull (ECS/EKS ở account workload)</td></tr>
+<tr><td>Encryption</td><td>AES-256 mặc định hoặc KMS</td></tr></tbody></table></div>
+<h3>Basic vs Enhanced scanning</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Basic scanning</th><th scope="col">Enhanced scanning</th></tr></thead><tbody><tr><td>Cung cấp bởi</td><td>ECR (công nghệ AWS native; Clair đã bị loại bỏ)</td><td>Amazon Inspector</td></tr>
+<tr><td>Phạm vi</td><td>Lỗ hổng OS package</td><td>OS package + package ngôn ngữ lập trình</td></tr>
+<tr><td>Tần suất</td><td>Scan on push hoặc thủ công</td><td>Scan on push + continuous scanning khi có CVE mới</td></tr>
+<tr><td>Kết quả</td><td>ECR console/API, event EventBridge</td><td>Inspector findings, Security Hub, EventBridge</td></tr></tbody></table></div>
+<h3>Cổng chặn lỗ hổng trong pipeline</h3>
+<div class="flow"><div class="node">CodeBuild build + push image</div>
+<div class="arrow">↓</div>
+<div class="node">Chờ kết quả scan (ecr wait image-scan-complete / describe-image-scan-findings) hoặc Inspector SBOM scan</div>
+<div class="arrow">↓</div>
+<div class="node">Có CRITICAL/HIGH → build fail (exit 1) → pipeline dừng</div>
+<div class="arrow">↓</div>
+<div class="node">Sạch → deploy</div></div>
+<ul><li>Inspector cung cấp công cụ <code>inspector-sbomgen</code> + Scan API để quét image/SBOM ngay trong CI trước khi push.</li>
+<li>Muốn phản ứng với CVE mới trên image <em>đã deploy</em>: enhanced scanning (continuous) + EventBridge → thông báo/tạo ticket/rebuild.</li>
+<li>Ký image: AWS Signer với Notation; xác minh khi deploy (ví dụ admission controller trên EKS).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm thử tự động trong pipeline">
+<summary><span class="t-title">Kiểm thử tự động trong pipeline</span></summary>
+<div class="body">
+<h3>Vị trí từng loại test</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại test</th><th scope="col">Stage</th><th scope="col">Công cụ AWS thường dùng</th></tr></thead><tbody><tr><td>Lint, unit test, coverage</td><td>Build</td><td>CodeBuild + report group</td></tr>
+<tr><td>SAST, SCA, IaC scan</td><td>Build / pull request</td><td>Inspector code security, cfn-lint, cfn-guard, cdk-nag, Checkov (OSS)</td></tr>
+<tr><td>Container scan</td><td>Sau build image</td><td>ECR basic/enhanced scanning, Inspector</td></tr>
+<tr><td>Integration / API test</td><td>Sau deploy môi trường test</td><td>CodeBuild chạy test; Step Functions/Lambda điều phối</td></tr>
+<tr><td>End-to-end / UI</td><td>Staging</td><td>CodeBuild với headless browser; CloudWatch Synthetics canary</td></tr>
+<tr><td>Load / performance</td><td>Staging</td><td>Distributed Load Testing on AWS (solution), công cụ OSS trên CodeBuild/ECS</td></tr>
+<tr><td>Resilience / chaos</td><td>Staging hoặc Prod có kiểm soát</td><td>AWS Fault Injection Service (FIS) với stop condition là CloudWatch alarm</td></tr>
+<tr><td>Smoke test sau deploy</td><td>Trong deployment</td><td>CodeDeploy hook (ValidateService, AfterAllowTestTraffic), ECS lifecycle hook</td></tr>
+<tr><td>Mobile/web device</td><td>Test</td><td>AWS Device Farm</td></tr></tbody></table></div>
+<h3>CodeBuild test report</h3>
+<ul><li>Report group lưu kết quả test theo thời gian; xem pass rate, duration, xu hướng.</li>
+<li>Định dạng test: JUnit XML (mặc định), NUnit, NUnit3, TestNG, Cucumber JSON, Visual Studio TRX. Coverage: JaCoCo, Cobertura, Clover, SimpleCov.</li>
+<li>Test fail làm command trả exit code ≠ 0 → phase BUILD fail → action fail → pipeline dừng.</li></ul>
+<h3>Mô hình test environment tạm thời</h3>
+<div class="flow flow-h"><span class="node">PR mở</span>
+<span class="arrow">→</span>
+<span class="node">Pipeline (V2, trigger pull request) tạo stack tạm</span>
+<span class="arrow">→</span>
+<span class="node">Integration test</span>
+<span class="arrow">→</span>
+<span class="node">Báo kết quả vào PR</span>
+<span class="arrow">→</span>
+<span class="node">PR đóng → xóa stack</span></div>
+<h3>Review code</h3>
+<p>CodeGuru Reviewer không nhận repository association mới từ 11/2025; CodeGuru Security đã ngừng (11/2025). Không chọn chúng làm giải pháp mới; thay thế bằng Inspector code security, Amazon Q Developer code review hoặc công cụ SAST trong CodeBuild.</p>
+</div>
+</details>
+<details class="topic" data-track="Quản lý artifact &amp; promotion">
+<summary><span class="t-title">Quản lý artifact &amp; promotion</span></summary>
+<div class="body">
+<h3>Nguyên tắc</h3>
+<ul><li><strong>Build once, deploy many</strong>: cùng một artifact (image digest, zip version) đi qua Dev → Staging → Prod; không build lại ở mỗi môi trường.</li>
+<li>Gắn version/commit SHA vào tên artifact hoặc tag image; tránh <code>latest</code> trong production.</li>
+<li>S3 artifact: bật versioning, mã hóa KMS, lifecycle để dọn bản cũ.</li>
+<li>Lambda: code zip trên S3 (CloudFormation <code>S3Key</code> + <code>S3ObjectVersion</code>) hoặc container image ECR.</li></ul>
+<h3>Loại artifact và kho lưu trữ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Artifact</th><th scope="col">Kho</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Library npm/Maven/PyPI nội bộ</td><td>CodeArtifact</td><td>Upstream + external connection</td></tr>
+<tr><td>Container image</td><td>ECR</td><td>Immutable tag, scanning, replication</td></tr>
+<tr><td>Bundle CodeDeploy, template, zip Lambda</td><td>S3</td><td>Versioning; artifact store của CodePipeline</td></tr>
+<tr><td>AMI</td><td>EC2 Image Builder → AMI</td><td>Pipeline image có test component; phân phối cross-account/Region; lưu AMI ID vào Parameter Store</td></tr>
+<tr><td>Template dùng chung</td><td>Service Catalog product, CloudFormation registry module</td><td>Tái sử dụng chuẩn hóa</td></tr></tbody></table></div>
+<h3>EC2 Image Builder (golden AMI)</h3>
+<div class="flow"><div class="node">Recipe (base image + build components)</div>
+<div class="arrow">↓</div>
+<div class="node">Build instance → test components</div>
+<div class="arrow">↓</div>
+<div class="node">Distribution (Region / account / launch template)</div>
+<div class="arrow">↓</div>
+<div class="node">Event/SNS → cập nhật Parameter Store → Instance Refresh ASG</div></div>
+<p>Image Builder chạy theo lịch hoặc khi base image cập nhật; Inspector có thể quét image trong quá trình build.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Build trong VPC không có Internet nhưng cần package npm public</td><td>CodeArtifact repo có external connection tới npmjs + VPC endpoint CodeArtifact</td><td>CodeArtifact tự lấy package public về; build chỉ cần gọi endpoint riêng</td></tr>
+<tr><td>Nhiều team, nhiều account dùng chung thư viện nội bộ, lưu trữ không trùng lặp</td><td>Một CodeArtifact domain + domain policy cho các account</td><td>Tạo domain riêng mỗi account làm trùng và khó chia sẻ</td></tr>
+<tr><td>Chặn kẻ xấu publish package trùng tên package nội bộ lên npm public</td><td>Package origin controls (chặn upstream cho package nội bộ)</td><td>Dependency confusion; chỉ dùng upstream mà không chặn là chưa đủ</td></tr>
+<tr><td>Phát hiện lỗ hổng gói Python/Java trong image và cảnh báo khi CVE mới công bố</td><td>ECR enhanced scanning (Inspector), continuous scan</td><td>Basic scanning chỉ OS package và không scan liên tục</td></tr>
+<tr><td>Build hay fail vì Docker Hub rate limit</td><td>ECR pull through cache cho Docker Hub</td><td>Lưu credential Docker Hub trong Secrets Manager cho rule cache; không cần tự mirror</td></tr>
+<tr><td>Image phải chạy ở 3 Region, giảm thời gian pull</td><td>ECR replication cross-Region</td><td>Không cần pipeline push nhiều lần</td></tr>
+<tr><td>Image tag <code>prod</code> bị ghi đè làm rollback sai phiên bản</td><td>Tag immutability + deploy theo tag version hoặc digest</td><td>Mutable tag không truy vết được phiên bản</td></tr>
+<tr><td>Cần dashboard xu hướng pass/fail test qua các build</td><td>CodeBuild report group</td><td>Đọc log thủ công không có lịch sử tổng hợp</td></tr>
+<tr><td>Đề yêu cầu review code tự động bằng CodeGuru Reviewer cho repo mới</td><td>Chọn Inspector code security / công cụ SAST trong CodeBuild</td><td>CodeGuru Reviewer đã đóng association mới từ 11/2025</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-artifacts-testing" class="exam-tips"><h3 id="exam-tips-artifacts-testing">Tóm tắt</h3><div class="body">
+<ul><li>CodeArtifact: domain → repository → upstream → external connection (tối đa 1/repo); token mặc định 12 giờ; origin controls chống dependency confusion.</li>
+<li>ECR: immutable tag, lifecycle policy, replication, pull through cache; basic scan (OS) vs enhanced scan (Inspector, OS + language, continuous).</li>
+<li>Test fail → exit code ≠ 0 → pipeline dừng; report group cho test/coverage.</li>
+<li>Build once, deploy many; AMI qua EC2 Image Builder; FIS cho kiểm thử khả năng chịu lỗi.</li></ul>
+</div></aside>

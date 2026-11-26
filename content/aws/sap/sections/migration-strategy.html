@@ -1,0 +1,148 @@
+<details class="topic" data-track="7 chiến lược migration (7R)">
+<summary><span class="t-title">7 chiến lược migration (7R)</span></summary>
+<div class="body">
+<h3>Bảng 7R</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Ý nghĩa</th><th scope="col">Công sức / lợi ích cloud</th><th scope="col">Dấu hiệu trong đề</th><th scope="col">Công cụ tiêu biểu</th></tr></thead><tbody><tr><td>Retire</td><td>Tắt bỏ ứng dụng không còn giá trị</td><td>Thấp / giảm chi phí ngay</td><td>Ít người dùng, trùng chức năng</td><td>Kết quả discovery (utilization)</td></tr>
+<tr><td>Retain</td><td>Giữ lại on-prem (tạm thời)</td><td>Không</td><td>Phụ thuộc phần cứng, mới đầu tư, chưa sẵn sàng, ràng buộc pháp lý</td><td>Hybrid networking</td></tr>
+<tr><td>Rehost (lift-and-shift)</td><td>Chuyển nguyên trạng lên EC2</td><td>Thấp / ít tối ưu</td><td>Deadline gấp (hết hạn data center), quy mô lớn</td><td>AWS Transform MGN</td></tr>
+<tr><td>Relocate</td><td>Chuyển nền tảng ảo hóa/container nguyên trạng ở mức hypervisor/cluster</td><td>Rất thấp</td><td>VMware sang VMware trên AWS, container sang EKS không đổi</td><td>Giải pháp VMware trên AWS, công cụ của nền tảng</td></tr>
+<tr><td>Replatform (lift-tinker-shift)</td><td>Đổi vài thành phần sang managed, không đổi kiến trúc lõi</td><td>Trung bình / lợi ích nhanh</td><td>"Giảm vận hành database" nhưng "ít thay đổi code"</td><td>DMS sang RDS, Elastic Beanstalk, container hóa</td></tr>
+<tr><td>Repurchase (drop-and-shop)</td><td>Chuyển sang SaaS/sản phẩm khác</td><td>Thay đổi quy trình</td><td>CRM, HR, email tự host</td><td>AWS Marketplace</td></tr>
+<tr><td>Refactor / re-architect</td><td>Thiết kế lại cloud-native</td><td>Cao / lợi ích lớn nhất</td><td>Cần scale, agility, tính năng mới không làm được với kiến trúc cũ</td><td>Lambda, ECS/EKS, DynamoDB, event-driven</td></tr></tbody></table></div>
+<h3>Chọn R như thế nào</h3>
+<div class="flow"><div class="node">Còn giá trị nghiệp vụ? Không → Retire</div>
+<div class="arrow">↓ Có</div>
+<div class="node">Có thể chuyển lúc này? Không → Retain</div>
+<div class="arrow">↓ Có</div>
+<div class="node">Có SaaS thay thế tốt hơn? Có → Repurchase</div>
+<div class="arrow">↓ Không</div>
+<div class="node">Áp lực thời gian lớn? Có → Rehost / Relocate (tối ưu sau)</div>
+<div class="arrow">↓ Không</div>
+<div class="node">Lợi ích từ managed service đủ lớn với ít sửa code? → Replatform; cần thay đổi căn bản → Refactor</div></div>
+<p>Thực tế thường kết hợp: rehost nhanh để thoát data center, sau đó replatform/refactor theo từng ứng dụng (xem nhóm Hiện đại hóa ứng dụng).</p>
+</div>
+</details>
+<details class="topic" data-track="Đánh giá, discovery, TCO &amp; wave planning">
+<summary><span class="t-title">Đánh giá, discovery, TCO &amp; wave planning</span></summary>
+<div class="body">
+<h3>Ba giai đoạn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giai đoạn</th><th scope="col">Đầu ra</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Assess</td><td>Business case, TCO, mức sẵn sàng tổ chức</td><td>Migration Evaluator (thu thập usage on-prem, dự báo chi phí AWS), Migration Readiness Assessment, AWS Transform (assessment)</td></tr>
+<tr><td>Mobilize</td><td>Discovery chi tiết, dependency, landing zone, kế hoạch wave, pilot</td><td>AWS Transform (discovery, dependency mapping, wave planning, landing zone), Control Tower</td></tr>
+<tr><td>Migrate &amp; Modernize</td><td>Chuyển theo wave, cutover, tối ưu</td><td>Transform MGN, DMS, DataSync, công cụ hiện đại hóa</td></tr></tbody></table></div>
+<h3>Thay đổi công cụ cần biết (2025–2026)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trạng thái</th><th scope="col">Thay thế khuyến nghị</th></tr></thead><tbody><tr><td>AWS Migration Hub</td><td>Không nhận khách hàng mới từ 07/11/2025 (khách hàng cũ vẫn dùng)</td><td>AWS Transform</td></tr>
+<tr><td>AWS Application Discovery Service</td><td>Không nhận khách hàng mới từ 07/11/2025; Discovery Connector đã ngừng</td><td>AWS Transform (collector agent-based và agentless)</td></tr>
+<tr><td>AWS Application Migration Service (MGN)</td><td>Đổi tên thành AWS Transform MGN (06/2026), chức năng và API giữ nguyên</td><td>—</td></tr>
+<tr><td>AWS Snowball Edge / Snow Family</td><td>Không cho khách hàng mới đặt thiết bị</td><td>DataSync (online), AWS Data Transfer Terminal (offline), partner</td></tr>
+<tr><td>AWS Server Migration Service</td><td>Đã ngừng (2023)</td><td>Transform MGN</td></tr>
+<tr><td>DMS Fleet Advisor</td><td>Đã ngừng (05/2026)</td><td>Discovery trong AWS Transform / công cụ đánh giá database</td></tr></tbody></table></div>
+<p>Danh sách service của SAP-C03 cho nhóm migration gồm AWS Transform, Transform MGN, DMS, SCT, DataSync, Storage Gateway, Transfer Family và AWS Data Transfer Terminal; Migration Hub, Application Discovery Service và Snow Family không còn được liệt kê. Khi đọc tài liệu hoặc đề luyện cũ có các tên này, hiểu chức năng (theo dõi migration tập trung; thu thập cấu hình, utilization, dependency bằng agent/agentless; chuyển dữ liệu offline) rồi ánh xạ sang công cụ thay thế ở bảng trên.</p>
+<h3>Discovery: agent vs agentless</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương pháp</th><th scope="col">Thu thập</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>Agentless (qua vCenter)</td><td>Cấu hình VM, utilization</td><td>Môi trường VMware lớn, không được cài agent.</td></tr>
+<tr><td>Agent-based</td><td>Thêm process, kết nối mạng → dependency chi tiết</td><td>Cần bản đồ phụ thuộc để nhóm wave; server vật lý/hypervisor khác.</td></tr>
+<tr><td>Import file (CMDB, công cụ bên thứ ba)</td><td>Dữ liệu sẵn có</td><td>Đánh giá nhanh ban đầu.</td></tr></tbody></table></div>
+<h3>Wave planning</h3>
+<ul><li>Nhóm ứng dụng có phụ thuộc chặt (độ trễ, chia sẻ database) vào cùng wave; tránh tách client và database qua WAN dài ngày.</li>
+<li>Wave đầu: ứng dụng ít rủi ro để xây "migration factory" (quy trình, runbook, tự động hóa).</li>
+<li>Ưu tiên theo giá trị nghiệp vụ, độ phức tạp, hạn chót (hợp đồng data center, license).</li>
+<li>TCO gồm: hạ tầng, license, nhân sự vận hành, data center (điện, làm mát, mặt bằng), chi phí chạy song song trong giai đoạn chuyển đổi.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Migration server: AWS Transform MGN">
+<summary><span class="t-title">Migration server: AWS Transform MGN</span></summary>
+<div class="body">
+<h3>Luồng rehost</h3>
+<div class="flow"><div class="node">Cài replication agent trên source server (vật lý, VMware, Hyper-V, cloud khác)</div>
+<div class="arrow">↓ replication block-level liên tục, mã hóa in transit (TCP 1500 tới replication server; TCP 443 tới endpoint service)</div>
+<div class="node">Staging area subnet: replication server nhỏ + EBS chi phí thấp</div>
+<div class="arrow">↓ launch template, post-launch actions (cài SSM agent, đổi license...)</div>
+<div class="node">Test launch: kiểm thử không gián đoạn replication</div>
+<div class="arrow">↓ cutover window</div>
+<div class="node">Cutover launch → đổi DNS (Route 53, TTL đã hạ trước) → finalize, dừng replication</div></div>
+<ul><li>Downtime cutover ngắn (thời gian đồng bộ cuối + khởi động) vì dữ liệu đã replicate liên tục.</li>
+<li>Replication đi qua Internet, VPN hoặc Direct Connect; có thể dùng private IP và VPC endpoint để không đi Internet.</li>
+<li>Hỗ trợ chuyển đổi một số thành phần lúc launch (ví dụ license, OS boot), nhưng vẫn là rehost: không đổi kiến trúc ứng dụng.</li>
+<li>AWS Transform tự động hóa thêm các bước quanh MGN: discovery, wave plan, chuyển đổi cấu hình mạng sang VPC, orchestrate rehost.</li></ul>
+<h3>Rehost vs DR</h3>
+<p>Cùng công nghệ replication block-level, nhưng Transform MGN dành cho chuyển một lần (cutover rồi kết thúc), Elastic Disaster Recovery duy trì replication lâu dài để phục hồi (xem nhóm Thiết kế HA &amp; DR).</p>
+<h3>Nền tảng ảo hóa</h3>
+<ul><li>Workload VMware có thể relocate sang dịch vụ VMware trên AWS (giữ công cụ vSphere) hoặc rehost VM thành EC2 bằng Transform MGN/AWS Transform cho VMware.</li>
+<li>Import/Export VM image (VM Import/Export) phù hợp chuyển số ít image, không có replication liên tục.</li></ul>
+<h3>Bảo mật và governance trong migration</h3>
+<ul><li>Dựng landing zone trước (Control Tower, account cho migration, network hybrid, Identity Center).</li>
+<li>Danh tính: Identity Center + AD (AD Connector hoặc Managed AD có trust) để ứng dụng chuyển lên vẫn xác thực được.</li>
+<li>Replication và DMS endpoint dùng TLS, KMS cho EBS/replication instance; staging subnet riêng, SG tối thiểu; role IAM least privilege cho công cụ migration.</li>
+<li>Theo dõi tiến độ bằng công cụ của AWS Transform; tag resource theo wave/ứng dụng để báo cáo chi phí.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Migration database: DMS, Schema Conversion, công cụ native">
+<summary><span class="t-title">Migration database: DMS, Schema Conversion, công cụ native</span></summary>
+<div class="body">
+<h3>Homogeneous vs heterogeneous</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ví dụ</th><th scope="col">Cách làm</th></tr></thead><tbody><tr><td>Homogeneous</td><td>MySQL → RDS/Aurora MySQL; PostgreSQL → Aurora PostgreSQL; Oracle → RDS Oracle</td><td>Công cụ native (dump/restore, Data Pump, backup/restore từ S3, Percona XtraBackup vào Aurora MySQL) hoặc DMS homogeneous data migrations; CDC bằng DMS hoặc replication native.</td></tr>
+<tr><td>Heterogeneous</td><td>Oracle → Aurora PostgreSQL; SQL Server → Aurora MySQL/PostgreSQL</td><td>Chuyển schema/code bằng DMS Schema Conversion hoặc AWS SCT; chuyển dữ liệu bằng DMS (full load + CDC).</td></tr>
+<tr><td>Data warehouse</td><td>Teradata, Netezza, Oracle DW → Redshift</td><td>AWS SCT + data extraction agent (đẩy dữ liệu qua S3 vào Redshift).</td></tr></tbody></table></div>
+<h3>AWS DMS</h3>
+<ul><li>Kiểu task: full load, CDC only, full load + CDC (cho cutover gần như không downtime).</li>
+<li>Chạy trên replication instance (chọn cỡ, Multi-AZ) hoặc DMS Serverless (tự scale capacity).</li>
+<li>Data validation so sánh nguồn/đích; cấu hình LOB (limited/full) ảnh hưởng tốc độ lớn.</li>
+<li>Nguồn cần bật log phù hợp cho CDC (binlog MySQL, supplemental logging Oracle, logical replication PostgreSQL).</li>
+<li>DMS chuyển bảng và dữ liệu cơ bản, không chuyển đầy đủ secondary index, stored procedure, user — những phần này qua schema conversion/công cụ native.</li>
+<li>Đích không chỉ là database: S3 (data lake), Kinesis, OpenSearch, DynamoDB...</li></ul>
+<h3>DMS Schema Conversion vs AWS SCT</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">DMS Schema Conversion</th><th scope="col">AWS SCT</th></tr></thead><tbody><tr><td>Hình thức</td><td>Managed trong console DMS</td><td>Ứng dụng desktop</td></tr>
+<tr><td>Phạm vi nguồn/đích</td><td>Các cặp phổ biến (có hỗ trợ generative AI cho code phức tạp ở một số cặp)</td><td>Rộng hơn, gồm data warehouse</td></tr>
+<tr><td>Báo cáo</td><td>Assessment report mức độ chuyển đổi tự động</td><td>Assessment report tương tự</td></tr></tbody></table></div>
+<h3>Lựa chọn nhanh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Bối cảnh</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>MySQL on-prem 5 TB → Aurora MySQL, downtime tối thiểu</td><td>Percona XtraBackup → S3 → restore Aurora, sau đó binlog replication/DMS CDC tới cutover</td></tr>
+<tr><td>Oracle → Aurora PostgreSQL</td><td>Schema Conversion/SCT + DMS full load + CDC</td></tr>
+<tr><td>SQL Server → giảm license, ít sửa code</td><td>Aurora PostgreSQL với Babelfish (hiểu T-SQL, giao thức TDS)</td></tr>
+<tr><td>RDS MySQL → Aurora MySQL</td><td>Tạo Aurora read replica từ RDS rồi promote, hoặc snapshot migrate</td></tr>
+<tr><td>Database rất lớn, băng thông hạn chế</td><td>Seed dữ liệu ban đầu offline (Data Transfer Terminal) hoặc qua DX, sau đó CDC</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Chuyển dữ liệu: online, offline, liên tục">
+<summary><span class="t-title">Chuyển dữ liệu: online, offline, liên tục</span></summary>
+<div class="body">
+<h3>Chọn công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Công cụ</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Migrate file share/NAS (NFS, SMB, HDFS, object storage) lên S3/EFS/FSx, có lịch, kiểm tra toàn vẹn</td><td>AWS DataSync</td><td>Agent on-prem; giữ metadata/permission; một task có thể dùng hết khoảng 10 Gbps; truyền incremental; cũng dùng cho cloud-to-cloud.</td></tr>
+<tr><td>Đối tác gửi file qua SFTP/FTPS/FTP/AS2</td><td>AWS Transfer Family</td><td>Endpoint managed, backend S3/EFS, xác thực service-managed hoặc custom IdP; FTP chỉ trong VPC.</td></tr>
+<tr><td>Ứng dụng on-prem tiếp tục dùng storage cục bộ nhưng dữ liệu ở AWS (hybrid lâu dài)</td><td>AWS Storage Gateway (S3 File, Volume, Tape)</td><td>Cache cục bộ; xem nhóm Hiện đại hóa ứng dụng.</td></tr>
+<tr><td>Upload từ xa vào S3 qua Internet nhanh hơn</td><td>S3 Transfer Acceleration</td><td>Edge location + backbone AWS.</td></tr>
+<tr><td>Khối lượng rất lớn, băng thông không đủ</td><td>AWS Data Transfer Terminal (mang thiết bị lưu trữ tới địa điểm của AWS để upload tốc độ cao) hoặc partner</td><td>Snowball Edge chỉ còn cho khách hàng hiện hữu; khả năng sử dụng Data Transfer Terminal cần kiểm tra theo địa điểm và điều kiện tài khoản.</td></tr>
+<tr><td>Đường truyền ổn định dài hạn cho migration</td><td>Direct Connect (hosted connection từ partner cho thời gian dự án)</td><td>DataSync qua DX tránh Internet.</td></tr>
+<tr><td>S3 sang S3 (account/Region khác)</td><td>S3 Replication, S3 Batch Replication cho object có sẵn, DataSync</td><td>Giữ metadata, theo dõi tiến độ.</td></tr></tbody></table></div>
+<h3>Tính thời gian truyền</h3>
+<pre class="flow-diagram"><code class="language-text">Thời gian ≈ Dung lượng (bit) / (Băng thông × hiệu suất thực tế)
+Ví dụ 100 TB qua 1 Gbps dùng hết 100%:
+  100 × 10^12 × 8 bit / 10^9 bit/s = 800.000 s ≈ 9,3 ngày
+Hiệu suất thực tế thường thấp hơn (chia sẻ băng thông, overhead) → dự phòng thêm thời gian.
+10 Gbps → khoảng 1 ngày cho cùng dữ liệu (nếu nguồn/đích đủ nhanh).</code></pre>
+<h3>Chiến lược phổ biến</h3>
+<ul><li><strong>Seed + sync</strong>: chuyển khối lớn ban đầu (offline hoặc DataSync), sau đó đồng bộ incremental đến cutover.</li>
+<li>Giới hạn băng thông DataSync trong giờ làm việc để không ảnh hưởng nghiệp vụ.</li>
+<li>Mã hóa: DataSync và Transfer Family mã hóa in transit; S3 đích bật SSE-KMS; quyền tối thiểu cho role của công cụ.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Hợp đồng data center hết trong 3 tháng, 800 VM, ít thay đổi nhất</td><td>Rehost bằng Transform MGN (trước là Application Migration Service), tối ưu sau</td><td>Nhanh, replication liên tục, cutover ngắn. Bẫy: refactor toàn bộ không kịp hạn.</td></tr>
+<tr><td>Cần bản đồ phụ thuộc giữa server để lập wave</td><td>Discovery agent-based (AWS Transform; tài liệu cũ: Application Discovery Service agent)</td><td>Agent thu kết nối mạng/process. Bẫy: agentless qua vCenter không đủ dependency chi tiết.</td></tr>
+<tr><td>Lập business case TCO trước khi quyết định migration</td><td>Migration Evaluator / assessment trong AWS Transform</td><td>Dựa trên usage thực. Bẫy: Pricing Calculator nhập tay không phản ánh utilization.</td></tr>
+<tr><td>Oracle → Aurora PostgreSQL, downtime vài phút</td><td>DMS Schema Conversion (hoặc SCT) + DMS full load + CDC</td><td>Chuyển schema rồi đồng bộ liên tục. Bẫy: chỉ DMS (không chuyển stored procedure), hoặc export/import (downtime dài).</td></tr>
+<tr><td>Teradata 200 TB → Redshift</td><td>AWS SCT với data extraction agent</td><td>Tối ưu cho data warehouse. Bẫy: DMS cho khối lượng warehouse lớn.</td></tr>
+<tr><td>Chuyển 500 TB NAS lên EFS/FSx qua DX 10 Gbps trong 2 tuần, giữ permission</td><td>DataSync (nhiều task song song) qua DX</td><td>Đủ băng thông (~5 ngày lý thuyết), giữ metadata. Bẫy: cp/rsync tự quản, hoặc yêu cầu thiết bị Snowball (không còn cho khách hàng mới).</td></tr>
+<tr><td>Đối tác gửi file hằng ngày qua SFTP, không muốn quản lý server</td><td>Transfer Family SFTP → S3</td><td>Managed, giữ giao thức đối tác. Bẫy: EC2 chạy SFTP tự quản.</td></tr>
+<tr><td>Kết nối Internet chậm, cần đưa 2 PB lên AWS sớm</td><td>Offline: AWS Data Transfer Terminal hoặc partner; sau đó sync incremental bằng DataSync</td><td>Băng thông không đủ. Bẫy: chọn Snowball Edge/Snowmobile như tài liệu cũ (Snowmobile đã ngừng, Snowball không nhận khách hàng mới).</td></tr>
+<tr><td>Ứng dụng có license gắn MAC/CPU, phải giữ on-prem 2 năm</td><td>Retain (kết nối hybrid)</td><td>Không phải mọi workload đều chuyển. Bẫy: ép rehost vi phạm license.</td></tr>
+<tr><td>CRM tự host lỗi thời, có SaaS tương đương</td><td>Repurchase</td><td>Giảm vận hành. Bẫy: rehost tiếp tục gánh nợ kỹ thuật.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-migration-strategy" class="exam-tips"><h3 id="exam-tips-migration-strategy">Tóm tắt</h3><div class="body">
+<ul><li>7R: Retire, Retain, Rehost, Relocate, Replatform, Repurchase, Refactor; chọn theo giá trị, hạn chót, lợi ích cloud.</li>
+<li>Assess → Mobilize → Migrate &amp; Modernize. Migration Hub và Application Discovery Service không nhận khách hàng mới (11/2025) → AWS Transform; MGN nay là AWS Transform MGN.</li>
+<li>Rehost: Transform MGN (block-level, staging area, test/cutover launch). DR liên tục: Elastic Disaster Recovery.</li>
+<li>Database: homogeneous dùng công cụ native/DMS; heterogeneous dùng Schema Conversion/SCT + DMS full load + CDC; warehouse → SCT agent; SQL Server ít sửa code → Babelfish.</li>
+<li>Dữ liệu: DataSync (NAS/online), Transfer Family (SFTP đối tác), Storage Gateway (hybrid lâu dài), Data Transfer Terminal (offline; Snow không còn cho khách hàng mới). Tính thời gian truyền trước khi chọn.</li></ul>
+</div></aside>

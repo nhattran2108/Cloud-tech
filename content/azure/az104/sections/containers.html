@@ -1,0 +1,165 @@
+<details class="topic" data-track="Azure Container Registry (ACR)">
+<summary><span class="t-title">Azure Container Registry (ACR)</span></summary>
+<div class="body">
+<ul><li>Registry private cho image Docker/OCI, Helm chart, artifact OCI. Login server <code>&lt;tên&gt;.azurecr.io</code> (tên 5–50 ký tự chữ và số, duy nhất toàn cầu).</li>
+<li>Cấu trúc: registry → <strong>repository</strong> (vd. <code>web/frontend</code>) → <strong>tag</strong>/digest.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Phù hợp</th><th scope="col">Tính năng nổi bật</th></tr></thead><tbody><tr><td>Basic</td><td>Học, dev</td><td>Storage và throughput thấp nhất</td></tr>
+<tr><td>Standard</td><td>Đa số production</td><td>Storage/throughput cao hơn</td></tr>
+<tr><td><strong>Premium</strong></td><td>Doanh nghiệp, đa region</td><td><strong>Geo-replication</strong>, <strong>private endpoint</strong> (Private Link), firewall rule, customer-managed key, connected registry, retention policy cho manifest untagged, throughput cao nhất</td></tr></tbody></table></div>
+<p>Đổi SKU (upgrade/downgrade) được khi đang dùng, miễn downgrade không mất tính năng đang dùng (vd. phải bỏ geo-replication/private endpoint trước khi xuống Standard).</p>
+<h3>Xác thực</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Khi dùng</th></tr></thead><tbody><tr><td><code>az acr login</code> bằng Entra identity + role <strong>AcrPull</strong>/<strong>AcrPush</strong>/<strong>AcrDelete</strong></td><td>Người dùng, pipeline</td></tr>
+<tr><td><strong>Managed identity</strong> + AcrPull</td><td>ACI, Container Apps, App Service, AKS kéo image — khuyến nghị</td></tr>
+<tr><td>Service principal</td><td>Hệ thống ngoài Azure (CI/CD)</td></tr>
+<tr><td>Admin user (username/password)</td><td>Mặc định <strong>tắt</strong>; chỉ test, toàn quyền push/pull</td></tr>
+<tr><td>Repository-scoped token</td><td>Giới hạn quyền theo repository</td></tr></tbody></table></div>
+<pre><code class="language-bash">az acr create -g rg-app -n acrcontoso01 --sku Premium
+az acr login -n acrcontoso01
+docker tag web:1.0 acrcontoso01.azurecr.io/web/frontend:1.0
+docker push acrcontoso01.azurecr.io/web/frontend:1.0
+az acr build -r acrcontoso01 -t web/frontend:1.1 .          # ACR Tasks build trên cloud, không cần Docker local
+az acr repository list -n acrcontoso01 -o table
+az acr repository show-tags -n acrcontoso01 --repository web/frontend
+az acr replication create -r acrcontoso01 -l eastasia          # Premium
+az acr update -n acrcontoso01 --sku Standard
+az role assignment create --assignee &lt;principal-id&gt; --role AcrPull --scope $(az acr show -n acrcontoso01 --query id -o tsv)</code></pre>
+<ul><li><strong>ACR Tasks</strong>: build image trên cloud, trigger theo commit, base image update, lịch.</li>
+<li>Import image từ registry khác: <code>az acr import</code> (không cần pull về máy).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Azure Container Instances (ACI)">
+<summary><span class="t-title">Azure Container Instances (ACI)</span></summary>
+<div class="body">
+<ul><li>Chạy container <strong>không cần quản lý VM hay orchestrator</strong>, tính phí theo giây (vCPU + memory). Khởi động nhanh. Phù hợp job ngắn, task tự động hóa, build agent, burst từ AKS (virtual nodes).</li>
+<li><strong>Container group</strong>: đơn vị triển khai, các container chung host, network (cùng IP, localhost), volume, lifecycle — giống pod Kubernetes. Multi-container group cho Linux (deploy bằng YAML hoặc ARM/Bicep).</li>
+<li>Không có autoscale tích hợp: muốn nhiều instance → tạo thêm container group (hoặc chuyển sang Container Apps/AKS).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thiết lập</th><th scope="col">Giá trị</th></tr></thead><tbody><tr><td>OS</td><td>Linux hoặc Windows</td></tr>
+<tr><td>Size</td><td>vCPU + memory (GB) cho từng container; tổng của group không vượt giới hạn region/SKU; GPU ở một số region</td></tr>
+<tr><td><strong>Restart policy</strong></td><td><code>Always</code> (mặc định — web/dịch vụ chạy liên tục), <code>OnFailure</code> (job, chạy lại khi lỗi), <code>Never</code> (chạy một lần)</td></tr>
+<tr><td>Networking</td><td>Public IP + DNS name label (<code>&lt;label&gt;.&lt;region&gt;.azurecontainer.io</code>), hoặc deploy vào subnet VNet (private, subnet delegate cho ACI)</td></tr>
+<tr><td>Volume</td><td>Azure Files share, emptyDir, secret</td></tr>
+<tr><td>Biến môi trường</td><td>Thường và <em>secure</em> environment variable</td></tr>
+<tr><td>SKU</td><td>Standard, Confidential, Spot (rẻ hơn, có thể bị thu hồi)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az container create -g rg-app -n aci-web --image acrcontoso01.azurecr.io/web/frontend:1.0 \
+  --cpu 1 --memory 1.5 --ports 80 --ip-address Public --dns-name-label contoso-web-demo \
+  --os-type Linux --restart-policy Always \
+  --acr-identity &lt;user-assigned-identity-id&gt; --assign-identity &lt;user-assigned-identity-id&gt;
+az container create -g rg-app -n aci-job --image mcr.microsoft.com/azuredocs/aci-wordcount:latest \
+  --restart-policy OnFailure --environment-variables NumWords=5 MinLength=8
+az container create -g rg-app -n aci-files --image nginx --azure-file-volume-account-name stcontoso01 \
+  --azure-file-volume-share-name share1 --azure-file-volume-mount-path /mnt/share \
+  --azure-file-volume-account-key "$STORAGE_KEY"
+az container logs -g rg-app -n aci-job
+az container exec -g rg-app -n aci-web --exec-command "/bin/sh"
+az container show -g rg-app -n aci-web --query "{state:instanceView.state, fqdn:ipAddress.fqdn}"</code></pre>
+<h3>Multi-container group (YAML)</h3>
+<pre><code class="language-yaml">apiVersion: 2019-12-01
+location: southeastasia
+name: cg-web-sidecar
+properties:
+  osType: Linux
+  restartPolicy: Always
+  containers:
+  - name: web
+    properties:
+      image: acrcontoso01.azurecr.io/web/frontend:1.0
+      resources: { requests: { cpu: 1.0, memoryInGB: 1.5 } }
+      ports: [ { port: 80 } ]
+  - name: log-agent
+    properties:
+      image: acrcontoso01.azurecr.io/tools/log-agent:2.3
+      resources: { requests: { cpu: 0.5, memoryInGB: 0.5 } }
+  ipAddress:
+    type: Public
+    ports: [ { protocol: TCP, port: 80 } ]
+type: Microsoft.ContainerInstance/containerGroups</code></pre>
+<pre><code class="language-bash">az container create -g rg-app --file cg-web-sidecar.yaml</code></pre>
+<p>Thay đổi CPU/memory: cập nhật container group (deploy lại cùng tên với cấu hình mới) — container sẽ khởi động lại.</p>
+</div>
+</details>
+<details class="topic" data-track="Azure Container Apps: environment, ingress, revision">
+<summary><span class="t-title">Azure Container Apps: environment, ingress, revision</span></summary>
+<div class="body">
+<ul><li>Serverless container platform xây trên Kubernetes + <strong>KEDA</strong>, <strong>Envoy</strong>, <strong>Dapr</strong>; không thấy/quản lý cluster. Phù hợp API, microservice, web app, event-driven worker, job.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Container Apps environment  (ranh giới mạng + Log Analytics; có thể inject vào VNet)
+├── Workload profile: Consumption (serverless, scale to 0)
+├── Workload profile: Dedicated D4/E8... (tài nguyên riêng, GPU)
+├── Container app: api       → revision api--v1 (80%), api--v2 (20%)
+├── Container app: worker    → scale theo Service Bus queue
+└── Container Apps job: nightly-report (Manual / Schedule / Event)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Environment</td><td>Nhóm app chia sẻ VNet, logging; app trong cùng environment gọi nhau bằng tên</td></tr>
+<tr><td>Ingress</td><td><strong>External</strong> (internet hoặc VNet bên ngoài) hoặc <strong>internal</strong> (chỉ trong environment/VNet); HTTP hoặc TCP; target port; HTTPS tự động, custom domain + certificate (có managed certificate miễn phí)</td></tr>
+<tr><td>Revision</td><td>Snapshot bất biến của template (image, env, scale); thay đổi template → revision mới; thay đổi <em>configuration</em> (secret, ingress) không tạo revision</td></tr>
+<tr><td>Revision mode</td><td><strong>Single</strong> (mặc định, revision mới thay revision cũ) hoặc <strong>Multiple</strong> (nhiều revision active, <strong>traffic splitting</strong> theo %, blue/green)</td></tr>
+<tr><td>Secret</td><td>Lưu trong app hoặc tham chiếu Key Vault; dùng cho env var, scale rule auth</td></tr>
+<tr><td>Job</td><td>Chạy tới khi xong: manual, theo lịch (cron), theo event (KEDA)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az extension add --name containerapp --upgrade
+az containerapp env create -g rg-app -n cae-prod -l southeastasia --logs-workspace-id &lt;id&gt; --logs-workspace-key &lt;key&gt;
+az containerapp create -g rg-app -n api --environment cae-prod \
+  --image acrcontoso01.azurecr.io/web/api:1.0 --registry-server acrcontoso01.azurecr.io --registry-identity system \
+  --target-port 8080 --ingress external --cpu 0.5 --memory 1.0Gi --min-replicas 1 --max-replicas 10
+az containerapp revision set-mode -g rg-app -n api --mode multiple
+az containerapp update -g rg-app -n api --image acrcontoso01.azurecr.io/web/api:2.0 --revision-suffix v2
+az containerapp ingress traffic set -g rg-app -n api --revision-weight api--v1=80 api--v2=20
+az containerapp revision list -g rg-app -n api -o table
+az containerapp logs show -g rg-app -n api --follow</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Sizing và scaling cho ACI và Container Apps">
+<summary><span class="t-title">Sizing và scaling cho ACI và Container Apps</span></summary>
+<div class="body">
+<h3>Container Apps scaling</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thiết lập</th><th scope="col">Mặc định</th><th scope="col">Giới hạn</th></tr></thead><tbody><tr><td>Min replicas</td><td>0 (scale to zero)</td><td>0–1.000</td></tr>
+<tr><td>Max replicas</td><td>10</td><td>1–1.000</td></tr>
+<tr><td>Không khai báo scale rule</td><td>HTTP rule mặc định, 0–10 replica</td><td>—</td></tr>
+<tr><td>HTTP rule <code>concurrentRequests</code></td><td>10 request đồng thời/replica</td><td>—</td></tr>
+<tr><td>TCP rule <code>concurrentConnections</code></td><td>10</td><td>—</td></tr>
+<tr><td>Custom (KEDA) polling interval / cool down</td><td>30 giây / 300 giây</td><td>Cool down chỉ áp khi về 0</td></tr></tbody></table></div>
+<ul><li>Loại rule: <strong>HTTP</strong>, <strong>TCP</strong>, <strong>Custom</strong> (KEDA scaler: CPU, memory, Azure Service Bus, Event Hubs, Storage Queue, Kafka, Redis, cron...). Nhiều rule → scale khi bất kỳ rule nào thỏa.</li>
+<li>Auth cho scaler: secret hoặc <strong>managed identity</strong>.</li>
+<li>Không bật ingress và không có rule/min replicas ≥ 1 → app về 0 và không có gì đánh thức → đặt min replicas 1 hoặc thêm custom rule.</li>
+<li>Scale to zero: không tính phí usage; cần luôn sẵn sàng (tránh cold start) → min replicas ≥ 1.</li>
+<li>Không hỗ trợ vertical autoscale; chỉnh CPU/memory mỗi container (Consumption: kết hợp vCPU/memory cố định theo tỷ lệ, tối đa khoảng 4 vCPU/8 GiB mỗi replica; Dedicated profile cho mức lớn hơn).</li></ul>
+<pre><code class="language-bash">az containerapp update -g rg-app -n api --min-replicas 0 --max-replicas 20 \
+  --scale-rule-name http-rule --scale-rule-type http --scale-rule-http-concurrency 50
+az containerapp update -g rg-app -n worker --min-replicas 0 --max-replicas 30 \
+  --scale-rule-name sb-queue --scale-rule-type azure-servicebus \
+  --scale-rule-metadata "queueName=orders" "namespace=sb-contoso" "messageCount=20" \
+  --scale-rule-identity system
+az containerapp update -g rg-app -n api --cpu 1.0 --memory 2.0Gi</code></pre>
+<h3>ACI sizing</h3>
+<ul><li>Khai báo <code>--cpu</code>/<code>--memory</code> (request) cho mỗi container; tổng group trong giới hạn region. Có thể đặt <em>limits</em> cho từng container trong group.</li>
+<li>Scale = chạy thêm container group (script, Logic App, AKS virtual nodes). Cần autoscale theo HTTP/event → Container Apps.</li></ul>
+<h3>Chọn dịch vụ container</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>Chạy nhanh một container/job, không cần scale</td><td>Azure Container Instances</td></tr>
+<tr><td>Microservice/API cần autoscale (kể cả về 0), revision, traffic split</td><td>Azure Container Apps</td></tr>
+<tr><td>Cần toàn quyền Kubernetes API, CRD, node pool</td><td>AKS</td></tr>
+<tr><td>Web app từ code hoặc container, slot, custom domain đơn giản</td><td>App Service (Web App for Containers)</td></tr></tbody></table></div>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Container Registry</td><td>ECR</td><td>Artifact Registry</td></tr>
+<tr><td>Container Instances</td><td>ECS on Fargate (task đơn)</td><td>Cloud Run jobs (gần đúng)</td></tr>
+<tr><td>Container Apps</td><td>App Runner / ECS Fargate service</td><td>Cloud Run</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Registry phải replicate sang 3 region và chỉ truy cập qua private endpoint</td><td>ACR Premium</td><td>Basic/Standard không có geo-replication, private endpoint</td></tr>
+<tr><td>Container Apps kéo image từ ACR không dùng password</td><td>Managed identity + role AcrPull</td><td>Admin user là credential dùng chung, không khuyến nghị</td></tr>
+<tr><td>Build image trên cloud khi không có Docker local</td><td><code>az acr build</code> (ACR Tasks)</td><td><code>az acr import</code> chỉ copy image đã có</td></tr>
+<tr><td>Container xử lý batch chạy một lần, tự dừng khi xong, chạy lại nếu lỗi</td><td>ACI restart policy OnFailure</td><td>Always sẽ khởi động lại liên tục sau khi xong</td></tr>
+<tr><td>Hai container cần chia sẻ localhost và volume, deploy cùng nhau trên ACI</td><td>Multi-container group (YAML/ARM), Linux</td><td>Hai container group riêng không chung network namespace</td></tr>
+<tr><td>Worker scale theo số message Service Bus, về 0 khi rảnh</td><td>Container Apps custom scale rule azure-servicebus, min replicas 0</td><td>ACI không autoscale; HTTP rule không đọc queue</td></tr>
+<tr><td>Đưa 10% traffic sang phiên bản mới</td><td>Container Apps revision mode Multiple + traffic weight</td><td>Single mode chỉ có một revision active</td></tr>
+<tr><td>App không ingress, không scale rule, đặt min 0 — không bao giờ chạy</td><td>Đặt min replicas ≥ 1 hoặc thêm custom scale rule</td><td>Tăng max replicas không đánh thức app</td></tr>
+<tr><td>API chỉ gọi được từ app khác trong cùng environment/VNet</td><td>Ingress internal</td><td>External mở ra ngoài environment</td></tr>
+<tr><td>Container ACI cần lưu dữ liệu bền</td><td>Mount Azure Files volume</td><td>emptyDir mất khi group dừng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-containers" class="exam-tips"><h3 id="exam-tips-containers">Tóm tắt</h3><div class="body">
+<ul><li>ACR: Basic/Standard/Premium (geo-replication, private endpoint, CMK); auth Entra + AcrPull/AcrPush, managed identity; admin user tắt mặc định; ACR Tasks.</li>
+<li>ACI: container group (chung IP/volume), restart policy Always/OnFailure/Never, public IP + DNS label hoặc VNet, Azure Files volume, không autoscale.</li>
+<li>Container Apps: environment, workload profile Consumption/Dedicated, ingress external/internal, revision Single/Multiple + traffic split, job.</li>
+<li>Scale: min 0/max 10 mặc định, tối đa 1.000; rule HTTP/TCP/custom KEDA; HTTP concurrency mặc định 10.</li>
+<li>Chọn: ACI cho task đơn giản, Container Apps cho microservice autoscale, AKS cho toàn quyền Kubernetes.</li></ul>
+</div></aside>

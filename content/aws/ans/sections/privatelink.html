@@ -1,0 +1,135 @@
+<details class="topic" data-track="Các loại VPC endpoint">
+<summary><span class="t-title">Các loại VPC endpoint</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Cơ chế</th><th scope="col">Dịch vụ</th><th scope="col">Đặc điểm thi</th></tr></thead><tbody>
+<tr><td>Gateway endpoint</td><td>Route (prefix list) trong route table</td><td>S3, DynamoDB</td><td>Miễn phí; cùng Region; không dùng được từ on-prem, VPC peer, TGW; không có SG.</td></tr>
+<tr><td>Interface endpoint</td><td>ENI có private IP trong subnet (PrivateLink)</td><td>Phần lớn dịch vụ AWS, endpoint service của bên khác, Marketplace</td><td>Phí giờ + GB; dùng được từ on-prem qua DX/VPN và VPC khác qua peering/TGW; có SG; private DNS.</td></tr>
+<tr><td>GWLB endpoint</td><td>Next-hop trong route table tới GWLB</td><td>Appliance bảo mật</td><td>Xem section Load balancing.</td></tr>
+<tr><td>Resource endpoint</td><td>Truy cập resource configuration (VPC Lattice)</td><td>DB, IP, domain trong VPC khác</td><td>Không cần NLB phía provider.</td></tr>
+<tr><td>Service network endpoint</td><td>Endpoint vào VPC Lattice service network</td><td>Service/resource trong service network</td><td>Cho on-prem/VPC qua TGW truy cập Lattice.</td></tr>
+</tbody></table></div>
+<h3>Quota &amp; giới hạn kỹ thuật</h3>
+<ul>
+<li>Interface + GWLB endpoint: 50/VPC; gateway endpoint: 20/Region (tối đa 255/VPC); resource endpoint 200/VPC; service network endpoint 50/VPC.</li>
+<li>Băng thông mỗi endpoint: 10 Gbps/AZ, tự scale tới 100 Gbps/AZ.</li>
+<li>MTU 8500; gói lớn hơn bị drop; <strong>không hỗ trợ PMTUD</strong>; MSS clamping cho TCP.</li>
+<li>Endpoint policy tối đa 20.480 ký tự; chỉ giới hạn hành động qua endpoint, không thay thế IAM/resource policy.</li>
+</ul>
+<h3>S3: gateway hay interface?</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Chọn</th></tr></thead><tbody>
+<tr><td>EC2 trong VPC truy cập S3, chi phí thấp nhất</td><td>Gateway endpoint</td></tr>
+<tr><td>On-prem truy cập S3 riêng tư qua DX/VPN</td><td>Interface endpoint (hoặc public VIF)</td></tr>
+<tr><td>VPC khác qua TGW dùng chung endpoint tập trung</td><td>Interface endpoint ở hub</td></tr>
+<tr><td>Cả hai: VPC dùng gateway, on-prem dùng interface</td><td>Interface endpoint với private DNS chỉ áp dụng cho inbound Resolver endpoint</td></tr>
+</tbody></table></div>
+<ul>
+<li>Bucket policy có thể giới hạn <code>aws:SourceVpce</code> (endpoint cụ thể) hoặc <code>aws:SourceVpc</code>; lưu ý request qua endpoint không còn IP public nguồn → điều kiện <code>aws:SourceIp</code> không áp dụng.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Endpoint service (phía provider)">
+<summary><span class="t-title">Endpoint service (phía provider)</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Consumer VPC (10.0.0.0/16, có thể trùng)          Provider VPC
+ App ─► Interface endpoint ENI (AZ use1-az1) ═PrivateLink═► NLB (use1-az1) ─► targets
+         DNS: vpce-xxx.vpce-svc-yyy.us-east-1.vpce.amazonaws.com
+         hoặc private DNS: api.provider.com (đã xác minh TXT)</code></pre>
+<ul>
+<li>Front end: <strong>NLB</strong> (TCP/UDP) hoặc <strong>GWLB</strong>. Muốn expose ứng dụng HTTP có ALB → NLB với target type <code>alb</code>.</li>
+<li>Kết nối một chiều consumer → provider; CIDR chồng lấn không thành vấn đề.</li>
+<li>Kiểm soát: allowed principals (account/role/Organization), <em>acceptance required</em> để duyệt từng endpoint, thông báo SNS khi có yêu cầu.</li>
+<li>Endpoint chỉ tạo được trong AZ mà NLB có mặt — so khớp theo <strong>AZ ID</strong> (tên AZ khác nhau giữa account). Nên bật NLB ở ≥ 2 AZ.</li>
+<li>DNS: Regional name (round robin giữa ENI các AZ) và zonal name (giữ traffic trong AZ).</li>
+<li><strong>Private DNS name</strong> cho service: provider xác minh domain bằng TXT record; consumer bật private DNS để dùng tên gốc.</li>
+<li>IP nguồn provider thấy là IP NLB → cần IP/ID consumer thì dùng Proxy Protocol v2.</li>
+<li>Dual-stack: mọi NLB của service phải dualstack; target có thể chỉ IPv4.</li>
+</ul>
+<h3>Cross-Region PrivateLink</h3>
+<ul>
+<li>Provider khai báo <em>supported Regions</em>; consumer chọn service Region khi tạo endpoint. Cần quyền <code>vpce:AllowMultiRegion</code>; kiểm soát bằng condition <code>ec2:VpceSupportedRegion</code>, <code>ec2:VpceServiceRegion</code>.</li>
+<li>PrivateLink xử lý failover giữa AZ, không failover giữa Region.</li>
+<li>Không hỗ trợ NLB có TCP idle timeout tùy chỉnh, UDP fragmentation; một số AZ ID không hỗ trợ.</li>
+<li>Vẫn khuyến nghị kết nối intra-Region khi có thể (latency, chi phí thấp hơn).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Private DNS &amp; mô hình endpoint tập trung">
+<summary><span class="t-title">Private DNS &amp; mô hình endpoint tập trung</span></summary>
+<div class="body">
+<h3>Private DNS của interface endpoint</h3>
+<ul>
+<li>Yêu cầu VPC bật <code>enableDnsSupport</code> + <code>enableDnsHostnames</code>.</li>
+<li>Khi bật, AWS tạo PHZ ẩn trong VPC đó để tên dịch vụ mặc định (ví dụ <code>sqs.us-east-1.amazonaws.com</code>) trả IP endpoint — chỉ có tác dụng trong VPC chứa endpoint.</li>
+</ul>
+<h3>Centralized interface endpoints (hub-and-spoke)</h3>
+<div class="flow"><div class="node">Shared services VPC: tạo interface endpoint, <strong>tắt</strong> private DNS</div>
+<div class="arrow">↓</div>
+<div class="node">Tạo PHZ tên dịch vụ (ví dụ <code>sqs.us-east-1.amazonaws.com</code>) với Alias tới Regional DNS của endpoint</div>
+<div class="arrow">↓</div>
+<div class="node">Associate PHZ với các spoke VPC (cross-account authorization hoặc Route 53 Profiles)</div>
+<div class="arrow">↓</div>
+<div class="node">Spoke → TGW → endpoint; on-prem → inbound Resolver endpoint → cùng PHZ</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Ưu</th><th scope="col">Nhược</th></tr></thead><tbody>
+<tr><td>Endpoint ở mỗi VPC</td><td>Không phụ thuộc TGW, latency thấp, không phí TGW</td><td>Phí endpoint-giờ × số VPC × số dịch vụ × AZ</td></tr>
+<tr><td>Endpoint tập trung</td><td>Ít endpoint, quản lý policy một chỗ</td><td>Phí TGW xử lý dữ liệu; quản lý PHZ; giới hạn băng thông endpoint dùng chung</td></tr>
+</tbody></table></div>
+<p>Hybrid DNS chi tiết ở section DNS hybrid với Route 53 Resolver.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon VPC Lattice">
+<summary><span class="t-title">Amazon VPC Lattice</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Vai trò</th></tr></thead><tbody>
+<tr><td>Service network</td><td>Ranh giới logic gom service và resource configuration; share qua RAM.</td></tr>
+<tr><td>Service</td><td>Listener (protocol/port) + rule (priority, condition, action) + target group.</td></tr>
+<tr><td>Target group</td><td>EC2, IP, Lambda, ALB, ECS task, Kubernetes pod (qua Gateway API Controller).</td></tr>
+<tr><td>Resource gateway + resource configuration</td><td>Expose tài nguyên TCP (RDS, IP, domain-name target) trong VPC qua Lattice/PrivateLink.</td></tr>
+<tr><td>Auth policy</td><td>IAM-style policy ở service network và service; client ký request SigV4. Không áp dụng cho resource configuration.</td></tr>
+<tr><td>Service directory</td><td>Danh mục service sở hữu hoặc được share.</td></tr>
+</tbody></table></div>
+<h3>Kết nối client</h3>
+<ul>
+<li><strong>Service network VPC association</strong>: mọi client trong VPC gọi được service (nếu được phép); gắn SG vào association làm lớp lọc thứ hai.</li>
+<li><strong>Service network endpoint</strong> (PrivateLink): cho phép truy cập từ on-prem qua DX/VPN hoặc từ VPC qua peering/TGW.</li>
+<li>Service discovery bằng DNS: Resolver trả IP Lattice, Lattice định tuyến tới service đích; hỗ trợ custom domain.</li>
+<li>Hỗ trợ CIDR chồng lấn; AZ affinity, không phí inter-AZ trong Lattice.</li>
+<li>Bảo mật nhiều lớp: association/endpoint → SG trên association → auth policy service network → auth policy service.</li>
+<li>Log truy cập tới CloudWatch Logs, Firehose, S3; metric gửi về account owner.</li>
+</ul>
+<h3>Chọn giữa PrivateLink, Lattice, TGW</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody>
+<tr><td>Expose 1 service TCP/UDP cho nhiều khách hàng/SaaS</td><td>PrivateLink endpoint service (NLB)</td></tr>
+<tr><td>Nhiều microservice HTTP/gRPC giữa nhiều account, cần auth IAM, routing theo path/header, không muốn quản lý route</td><td>VPC Lattice</td></tr>
+<tr><td>Truy cập DB trong VPC khác mà không cần NLB</td><td>Lattice resource configuration + resource endpoint</td></tr>
+<tr><td>Kết nối L3 đầy đủ, mọi giao thức, hybrid</td><td>Transit Gateway / Cloud WAN</td></tr>
+</tbody></table></div>
+<p>Chi phí Lattice: theo giờ service, GB xử lý và số request; consumer trả GB cho resource. Xem section Tự động hóa mạng phần chi phí.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>On-prem truy cập S3 qua DX, không đi Internet, không dùng IP public</td><td>S3 interface endpoint + inbound Resolver endpoint/DNS</td><td>Gateway endpoint không dùng được từ ngoài VPC. Public VIF dùng IP public.</td></tr>
+<tr><td>Giảm chi phí NAT GW do EC2 tải dữ liệu S3 nhiều</td><td>S3 gateway endpoint</td><td>Miễn phí, bỏ phí xử lý NAT. Interface endpoint vẫn tính phí GB.</td></tr>
+<tr><td>Consumer không tạo được endpoint ở AZ “us-east-1a”</td><td>Kiểm tra AZ ID; bật NLB ở AZ ID tương ứng</td><td>Tên AZ map khác nhau giữa account.</td></tr>
+<tr><td>Provider cần ID endpoint của consumer để tính tiền</td><td>Proxy Protocol v2 (TLV VPCE ID)</td><td>IP nguồn luôn là IP NLB.</td></tr>
+<tr><td>200 VPC cần SQS, SNS, KMS riêng tư, giảm số endpoint</td><td>Endpoint tập trung ở shared VPC + PHZ share tới spoke qua TGW</td><td>Phải tắt private DNS ở endpoint tập trung và tự tạo PHZ.</td></tr>
+<tr><td>Microservice ở 30 account, CIDR trùng, cần xác thực service-to-service bằng IAM</td><td>VPC Lattice service network + auth policy</td><td>TGW/peering không xử lý CIDR trùng; PrivateLink cần NLB mỗi service và không có auth IAM.</td></tr>
+<tr><td>Gói lớn qua interface endpoint bị drop, ứng dụng dùng jumbo</td><td>Giảm MTU ≤ 8500 hoặc dựa vào MSS clamping (TCP)</td><td>Endpoint không gửi ICMP Fragmentation Needed.</td></tr>
+<tr><td>Consumer ở Region khác cần truy cập service mà không tạo peering</td><td>Cross-Region PrivateLink (supported Regions)</td><td>Không tự failover giữa Region.</td></tr>
+<tr><td>Chỉ cho phép đọc 1 bucket qua endpoint</td><td>Endpoint policy giới hạn resource + bucket policy <code>aws:SourceVpce</code></td><td>Endpoint policy không cấp quyền, chỉ giới hạn thêm.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-privatelink" class="exam-tips"><h3 id="exam-tips-privatelink">Tóm tắt</h3><div class="body">
+<ul>
+<li>Gateway endpoint: S3/DynamoDB, miễn phí, chỉ trong VPC; interface endpoint: ENI, dùng được từ on-prem/TGW.</li>
+<li>Endpoint: 10 → 100 Gbps/AZ, MTU 8500, không PMTUD.</li>
+<li>Endpoint service: NLB/GWLB, allowed principals, acceptance, private DNS xác minh TXT, so khớp AZ ID, Proxy Protocol v2.</li>
+<li>Cross-Region PrivateLink: supported Regions, quyền <code>vpce:AllowMultiRegion</code>.</li>
+<li>Centralized endpoints: tắt private DNS + PHZ tự tạo associate vào spoke.</li>
+<li>VPC Lattice: service network, auth policy SigV4, CIDR trùng OK, resource configuration cho DB/TCP.</li>
+</ul>
+</div></aside>

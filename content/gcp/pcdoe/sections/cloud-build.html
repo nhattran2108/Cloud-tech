@@ -1,0 +1,149 @@
+<details class="topic" data-track="Cloud Build: cloudbuild.yaml">
+<summary><span class="t-title">Cloud Build: cloudbuild.yaml</span></summary>
+<div class="body">
+<h3>Mô hình hoạt động</h3>
+<p>Mỗi build là chuỗi <strong>step</strong>, mỗi step chạy một container image (builder) trên cùng worker; thư mục <code>/workspace</code> được chia sẻ giữa các step. Mặc định step chạy tuần tự; dùng <code>id</code> + <code>waitFor</code> để chạy song song.</p>
+<pre><code class="language-yaml"># cloudbuild.yaml — test, build, push image, tạo release Cloud Deploy
+steps:
+- id: unit-test
+  name: node:20
+  entrypoint: npm
+  args: ['ci']
+- id: test
+  name: node:20
+  entrypoint: npm
+  args: ['test']
+  waitFor: ['unit-test']
+- id: lint
+  name: node:20
+  entrypoint: npm
+  args: ['run', 'lint']
+  waitFor: ['unit-test']          # chạy song song với test
+- id: build
+  name: gcr.io/cloud-builders/docker
+  args: ['build', '-t', '${_IMAGE}:$SHORT_SHA', '.']
+  waitFor: ['test', 'lint']
+- id: release
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk
+  entrypoint: bash
+  secretEnv: ['SLACK_TOKEN']
+  args:
+  - -c
+  - |
+    gcloud deploy releases create rel-$SHORT_SHA \
+      --delivery-pipeline=web --region=us-central1 \
+      --images=web=${_IMAGE}:$SHORT_SHA
+images: ['${_IMAGE}:$SHORT_SHA']      # Cloud Build push và tạo provenance
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/prj-cicd/apps/web
+availableSecrets:
+  secretManager:
+  - versionName: projects/prj-cicd/secrets/slack-token/versions/latest
+    env: SLACK_TOKEN
+serviceAccount: projects/prj-cicd/serviceAccounts/sa-build-web@prj-cicd.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+  requestedVerifyOption: VERIFIED
+  machineType: E2_HIGHCPU_8
+timeout: 1800s</code></pre>
+<h3>Điểm cần nhớ</h3>
+<ul><li>Timeout build mặc định 60 phút, tối đa 24 giờ; <code>queueTtl</code> mặc định 1 giờ.</li>
+<li>Substitution có sẵn: <code>$PROJECT_ID</code>, <code>$BUILD_ID</code>, <code>$COMMIT_SHA</code>, <code>$SHORT_SHA</code>, <code>$BRANCH_NAME</code>, <code>$TAG_NAME</code>, <code>$REPO_NAME</code>... Substitution tự định nghĩa phải bắt đầu bằng <code>_</code>. Biến bash trong args phải viết <code>$$VAR</code>.</li>
+<li>Secret: <code>availableSecrets.secretManager</code> + <code>secretEnv</code> trong step (khuyến nghị). Cách <code>inline</code> với Cloud KMS không còn được khuyến nghị.</li>
+<li><code>images</code>: Cloud Build tự push sau khi các step thành công và <strong>chỉ khi đó mới sinh build provenance</strong>; nếu tự <code>docker push</code> trong step thì không có provenance.</li>
+<li><code>artifacts</code>: lưu file vào Cloud Storage hoặc package (Maven, npm, Python, Go, generic) vào Artifact Registry.</li>
+<li><code>allowFailure</code> / <code>allowExitCodes</code> cho step được phép lỗi; <code>script</code> thay cho <code>args</code> khi viết shell inline.</li>
+<li>Logging: <code>CLOUD_LOGGING_ONLY</code> hoặc <code>GCS_ONLY</code> hoặc bucket log riêng; khi dùng user-specified service account phải chọn một trong các tùy chọn này.</li>
+<li>Tăng tốc: machine type lớn hơn, chạy step song song, cache layer (<code>--cache-from</code> image trước đó), cache dependency trên Cloud Storage.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Trigger, approval &amp; service account">
+<summary><span class="t-title">Trigger, approval &amp; service account</span></summary>
+<div class="body">
+<h3>Loại trigger</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Trigger</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Repository event (push branch, push tag, pull request)</td><td>CI thông thường từ GitHub, GitHub Enterprise, GitLab, Bitbucket; lọc theo regex branch/tag, <strong>included/ignored files</strong> (monorepo)</td></tr>
+<tr><td>Manual (có thể chạy theo lịch)</td><td>Chạy tay với substitution override; job định kỳ</td></tr>
+<tr><td>Pub/Sub</td><td>Phản ứng sự kiện, ví dụ image mới được push vào Artifact Registry với tag cụ thể</td></tr>
+<tr><td>Webhook</td><td>Hệ thống ngoài gọi URL để kích hoạt build</td></tr></tbody></table></div>
+<p>Cloud Source Repositories <strong>không còn nhận khách hàng mới từ 17/06/2024</strong> (tổ chức đã dùng trước đó không bị ảnh hưởng). Đề mới nên giả định source là GitHub/GitLab/Bitbucket kết nối qua repository connection (2nd gen) / Developer Connect.</p>
+<h3>Approval trên trigger</h3>
+<ul><li>Bật "require approval": build vào trạng thái <strong>pending</strong>, chỉ chạy khi người có role Cloud Build Approver duyệt; bị reject thì không chạy.</li>
+<li><code>gcloud builds approve BUILD_ID --comment="CAB-1234"</code> / <code>gcloud builds reject BUILD_ID</code>.</li>
+<li>Dùng cho trigger deploy prod hoặc <code>terraform apply</code>; với PR từ fork, dùng comment control để maintainer quyết định khi nào build chạy.</li></ul>
+<h3>Service account của build</h3>
+<ul><li>Từ 05–06/2024, project mới dùng <strong>Compute Engine default service account</strong> làm mặc định thay cho Cloud Build legacy service account; trigger mới phải chỉ định service account.</li>
+<li>Khuyến nghị: <strong>user-specified service account</strong> riêng cho từng pipeline/trigger, quyền tối thiểu (ví dụ chỉ <code>artifactregistry.writer</code> trên repo và <code>clouddeploy.releaser</code>). Người tạo trigger cần <code>iam.serviceAccounts.actAs</code> trên SA đó.</li>
+<li>Giữ constraint <code>iam.automaticIamGrantsForDefaultServiceAccounts</code>; không xóa Compute Engine default SA — chặn bằng Org Policy nếu cần.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Private pool &amp; bảo mật CI/CD tooling">
+<summary><span class="t-title">Private pool &amp; bảo mật CI/CD tooling</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Default pool</th><th scope="col">Private pool</th></tr></thead><tbody><tr><td>Truy cập resource trong VPC (private GKE, DB, Artifact Registry nội bộ)</td><td>Không</td><td>Có — VPC peering tới mạng của bạn</td></tr>
+<tr><td>Kiểm soát egress, tắt public IP, dải IP tĩnh</td><td>Không, luôn có Internet</td><td>Có</td></tr>
+<tr><td>VPC Service Controls</td><td>Không</td><td>Có</td></tr>
+<tr><td>Số machine type</td><td>5</td><td>64</td></tr>
+<tr><td>Build đồng thời tối đa</td><td>30</td><td>100+</td></tr>
+<tr><td>Region</td><td>Global hoặc region hỗ trợ</td><td>Region tạo pool</td></tr></tbody></table></div>
+<pre><code class="language-yaml">options:
+  pool:
+    name: projects/prj-cicd/locations/us-central1/workerPools/private-pool</code></pre>
+<h3>Checklist bảo mật pipeline</h3>
+<ul><li>Project CI/CD riêng; SA riêng từng pipeline; không dùng key.</li>
+<li>Org Policy <code>cloudbuild.allowedWorkerPools</code> (bắt dùng private pool) và <code>cloudbuild.allowedIntegrations</code> (chỉ nhận trigger từ host cho phép).</li>
+<li>Secret từ Secret Manager, không nằm trong repo hay substitution.</li>
+<li>Bật <code>requestedVerifyOption: VERIFIED</code> để có provenance; gắn với Binary Authorization ở bước deploy.</li>
+<li>Bảo vệ branch trong Git (review bắt buộc) — trigger prod chỉ chạy từ branch/tag được bảo vệ.</li>
+<li>Jenkins tự quản trên GKE/VM: dùng Workload Identity, agent tạm thời; Argo CD/Flux: chỉ kéo từ repo tin cậy.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Artifact Registry">
+<summary><span class="t-title">Artifact Registry</span></summary>
+<div class="body">
+<h3>Container Registry đã ngừng</h3>
+<p>Từ <strong>18/03/2025</strong> Container Registry bị shut down, không ghi image được nữa. Có thể tạo <strong>gcr.io repository trong Artifact Registry</strong> để giữ nguyên đường dẫn <code>gcr.io</code>; đường dẫn mới chuẩn là <code>LOCATION-docker.pkg.dev/PROJECT/REPO/IMAGE</code>.</p>
+<h3>Repository mode</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Ý nghĩa</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Standard</td><td>Repo private lưu artifact của bạn; được Artifact Analysis quét</td><td>Image/package build nội bộ</td></tr>
+<tr><td>Remote</td><td>Proxy + cache upstream (Docker Hub, Maven Central, PyPI, npm...)</td><td>Giảm phụ thuộc/limit upstream, build trong mạng hạn chế</td></tr>
+<tr><td>Virtual</td><td>Một endpoint đọc gom nhiều repo upstream cùng format, có thứ tự ưu tiên</td><td>Một URL cho dev; đặt repo private ưu tiên cao để giảm dependency confusion</td></tr></tbody></table></div>
+<ul><li>Mỗi repo một format (Docker, Maven, npm, Python, Go, Apt, Yum, Helm qua OCI, generic...). Mode không đổi được sau khi tạo.</li>
+<li>Location regional hoặc multi-region; đặt cùng region với GKE/Cloud Run/Cloud Build để giảm độ trễ và egress.</li>
+<li>IAM theo repo: <code>artifactregistry.reader</code> cho runtime (GKE node SA, Cloud Run service agent), <code>artifactregistry.writer</code> cho build SA.</li>
+<li>Immutable tags: tag không bị ghi đè/di chuyển → triển khai theo tag an toàn hơn; vẫn nên deploy theo <strong>digest</strong>.</li>
+<li>CMEK nếu yêu cầu tuân thủ; VPC Service Controls để chặn exfiltration.</li></ul>
+<h3>Cleanup policy</h3>
+<pre><code class="language-json">[
+  {"name": "delete-untagged-30d", "action": {"type": "Delete"},
+   "condition": {"tagState": "untagged", "olderThan": "30d"}},
+  {"name": "keep-last-20", "action": {"type": "Keep"},
+   "mostRecentVersions": {"keepCount": 20}}
+]</code></pre>
+<pre><code class="language-bash">gcloud artifacts repositories set-cleanup-policies apps \
+  --location=us-central1 --policy=policy.json --dry-run      # xem trước
+gcloud artifacts repositories set-cleanup-policies apps \
+  --location=us-central1 --policy=policy.json --no-dry-run   # áp dụng thật</code></pre>
+<ul><li>Artifact khớp cả Delete và Keep → <strong>Keep thắng</strong>. Chỉ có Keep thì không xóa gì.</li>
+<li>Chạy nền định kỳ, thay đổi có hiệu lực trong khoảng một ngày; không áp cho virtual repo.</li></ul>
+<p><strong>So với AWS</strong>: Cloud Build ≈ CodeBuild (cộng một phần CodePipeline qua trigger); Artifact Registry ≈ ECR + CodeArtifact gộp lại; remote repo ≈ ECR pull-through cache / CodeArtifact upstream.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Build cần chạy integration test với Cloud SQL private IP / deploy vào private GKE</td><td>Cloud Build private pool peer vào VPC</td><td>Default pool không vào được VPC; mở public IP cho DB là sai</td></tr>
+<tr><td>Monorepo: chỉ build service khi thư mục <code>services/api/**</code> thay đổi</td><td>Trigger với included files filter</td><td>Một trigger build mọi thứ tốn thời gian/chi phí</td></tr>
+<tr><td>Build prod phải được người khác duyệt trước khi chạy</td><td>Bật approval trên trigger, cấp Cloud Build Approver cho nhóm duyệt</td><td>Thêm step "sleep chờ" hoặc kiểm tra thủ công không có audit</td></tr>
+<tr><td>Cần provenance SLSA cho image nhưng không thấy provenance</td><td>Khai báo image trong <code>images</code> (không tự <code>docker push</code>), bật <code>requestedVerifyOption: VERIFIED</code></td><td>Push thủ công trong step thì Cloud Build không sinh provenance</td></tr>
+<tr><td>Dùng mật khẩu registry bên thứ ba trong build</td><td><code>availableSecrets.secretManager</code> + <code>secretEnv</code></td><td>Substitution/biến env thường hiện plaintext trong lịch sử build</td></tr>
+<tr><td>Build hay lỗi do Docker Hub rate limit</td><td>Artifact Registry remote repository cache Docker Hub</td><td>Tăng retry không giải quyết rate limit</td></tr>
+<tr><td>Chi phí lưu trữ registry tăng vì hàng nghìn image untagged</td><td>Cleanup policy xóa untagged cũ + keep N bản mới nhất, chạy dry-run trước</td><td>Script xóa thủ công dễ xóa nhầm image đang chạy</td></tr>
+<tr><td>Ứng dụng vẫn tham chiếu <code>gcr.io/PROJECT/app</code> sau khi Container Registry shutdown</td><td>Tạo gcr.io repository trong Artifact Registry (redirect gcr.io)</td><td>Container Registry không nhận ghi từ 03/2025</td></tr>
+<tr><td>Trigger mới báo cần chỉ định service account</td><td>Tạo user-specified SA quyền tối thiểu cho trigger</td><td>Gán Editor cho Compute Engine default SA là vá tạm nguy hiểm</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-build" class="exam-tips"><h3 id="exam-tips-cloud-build">Tóm tắt</h3><div class="body">
+<ul><li>cloudbuild.yaml: steps (waitFor để song song), substitutions (<code>_</code> prefix), availableSecrets, images, options, serviceAccount; timeout mặc định 60 phút.</li>
+<li>Trigger: repo event (filter branch/tag/file), manual, Pub/Sub, webhook; approval cho prod; Cloud Source Repositories đóng với khách mới.</li>
+<li>Private pool khi cần VPC, VPC-SC, kiểm soát egress; Org Policy để ép dùng.</li>
+<li>Artifact Registry: standard/remote/virtual, cleanup policy (Keep thắng Delete, dry-run), deploy theo digest; Container Registry đã shutdown 03/2025.</li></ul>
+</div></aside>

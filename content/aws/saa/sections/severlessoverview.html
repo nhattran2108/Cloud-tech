@@ -1,0 +1,375 @@
+<details class="topic" data-track="AWS Lambda">
+<summary><span class="t-title">AWS Lambda</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Lambda là dịch vụ Serverless Compute, giúp chạy code khi có Event mà không cần quản lý máy chủ.</p>
+<div class="flow flow-h"><span class="node">Event</span>
+<span class="arrow">→</span>
+<span class="node">Lambda</span>
+<span class="arrow">→</span>
+<span class="node">Execute Code</span>
+<span class="arrow">→</span>
+<span class="node">Result</span></div>
+<p>AWS quản lý Server, Scaling và Runtime Infrastructure. Người dùng quản lý Code, Memory, Timeout và Permissions.</p>
+<h3>Giới hạn &amp; cách tính phí</h3>
+<ul><li>Timeout: Tối đa 30 phút đối với On-Demand Event Functions (trước đây là 15 phút, AWS cập nhật từ 19/11/2026). </li></ul>
+<h3>  AWS</h3>
+<ul><li>Memory: 128 MB – 10.240 MB.</li>
+<li>Temporary Storage (/tmp): 512 MB – 10.240 MB.</li>
+<li>Environment Variables: Tổng cộng 4 KB.</li>
+<li>Container Image: Tối đa 10 GB.</li></ul>
+<p>Lambda tính phí chủ yếu theo số Request, Memory và thời gian thực thi. Tăng Memory cũng tăng CPU, vì vậy Memory thấp nhất chưa chắc tiết kiệm nhất.</p>
+<p>Lambda Managed Instances hỗ trợ tối đa 90 phút cho Asynchronous Invocation và các Event Source Mapping được hỗ trợ. Lambda Durable Functions có thể điều phối quy trình kéo dài tới một năm bằng Checkpoint và Replay, không phải chạy Compute liên tục. </p>
+<p>AWS Lambda+1</p>
+<h3>Deployment</h3>
+<p>Lambda hỗ trợ hai cách đóng gói ứng dụng: ZIP Package và Linux Container Image.</p>
+<p>Lambda Layers: Chia sẻ thư viện và Code giữa nhiều Function sử dụng ZIP. Mỗi Layer Version là Immutable; tạo Version mới không tự cập nhật Function cũ.</p>
+<p>Custom Runtime: Cho phép sử dụng ngôn ngữ ngoài các Runtime được AWS cung cấp sẵn.</p>
+<p>Amazon EFS: Lưu trữ dữ liệu bền vững hoặc chia sẻ File giữa nhiều Execution Environment.</p>
+<h3>Concurrency &amp; Cold Start</h3>
+<p>Concurrency: Số Invocation đang chạy đồng thời.</p>
+<pre class="flow-diagram"><code class="language-text">50 requests/giây × 2 giây xử lý
+→ Khoảng 100 concurrent executions</code></pre>
+<p>Cold Start: Xảy ra khi Lambda phải khởi tạo Execution Environment mới trước khi chạy Code.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Reserved Concurrency</td><td>Dành riêng và giới hạn số Invocation chạy đồng thời.</td></tr>
+<tr><td>Provisioned Concurrency</td><td>Khởi tạo sẵn Environment để giảm Cold Start.</td></tr>
+<tr><td>SnapStart</td><td>Khôi phục Environment từ Snapshot đã khởi tạo.</td></tr></tbody></table></div>
+<p>Reserved Concurrency không giúp giảm Cold Start, nhưng có thể bảo vệ Backend khỏi quá tải.</p>
+<p>SnapStart chỉ áp dụng cho Published Version và Runtime được hỗ trợ, không áp dụng cho $LATEST.</p>
+<h3>Error Handling &amp; Monitoring</h3>
+<ul><li>Synchronous: Trả lỗi về Caller, Caller tự xử lý Retry.</li>
+<li>Asynchronous: Lambda hỗ trợ Retry, DLQ và Destination.</li>
+<li>SQS Trigger: Message xuất hiện lại khi Visibility Timeout hết nếu chưa được xử lý thành công.</li>
+<li>Throttling: Xảy ra khi không đủ Concurrency.</li></ul>
+<p>CloudWatch theo dõi Invocations, Duration, Errors, Throttles và Logs.</p>
+<h3>Lambda Networking</h3>
+<p>Mặc định Lambda chạy trong mạng do AWS quản lý, có thể gọi Public AWS API nhưng không trực tiếp truy cập Private Resource trong VPC của bạn.</p>
+<div class="flow flow-h"><span class="node">Lambda</span>
+<span class="arrow">→</span>
+<span class="node">Hyperplane ENI</span>
+<span class="arrow">→</span>
+<span class="node">Private RDS / ElastiCache</span></div>
+<div class="flow flow-h"><span class="node">Lambda trong VPC</span>
+<span class="arrow">→</span>
+<span class="node">NAT Gateway</span>
+<span class="arrow">→</span>
+<span class="node">Internet</span></div>
+<div class="flow flow-h"><span class="node">Lambda trong VPC</span>
+<span class="arrow">→</span>
+<span class="node">VPC Endpoint</span>
+<span class="arrow">→</span>
+<span class="node">AWS Service</span></div>
+<p>Lambda gắn vào VPC không tự có Public IP, kể cả khi chọn Public Subnet.</p>
+<h3>Lambda + RDS Proxy</h3>
+<p>Khi Lambda Scale mạnh, số lượng Database Connection có thể làm RDS quá tải.</p>
+<pre class="flow-diagram"><code class="language-text">Lambda A ──┐
+Lambda B ──┼── RDS Proxy → RDS / Aurora
+Lambda C ──┘</code></pre>
+<p>RDS Proxy tái sử dụng Database Connection thông qua Connection Pooling, giảm Connection Storm và cải thiện Failover.</p>
+<p>Dùng Lambda khi: Xử lý Event, Resize Image, Serverless API, Background Job. Nếu cần Container chạy liên tục hoặc kiểm soát Runtime sâu hơn, sử dụng ECS/Fargate.</p>
+</div>
+</details>
+<details class="topic" data-track="Amazon DynamoDB">
+<summary><span class="t-title">Amazon DynamoDB</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon DynamoDB là Serverless NoSQL Database, lưu dữ liệu theo mô hình Key-Value và Document với độ trễ thấp, khả năng mở rộng cao.</p>
+<p>Phù hợp User Profile, Shopping Cart, Session, Gaming và các ứng dụng có Access Pattern xác định trước.</p>
+<h3>Data Model &amp; Primary Key</h3>
+<ul><li>Table: Bảng dữ liệu.</li>
+<li>Item: Một bản ghi, tối đa 400 KB.</li>
+<li>Attribute: Thuộc tính của Item.</li>
+<li>Partition Key: Xác định cách phân bố dữ liệu.</li>
+<li>Sort Key: Phân biệt và sắp xếp các Item có cùng Partition Key.</li></ul>
+<p>Partition Key: UserId</p>
+<p>Sort Key: GameId</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">UserId</th><th scope="col">GameId</th><th scope="col">Score</th></tr></thead><tbody>
+<tr><td>123</td><td>Game01</td><td>900</td></tr>
+<tr><td>123</td><td>Game02</td><td>500</td></tr>
+<tr><td>456</td><td>Game01</td><td>700</td></tr>
+</tbody></table></div>
+<p>Primary Key có thể chỉ gồm Partition Key hoặc kết hợp Partition Key và Sort Key.</p>
+<h3>Capacity Modes</h3>
+<p>On-Demand: Trả phí theo Read/Write Request thực tế, phù hợp Traffic biến động hoặc khó dự đoán.</p>
+<p>Provisioned: Cấp trước Read Capacity Unit (RCU) và Write Capacity Unit (WCU), có thể kết hợp Auto Scaling để tối ưu chi phí cho workload ổn định.</p>
+<h3>DynamoDB Accelerator (DAX)</h3>
+<p>In-memory Cache dành riêng cho DynamoDB, giúp giảm độ trễ đọc xuống mức Microseconds đối với Cache Hit.</p>
+<pre class="flow-diagram"><code class="language-text">Application → DAX
+              ├── Cache Hit  → Response
+              └── Cache Miss → DynamoDB</code></pre>
+<p>DAX tăng tốc các lượt đọc Eventually Consistent. Khác với ElastiCache, DAX được thiết kế riêng cho DynamoDB.</p>
+<h3>DynamoDB Streams</h3>
+<p>Ghi nhận các thay đổi INSERT, MODIFY và REMOVE của Item, lưu Change Record trong 24 giờ.</p>
+<div class="flow flow-h"><span class="node">DynamoDB</span>
+<span class="arrow">→</span>
+<span class="node">Streams</span>
+<span class="arrow">→</span>
+<span class="node">Lambda</span>
+<span class="arrow">→</span>
+<span class="node">Notification</span></div>
+<p>Nếu cần Retention dài hơn hoặc nhiều Consumer phân tích dữ liệu, có thể sử dụng Kinesis Data Streams for DynamoDB.</p>
+<p>Streams không phải Backup.</p>
+<h3>DynamoDB Global Tables</h3>
+<p>Sao chép Table giữa nhiều Region theo mô hình Multi-active, cho phép ứng dụng đọc và ghi tại nhiều Region.</p>
+<div class="flow flow-h"><span class="node">US Region</span>
+<span class="arrow">↔</span>
+<span class="node">EU Region</span>
+<span class="arrow">↔</span>
+<span class="node">Asia Region</span></div>
+<ul><li>MREC: Multi-Region Eventual Consistency, sao chép bất đồng bộ.</li>
+<li>MRSC: Multi-Region Strong Consistency, hỗ trợ tính nhất quán mạnh giữa các Region được hỗ trợ.</li></ul>
+<p>Dùng khi: Global Application, giảm Latency và Disaster Recovery cấp Region.</p>
+<h3>Backup &amp; Data Management</h3>
+<ul><li>TTL: Tự động xóa Item hết hạn dựa trên Epoch Timestamp, không đảm bảo xóa ngay lập tức.</li>
+<li>PITR: Continuous Backup, khôi phục về thời điểm cụ thể trong Recovery Window từ 1–35 ngày.</li>
+<li>On-Demand Backup: Backup thủ công, giữ đến khi người dùng xóa.</li>
+<li>Deletion Protection: Ngăn xóa nhầm toàn bộ Table.</li>
+<li>Export to S3: Xuất dữ liệu mà không tiêu thụ Read Capacity.</li>
+<li>Import from S3: Import CSV, DynamoDB JSON hoặc Ion vào Table mới.</li></ul>
+<p>Restore từ Backup hoặc PITR sẽ tạo Table mới, không ghi đè Table hiện tại.</p>
+<h3>DynamoDB vs RDS/Aurora</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">DynamoDB</th><th scope="col">RDS/Aurora</th></tr></thead><tbody><tr><td>Data Model</td><td>NoSQL</td><td>Relational SQL</td></tr>
+<tr><td>Schema</td><td>Linh hoạt</td><td>Có cấu trúc</td></tr>
+<tr><td>Truy vấn</td><td>Key-based Access</td><td>SQL, JOIN</td></tr>
+<tr><td>Phù hợp</td><td>Session, Cart, Profile</td><td>Dữ liệu nhiều quan hệ, Transaction phức tạp</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Amazon API Gateway">
+<summary><span class="t-title">Amazon API Gateway</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon API Gateway là dịch vụ quản lý API, đứng giữa Client và Backend để xử lý Routing, Authentication, Authorization và Traffic Control.</p>
+<pre class="flow-diagram"><code class="language-text">Client → API Gateway
+          ├── Lambda
+          ├── HTTP Backend
+          ├── AWS Service
+          └── Private Backend</code></pre>
+<h3>API Types</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>REST API</td><td>Nhiều tính năng như Caching, Usage Plan, Validation, Canary Release.</td></tr>
+<tr><td>HTTP API</td><td>Đơn giản hơn, chi phí thấp hơn REST API.</td></tr>
+<tr><td>WebSocket API</td><td>Kết nối hai chiều Real-time, phù hợp Chat và Notification.</td></tr></tbody></table></div>
+<h3>Integration Types</h3>
+<p>API Gateway có thể gọi Lambda, HTTP Backend hoặc trực tiếp AWS Service như SQS, Kinesis và Step Functions mà không cần Lambda trung gian trong mọi trường hợp.</p>
+<p>VPC Link: Cho phép API Gateway kết nối Backend private trong VPC.</p>
+<div class="flow"><div class="node">Client → API Gateway → VPC Link</div>
+<div class="arrow">↓</div>
+<div class="node">Internal ALB/NLB</div>
+<div class="arrow">↓</div>
+<div class="node">Private Backend</div></div>
+<p>HTTP API còn hỗ trợ AWS Cloud Map để tìm IP/Port của Backend mà không bắt buộc sử dụng Load Balancer.</p>
+<h3>Endpoint Types</h3>
+<ul><li>Edge-Optimized: Sử dụng CloudFront do AWS quản lý, phù hợp Client toàn cầu.</li>
+<li>Regional: API Endpoint tại Region được chọn.</li>
+<li>Private: REST API được truy cập riêng qua Interface VPC Endpoint.</li></ul>
+<p>Phân biệt Private API và Private Integration:</p>
+<p>Private API:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">VPC Endpoint</span>
+<span class="arrow">→</span>
+<span class="node">API Gateway</span></div>
+<p>Private Integration:</p>
+<div class="flow flow-h"><span class="node">Client</span>
+<span class="arrow">→</span>
+<span class="node">API Gateway</span>
+<span class="arrow">→</span>
+<span class="node">VPC Link</span>
+<span class="arrow">→</span>
+<span class="node">Private Backend</span></div>
+<p>Một Public API hoàn toàn có thể kết nối Private Backend.</p>
+<h3>API Management</h3>
+<p>Throttling: Giới hạn Request Rate và Burst, có thể trả HTTP 429 khi vượt ngưỡng.</p>
+<p>Usage Plan + API Key: Quản lý mức sử dụng theo Client trên REST API. API Key không thay thế Authentication hoặc Authorization.</p>
+<p>API Caching: Cache Response để giảm Latency và số Request đến Backend.</p>
+<p>Request Validation &amp; Transformation: Kiểm tra hoặc biến đổi Request/Response.</p>
+<p>Stage &amp; Canary Release: Phân chia môi trường Dev/Test/Prod; Canary chuyển một phần Traffic sang Version mới để kiểm thử. API Gateway hỗ trợ import định nghĩa API bằng OpenAPI/Swagger.</p>
+<p>Các tính năng trên phụ thuộc vào loại API.</p>
+<h3>Security &amp; Custom Domain</h3>
+<p>API Gateway hỗ trợ IAM Authorization, Cognito và Lambda Authorizer. REST API còn hỗ trợ Resource Policy để giới hạn truy cập theo Account, IP, VPC hoặc VPC Endpoint.</p>
+<div class="flow"><div class="node">User → Cognito → JWT Token</div>
+<div class="arrow">↓</div>
+<div class="node">API Gateway → Lambda</div></div>
+<p>Khi sử dụng Custom Domain với ACM Certificate:</p>
+<ul><li>Edge-Optimized: Certificate tại us-east-1.</li>
+<li>Regional/HTTP API: Certificate cùng Region với API.</li></ul>
+<div class="flow flow-h"><span class="node">api.example.com</span>
+<span class="arrow">→</span>
+<span class="node">Route 53</span>
+<span class="arrow">→</span>
+<span class="node">API Gateway</span></div>
+</div>
+</details>
+<details class="topic" data-track="AWS Step Functions">
+<summary><span class="t-title">AWS Step Functions</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Step Functions là dịch vụ Serverless Workflow Orchestration, giúp điều phối nhiều bước xử lý, quản lý trạng thái, Retry và Error Handling.</p>
+<pre class="flow-diagram"><code class="language-text">Order Created
+    ↓
+Check Inventory
+    ↓
+Process Payment
+    ├── Success → Shipping
+    └── Failure → Cancel / Refund</code></pre>
+<p>Workflow được định nghĩa dưới dạng State Machine và có thể gọi trực tiếp Lambda, ECS, DynamoDB, SQS cùng nhiều AWS Service khác.</p>
+<h3>State Machine</h3>
+<ul><li>Task: Thực hiện một công việc.</li>
+<li>Choice: Rẽ nhánh theo điều kiện.</li>
+<li>Parallel: Chạy nhiều nhánh song song.</li>
+<li>Map: Xử lý nhiều Item trong danh sách.</li>
+<li>Wait: Chờ trong khoảng thời gian xác định.</li>
+<li>Succeed / Fail: Kết thúc Workflow.</li></ul>
+<h3>Error Handling</h3>
+<p>Retry: Tự thử lại Task khi gặp lỗi.</p>
+<p>Catch: Chuyển sang nhánh xử lý lỗi.</p>
+<p>Task Token: Cho phép Standard Workflow chờ phản hồi từ hệ thống bên ngoài hoặc người phê duyệt.</p>
+<p>Retry có thể thực thi lại Task, vì vậy cần Idempotency để tránh các nghiệp vụ bị thực hiện trùng, chẳng hạn thanh toán hai lần.</p>
+<h3>Standard vs Express Workflow</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard</th><th scope="col">Express</th></tr></thead><tbody><tr><td>Thời gian tối đa</td><td>1 năm</td><td>5 phút</td></tr>
+<tr><td>Execution</td><td>Exactly-once</td><td>Async: At-least-once; Sync: At-most-once</td></tr>
+<tr><td>Human Approval</td><td>Có</td><td>Không hỗ trợ Callback Pattern</td></tr>
+<tr><td>Tính phí</td><td>State Transition</td><td>Execution, Duration, Memory</td></tr>
+<tr><td>Dùng khi</td><td>Workflow dài, cần Audit</td><td>Event Processing quy mô lớn</td></tr></tbody></table></div>
+<p>Exactly-once Workflow Execution không đảm bảo mọi tác vụ bên ngoài chỉ được thực hiện một lần khi có Retry.</p>
+<pre class="flow-diagram"><code class="language-text">Lambda         → Thực thi Code
+Step Functions → Điều phối quy trình
+SQS            → Lưu công việc chờ xử lý</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Amazon Cognito">
+<summary><span class="t-title">Amazon Cognito</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon Cognito cung cấp hệ thống quản lý danh tính cho người dùng Web/Mobile Application, hỗ trợ đăng ký, đăng nhập và truy cập AWS Resource.</p>
+<h3>Cognito User Pool</h3>
+<p>User Directory quản lý tài khoản người dùng, hỗ trợ Sign-up, Sign-in, Password Reset, MFA, Social Login và Federation.</p>
+<div class="flow"><div class="node">User → Cognito User Pool</div>
+<div class="arrow">↓</div>
+<div class="node">JWT Token</div>
+<div class="arrow">↓</div>
+<div class="node">API Gateway → Backend</div></div>
+<p>Dùng khi: Ứng dụng cần chức năng đăng ký, đăng nhập và xác thực người dùng.</p>
+<h3>Cognito Identity Pool</h3>
+<p>Chuyển danh tính đã xác thực thành Temporary AWS Credentials thông qua IAM Role.</p>
+<div class="flow"><div class="node">User Pool / Google / Facebook</div>
+<div class="arrow">↓ Token</div>
+<div class="node">Cognito Identity Pool</div>
+<div class="arrow">↓</div>
+<div class="node">Temporary AWS Credentials</div>
+<div class="arrow">↓</div>
+<div class="node">S3 / DynamoDB</div></div>
+<p>Dùng khi: Mobile/Web Application cần truy cập trực tiếp AWS Resource mà không nhúng Access Key dài hạn trong Code.</p>
+<p>Identity Pool có thể gán IAM Role khác nhau cho Authenticated User và Guest User.</p>
+<h3>User Pool vs Identity Pool</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">User Pool</th><th scope="col">Identity Pool</th></tr></thead><tbody><tr><td>Mục đích</td><td>Xác thực người dùng</td><td>Cấp quyền truy cập AWS</td></tr>
+<tr><td>Kết quả</td><td>JWT Token</td><td>Temporary AWS Credentials</td></tr>
+<tr><td>Dùng khi</td><td>Login, Register, MFA</td><td>Truy cập trực tiếp S3/DynamoDB</td></tr></tbody></table></div>
+<h3>Fine-Grained Access</h3>
+<p>Kết hợp Identity Pool và IAM Policy để mỗi người dùng chỉ truy cập dữ liệu của mình.</p>
+<pre class="flow-diagram"><code class="language-text">User A → IAM Credentials → DynamoDB Data A
+User B → IAM Credentials → DynamoDB Data B</code></pre>
+<p>Có thể sử dụng Condition Key dynamodb:LeadingKeys để giới hạn Partition Key được truy cập.</p>
+<h3>Adaptive Authentication</h3>
+<p>Đánh giá mức độ rủi ro đăng nhập dựa trên IP, thiết bị và lịch sử hoạt động.</p>
+<pre class="flow-diagram"><code class="language-text">Login Request
+├── Low Risk  → Cho phép đăng nhập
+└── High Risk → Yêu cầu MFA hoặc chặn</code></pre>
+<pre class="flow-diagram"><code class="language-text">Cognito vs IAM
+Cognito             → Người dùng Web/Mobile App
+IAM                 → Quyền AWS của Principal
+IAM Identity Center → SSO cho nhân viên</code></pre>
+<h3>[Không nhận khách hàng mới] Amazon Cognito Sync</h3>
+<p>Dịch vụ đồng bộ dữ liệu người dùng giữa nhiều thiết bị, không nhận khách hàng mới từ 30/07/2026.</p>
+<p>AWS khuyến nghị sử dụng AWS AppSync. Thay đổi này không ảnh hưởng đến User Pool và Identity Pool. </p>
+<p>Amazon Cognito+1</p>
+</div>
+</details>
+<details class="topic" data-track="CloudFront Functions &amp; Lambda@Edge">
+<summary><span class="t-title">CloudFront Functions &amp; Lambda@Edge</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Cả hai đều cho phép chạy Code tại CloudFront Edge để xử lý Request/Response trước hoặc sau khi truy cập Origin.</p>
+<pre class="flow-diagram"><code class="language-text">Viewer
+  ↓ Viewer Request
+CloudFront Cache
+  ├── Cache Hit → Viewer Response → Viewer
+  └── Cache Miss
+         ↓ Origin Request
+       Origin
+         ↓ Origin Response
+       CloudFront Cache
+         ↓ Viewer Response
+       Viewer</code></pre>
+<h3>CloudFront Functions</h3>
+<p>Chạy JavaScript tại Edge, phù hợp logic nhẹ, nhanh và có số lượng Request lớn.</p>
+<p>Ví dụ: Rewrite URL, Redirect, Modify Header, Normalize Query String và kiểm tra Token đơn giản.</p>
+<div class="flow"><div class="node">Request /old-page</div>
+<div class="arrow">↓</div>
+<div class="node">CloudFront Function</div>
+<div class="arrow">↓</div>
+<div class="node">Redirect /new-page</div></div>
+<p>Runtime 2.0 cũng hỗ trợ lựa chọn hoặc cập nhật Origin tại Viewer Request.</p>
+<h3>Lambda@Edge</h3>
+<p>Cho phép chạy Lambda Code tại Edge với khả năng xử lý phức tạp hơn, hỗ trợ Node.js và Python.</p>
+<p>Có thể gọi External API, xử lý Request Body, sử dụng Dependencies và thay đổi Origin tại Origin Request.</p>
+<div class="flow"><div class="node">Viewer Request → Lambda@Edge</div>
+<div class="arrow">↓</div>
+<div class="node">External Auth API</div>
+<div class="arrow">↓</div>
+<div class="node">Continue / Reject</div></div>
+<p>Function được tạo tại us-east-1, sử dụng Published Version và được nhân bản tới Edge.</p>
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">CloudFront Functions</th><th scope="col">Lambda@Edge</th></tr></thead><tbody><tr><td>Runtime</td><td>JavaScript</td><td>Node.js/Python</td></tr>
+<tr><td>Logic</td><td>Đơn giản</td><td>Phức tạp</td></tr>
+<tr><td>Network Access</td><td>Không</td><td>Có</td></tr>
+<tr><td>Request Body</td><td>Không</td><td>Có, tùy cấu hình</td></tr>
+<tr><td>Viewer Events</td><td>Có</td><td>Có</td></tr>
+<tr><td>Origin Events</td><td>Không</td><td>Có</td></tr>
+<tr><td>Chi phí</td><td>Thấp hơn</td><td>Cao hơn</td></tr></tbody></table></div>
+<p>Origin Events chỉ chạy khi CloudFront cần gọi Origin; Viewer Events có thể chạy cả khi Cache Hit.</p>
+<p>Không sử dụng Edge Function để thay thế Backend xử lý nghiệp vụ dài hoặc Database Transaction phức tạp.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS AppSync">
+<summary><span class="t-title">AWS AppSync</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS AppSync là Serverless API Service hỗ trợ GraphQL và Real-time Pub/Sub, cho phép ứng dụng lấy dữ liệu từ nhiều nguồn thông qua một API.</p>
+<pre class="flow-diagram"><code class="language-text">Web / Mobile App
+        ↓ GraphQL Query
+AWS AppSync
+        ↓ Resolvers
+        ├── DynamoDB
+        ├── Aurora
+        ├── Lambda
+        ├── OpenSearch
+        └── HTTP API</code></pre>
+<p>Client chỉ yêu cầu những trường dữ liệu cần sử dụng, giúp giảm Over-fetching.</p>
+<h3>GraphQL Operations</h3>
+<ul><li>Query: Đọc dữ liệu.</li>
+<li>Mutation: Tạo, cập nhật hoặc xóa dữ liệu.</li>
+<li>Subscription: Nhận cập nhật Real-time.</li>
+<li>Resolver: Xác định cách lấy hoặc xử lý dữ liệu từ Data Source.</li></ul>
+<h3>AWS AppSync Events</h3>
+<p>Cung cấp Real-time Pub/Sub API qua WebSocket mà không cần GraphQL.</p>
+<pre class="flow-diagram"><code class="language-text">Publisher → AppSync Event API
+              ├── Subscriber A
+              ├── Subscriber B
+              └── Subscriber C</code></pre>
+<p>Phù hợp Chat, Notification, Live Dashboard và cập nhật trạng thái đơn hàng.</p>
+<p>AppSync hỗ trợ nhiều cơ chế xác thực như IAM, Cognito, OIDC, API Key và Lambda Authorizer.</p>
+<p>AppSync vs API Gateway: AppSync tập trung vào GraphQL, tổng hợp dữ liệu đa nguồn và Real-time Pub/Sub. API Gateway phù hợp REST, HTTP và WebSocket API tổng quát.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-severlessoverview" class="exam-tips"><h3 id="exam-tips-severlessoverview">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng chính</th></tr></thead><tbody><tr><td>Lambda</td><td>Chạy Code theo Event.</td></tr>
+<tr><td>DynamoDB</td><td>Serverless NoSQL Database.</td></tr>
+<tr><td>DAX</td><td>Cache dành riêng cho DynamoDB.</td></tr>
+<tr><td>API Gateway</td><td>Quản lý API và Traffic.</td></tr>
+<tr><td>Step Functions</td><td>Điều phối Workflow nhiều bước.</td></tr>
+<tr><td>Cognito User Pool</td><td>Đăng ký, đăng nhập, cấp JWT.</td></tr>
+<tr><td>Cognito Identity Pool</td><td>Cấp Temporary AWS Credentials.</td></tr>
+<tr><td>CloudFront Functions</td><td>Xử lý logic nhẹ tại Edge.</td></tr>
+<tr><td>Lambda@Edge</td><td>Xử lý logic phức tạp tại Edge.</td></tr>
+<tr><td>AppSync</td><td>GraphQL và Real-time Pub/Sub.</td></tr></tbody></table></div>
+</div></aside>

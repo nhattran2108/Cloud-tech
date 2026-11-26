@@ -1,0 +1,162 @@
+<details class="topic" data-track="Vòng đời stack: change set, drift, policy &amp; rollback">
+<summary><span class="t-title">Vòng đời stack: change set, drift, policy &amp; rollback</span></summary>
+<div class="body">
+<h3>Cập nhật an toàn bằng change set</h3>
+<div class="flow"><div class="node">create-change-set (template mới + parameter)</div>
+<div class="arrow">↓</div>
+<div class="node">describe-change-set: Add / Modify / Remove, Replacement = True/False/Conditional</div>
+<div class="arrow">↓</div>
+<div class="node">Review (manual approval trong pipeline)</div>
+<div class="arrow">↓</div>
+<div class="node">execute-change-set</div></div>
+<ul><li>Change set chỉ dự đoán; <code>Replacement: True</code> nghĩa là resource bị tạo mới (ID mới, có thể mất dữ liệu).</li>
+<li>Trong CodePipeline: action CloudFormation <code>CHANGE_SET_REPLACE</code> → Approval → <code>CHANGE_SET_EXECUTE</code>.</li>
+<li><strong>Drift-aware change set</strong> (11/2025): deployment mode <code>REVERT_DRIFT</code> so sánh 3 chiều (template mới, trạng thái thực, template cũ) và đưa resource bị sửa tay về đúng template.</li>
+<li>Pre-deployment validation: change set phát hiện sớm lỗi cú pháp property, trùng tên resource, bucket S3 chưa rỗng khi xóa.</li></ul>
+<h3>Drift detection</h3>
+<p>So sánh cấu hình thực với template: trạng thái IN_SYNC, MODIFIED, DELETED, NOT_CHECKED. Chạy theo stack, theo resource hoặc theo StackSet. Không tự sửa drift. Có thể dùng Config managed rule <code>cloudformation-stack-drift-detection-check</code> để kiểm tra định kỳ.</p>
+<h3>Bảo vệ resource và stack</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Bảo vệ khỏi</th></tr></thead><tbody><tr><td>DeletionPolicy: Retain / Snapshot / Delete / RetainExceptOnCreate</td><td>Mất resource khi xóa stack hoặc xóa resource khỏi template</td></tr>
+<tr><td>UpdateReplacePolicy: Retain / Snapshot / Delete</td><td>Mất resource cũ khi update gây replacement</td></tr>
+<tr><td>Stack policy</td><td>Update ngoài ý muốn lên resource cụ thể (ví dụ Deny Update:Replace cho RDS); chỉ áp cho update</td></tr>
+<tr><td>Termination protection</td><td>Xóa nhầm cả stack</td></tr>
+<tr><td>Service role (RoleArn)</td><td>User không cần quyền tạo resource trực tiếp; CloudFormation dùng role để thao tác</td></tr>
+<tr><td>Rollback trigger</td><td>Update làm alarm vượt ngưỡng (tối đa 5 alarm, theo dõi 0–180 phút)</td></tr></tbody></table></div>
+<p>Snapshot hỗ trợ resource có snapshot (EBS volume, RDS, Redshift, ElastiCache...). Stack policy khi đã đặt thì mặc định Deny mọi update không được Allow rõ ràng.</p>
+<h3>Rollback và trạng thái lỗi</h3>
+<ul><li>Tạo stack lỗi → mặc định rollback và xóa resource. Debug: <code>--disable-rollback</code> hoặc <code>--on-failure DO_NOTHING</code>, hoặc retry từ điểm lỗi.</li>
+<li><code>UPDATE_ROLLBACK_FAILED</code>: sửa nguyên nhân (resource bị xóa tay, quota...) rồi <code>continue-update-rollback</code>, có thể <code>--resources-to-skip</code>.</li>
+<li><code>DELETE_FAILED</code>: thường do S3 bucket chưa rỗng, resource đang được dùng; xóa lại với retain resource lỗi.</li>
+<li><code>cancel-update-stack</code> chỉ dùng khi đang UPDATE_IN_PROGRESS.</li></ul>
+<h3>Tổ chức nhiều stack</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Khi dùng</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Nested stack (<code>AWS::CloudFormation::Stack</code>)</td><td>Tái sử dụng component, deploy cùng vòng đời</td><td>Update qua root stack</td></tr>
+<tr><td>Cross-stack reference (Export / <code>Fn::ImportValue</code>)</td><td>Chia sẻ output giữa stack vòng đời khác nhau (network → app)</td><td>Không xóa/sửa export khi còn stack import; cùng Region</td></tr>
+<tr><td>SSM Parameter làm "registry"</td><td>Giảm coupling, cross-Region/cross-account qua pipeline</td><td>Dùng parameter type <code>AWS::SSM::Parameter::Value&lt;String&gt;</code></td></tr>
+<tr><td>Stack refactoring</td><td>Di chuyển resource giữa stack, đổi logical ID mà không tạo lại resource</td><td>Thay cho thao tác retain + import thủ công</td></tr>
+<tr><td>Resource import</td><td>Đưa resource có sẵn vào stack</td><td>Resource cần DeletionPolicy trong template import</td></tr>
+<tr><td>IaC generator</td><td>Quét resource có sẵn, sinh template</td><td>Kết hợp import để quản lý resource tạo tay</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Bootstrap EC2: cfn-init, cfn-signal, cfn-hup">
+<summary><span class="t-title">Bootstrap EC2: cfn-init, cfn-signal, cfn-hup</span></summary>
+<div class="body">
+<h3>Vai trò từng helper script</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Script</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>cfn-init</td><td>Đọc metadata <code>AWS::CloudFormation::Init</code> và áp cấu hình: packages → groups → users → sources → files → commands → services</td></tr>
+<tr><td>cfn-signal</td><td>Gửi tín hiệu SUCCESS/FAILURE cho CreationPolicy hoặc WaitCondition</td></tr>
+<tr><td>cfn-hup</td><td>Daemon theo dõi thay đổi metadata (mặc định mỗi 15 phút) và chạy hook (thường gọi lại cfn-init) khi stack update</td></tr>
+<tr><td>cfn-get-metadata</td><td>Đọc metadata của resource</td></tr></tbody></table></div>
+<h3>Ví dụ</h3>
+<pre><code class="language-yaml">WebServer:
+  Type: AWS::EC2::Instance
+  CreationPolicy:
+    ResourceSignal:
+      Count: 1
+      Timeout: PT15M
+  Metadata:
+    AWS::CloudFormation::Init:
+      configSets:
+        default: [install, configure]
+      install:
+        packages:
+          yum: { httpd: [] }
+      configure:
+        files:
+          /etc/cfn/cfn-hup.conf:
+            content: !Sub |
+              [main]
+              stack=${AWS::StackId}
+              region=${AWS::Region}
+        services:
+          sysvinit:
+            httpd: { enabled: true, ensureRunning: true }
+  Properties:
+    UserData:
+      Fn::Base64: !Sub |
+        #!/bin/bash
+        /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource WebServer --region ${AWS::Region}
+        /opt/aws/bin/cfn-signal -e $? --stack ${AWS::StackName} --resource WebServer --region ${AWS::Region}</code></pre>
+<ul><li>Không có signal trong Timeout → resource CREATE_FAILED → stack rollback.</li>
+<li>Instance cần đường ra tới endpoint CloudFormation (Internet/NAT hoặc VPC endpoint) để gửi signal.</li>
+<li>ASG: <code>CreationPolicy</code> với Count = số instance; khi update dùng <code>UpdatePolicy</code> AutoScalingRollingUpdate + <code>WaitOnResourceSignals: true</code>.</li>
+<li><strong>WaitCondition + WaitConditionHandle</strong>: chờ tín hiệu từ nguồn bên ngoài stack (script on-premises, quy trình khác). Với EC2/ASG ưu tiên CreationPolicy.</li></ul>
+<h3>Debug</h3>
+<p>Log trên instance: <code>/var/log/cfn-init.log</code>, <code>/var/log/cfn-init-cmd.log</code>, <code>/var/log/cloud-init-output.log</code>. Tắt rollback để giữ instance lại phân tích.</p>
+</div>
+</details>
+<details class="topic" data-track="Mở rộng CloudFormation: custom resource, macro, registry, Hooks">
+<summary><span class="t-title">Mở rộng CloudFormation: custom resource, macro, registry, Hooks</span></summary>
+<div class="body">
+<h3>Custom resource</h3>
+<div class="flow"><div class="node">Stack Create/Update/Delete</div>
+<div class="arrow">↓</div>
+<div class="node">CloudFormation gửi request tới ServiceToken (Lambda ARN hoặc SNS topic)</div>
+<div class="arrow">↓</div>
+<div class="node">Lambda xử lý theo RequestType, trả PhysicalResourceId + Data</div>
+<div class="arrow">↓</div>
+<div class="node">Lambda PUT kết quả SUCCESS/FAILED tới ResponseURL (pre-signed S3 URL)</div></div>
+<ul><li>Use case: logic không có resource type sẵn (dọn S3 bucket trước khi xóa, tra cứu AMI, gọi API bên thứ ba, seed dữ liệu).</li>
+<li>Bắt buộc xử lý cả <strong>Delete</strong>; Lambda lỗi mà không gửi response → stack treo tới khi timeout (mặc định 1 giờ, chỉnh bằng <code>ServiceTimeout</code>).</li>
+<li>Đổi PhysicalResourceId khi Update → CloudFormation coi là replacement và gửi Delete cho ID cũ.</li>
+<li>Lambda trong VPC cần đường ra tới S3 để gửi response.</li></ul>
+<h3>Các cơ chế mở rộng khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>Macro / Transform</td><td>Biến đổi template trước khi xử lý: <code>AWS::Serverless</code> (SAM), <code>AWS::Include</code>, <code>AWS::LanguageExtensions</code> (Fn::ForEach, Fn::Length...), macro tự viết bằng Lambda</td></tr>
+<tr><td>Registry: resource type riêng / bên thứ ba</td><td>Quản lý resource ngoài AWS như resource gốc</td></tr>
+<tr><td>Module</td><td>Đóng gói nhóm resource tái sử dụng</td></tr>
+<tr><td>CloudFormation Hooks</td><td>Kiểm tra proactive trước khi tạo/sửa resource, stack hoặc change set (Guard hook, Lambda hook); chặn nếu không đạt (FAIL) hoặc chỉ cảnh báo (WARN)</td></tr>
+<tr><td>Dynamic reference</td><td><code>{{resolve:ssm:/path}}</code>, <code>{{resolve:ssm-secure:/path}}</code>, <code>{{resolve:secretsmanager:id:SecretString:key}}</code></td></tr></tbody></table></div>
+<h3>Kiểm tra template trong pipeline</h3>
+<ul><li><code>cfn-lint</code>: cú pháp và best practice.</li>
+<li>CloudFormation Guard (<code>cfn-guard</code>): policy-as-code, ví dụ "mọi S3 bucket phải có encryption".</li>
+<li>Hooks/Control Tower proactive controls: chặn ở phía AWS dù deploy từ đâu.</li>
+<li>Git sync: stack tự đồng bộ với template + deployment file trong repo Git (qua CodeConnections).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="StackSets: đa account, đa Region">
+<summary><span class="t-title">StackSets: đa account, đa Region</span></summary>
+<div class="body">
+<h3>Mô hình quyền</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Self-managed permissions</th><th scope="col">Service-managed permissions</th></tr></thead><tbody><tr><td>Điều kiện</td><td>Tự tạo IAM role</td><td>Dùng AWS Organizations (bật trusted access)</td></tr>
+<tr><td>Role</td><td><code>AWSCloudFormationStackSetAdministrationRole</code> (admin account) + <code>AWSCloudFormationStackSetExecutionRole</code> (target account)</td><td>Service-linked role do StackSets tạo</td></tr>
+<tr><td>Target</td><td>Danh sách account ID</td><td>OU hoặc toàn organization</td></tr>
+<tr><td>Auto-deployment</td><td>Không</td><td>Có: account mới vào OU tự nhận stack; account rời OU có thể xóa/giữ stack</td></tr>
+<tr><td>Quản trị</td><td>Admin account</td><td>Management account hoặc <strong>delegated administrator</strong></td></tr></tbody></table></div>
+<p>Service-managed không deploy vào management account; muốn có ở management account phải tạo stack riêng.</p>
+<h3>Operation preferences</h3>
+<ul><li><strong>Region concurrency</strong>: SEQUENTIAL (từng Region theo RegionOrder) hoặc PARALLEL.</li>
+<li><strong>Maximum concurrent accounts</strong> (số hoặc %): số account deploy đồng thời mỗi Region.</li>
+<li><strong>Failure tolerance</strong> (số hoặc %): số account lỗi tối đa trước khi dừng operation ở Region đó.</li>
+<li><strong>Concurrency mode</strong>: STRICT_FAILURE_TOLERANCE (giảm concurrency khi có lỗi) hoặc SOFT_FAILURE_TOLERANCE (giữ tốc độ, độc lập với lỗi).</li>
+<li>Parameter override theo account/Region cho từng stack instance.</li></ul>
+<pre class="flow-diagram"><code class="language-text">StackSet "baseline-security" (delegated admin: Security account)
+├── Target: OU Workloads
+│     ├── us-east-1 → stack instance ở mỗi account
+│     └── eu-west-1 → stack instance ở mỗi account
+└── Auto-deployment: ON (account mới trong OU tự nhận Config rule, IAM role, SNS)</code></pre>
+<h3>Lỗi thường gặp</h3>
+<ul><li>Stack instance OUTDATED / FAILED: execution role thiếu hoặc trust sai (self-managed), Region chưa bật (opt-in Region), quota, tên resource toàn cục bị trùng (ví dụ tên bucket S3 cố định).</li>
+<li>Resource global (IAM role) deploy ở nhiều Region → trùng tên; chỉ deploy resource global ở một Region hoặc thêm Region vào tên.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Cần biết update có thay thế RDS hay không trước khi chạy</td><td>Change set, xem cột Replacement</td><td>Drift detection không dự đoán update</td></tr>
+<tr><td>Mọi account mới trong OU phải tự có Config rule và IAM role chuẩn</td><td>StackSets service-managed với auto-deployment, target OU</td><td>Self-managed không tự deploy cho account mới</td></tr>
+<tr><td>Security team quản lý StackSets mà không dùng management account</td><td>Đăng ký delegated administrator cho StackSets</td><td>Không cấp quyền management account cho team</td></tr>
+<tr><td>Xóa stack nhưng phải giữ DynamoDB table và snapshot RDS</td><td>DeletionPolicy Retain (DynamoDB), Snapshot (RDS)</td><td>Stack policy không bảo vệ khi xóa stack</td></tr>
+<tr><td>Ngăn mọi update thay thế database production trong stack</td><td>Stack policy Deny <code>Update:Replace</code> trên resource RDS</td><td>IAM policy khó giới hạn theo kiểu update</td></tr>
+<tr><td>Stack kẹt UPDATE_ROLLBACK_FAILED vì ai đó xóa tay resource</td><td><code>continue-update-rollback</code> với <code>--resources-to-skip</code></td><td>Không thể update/xóa bình thường ở trạng thái này</td></tr>
+<tr><td>EC2 báo CREATE_COMPLETE nhưng ứng dụng chưa cài xong</td><td>CreationPolicy + cfn-signal sau cfn-init</td><td>Mặc định CloudFormation coi instance xong khi EC2 running</td></tr>
+<tr><td>Thay đổi metadata cấu hình cần áp lên instance đang chạy mà không thay instance</td><td>cfn-hup theo dõi metadata và chạy lại cfn-init</td><td>UserData chỉ chạy lần boot đầu</td></tr>
+<tr><td>Cần làm rỗng S3 bucket trước khi stack xóa bucket</td><td>Custom resource Lambda xử lý RequestType Delete</td><td>Lambda không gửi response → stack treo tới timeout</td></tr>
+<tr><td>Chặn mọi stack tạo S3 bucket không mã hóa, bất kể ai deploy</td><td>CloudFormation Hook (Guard) hoặc Control Tower proactive control</td><td>cfn-guard trong pipeline chỉ chặn đường pipeline</td></tr>
+<tr><td>Resource bị sửa tay trên console, muốn đưa về đúng template khi deploy</td><td>Drift-aware change set (REVERT_DRIFT)</td><td>Change set thường so với template cũ, không thấy drift</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloudformation" class="exam-tips"><h3 id="exam-tips-cloudformation">Tóm tắt</h3><div class="body">
+<ul><li>Change set để review; drift detection để phát hiện sửa tay; drift-aware change set để đưa về template.</li>
+<li>DeletionPolicy/UpdateReplacePolicy bảo vệ dữ liệu; stack policy bảo vệ khi update; termination protection chống xóa stack.</li>
+<li>cfn-init cấu hình, cfn-signal báo sẵn sàng (CreationPolicy), cfn-hup áp thay đổi metadata.</li>
+<li>Custom resource phải luôn gửi response (kể cả Delete); Hooks chặn proactive.</li>
+<li>StackSets: self-managed (2 role) vs service-managed (Organizations, OU, auto-deployment, delegated admin); concurrency + failure tolerance.</li></ul>
+</div></aside>

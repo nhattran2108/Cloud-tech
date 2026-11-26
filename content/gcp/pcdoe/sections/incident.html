@@ -1,0 +1,105 @@
+<details class="topic" data-track="Quy trình &amp; vai trò incident management">
+<summary><span class="t-title">Quy trình &amp; vai trò incident management</span></summary>
+<div class="body">
+<h3>Khi nào tuyên bố incident</h3>
+<ul><li>Cần thêm một team khác tham gia xử lý.</li>
+<li>Sự cố ảnh hưởng thấy được với khách hàng.</li>
+<li>Sau khoảng một giờ phân tích tập trung vẫn chưa giải quyết.</li></ul>
+<p>Tuyên bố sớm rồi hạ cấp tốt hơn tuyên bố muộn.</p>
+<h3>Vai trò</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Vai trò</th><th scope="col">Trách nhiệm</th></tr></thead><tbody><tr><td>Incident Commander (IC)</td><td>Nắm trạng thái tổng thể, phân công, gỡ vướng; giữ mọi vai trò chưa giao cho ai. Không tự sửa hệ thống</td></tr>
+<tr><td>Operations lead</td><td>Cùng IC áp dụng biện pháp kỹ thuật; nhóm ops là <strong>nhóm duy nhất được thay đổi hệ thống</strong> trong lúc sự cố</td></tr>
+<tr><td>Communications lead</td><td>Cập nhật định kỳ cho stakeholder, khách hàng (status page), duy trì tài liệu sự cố</td></tr>
+<tr><td>Planning lead</td><td>Việc dài hạn: tạo bug, sắp xếp bàn giao ca, ghi lại các thay đổi tạm thời để hoàn tác sau</td></tr></tbody></table></div>
+<h3>Nguyên tắc vận hành</h3>
+<ul><li><strong>Live incident state document</strong>: tài liệu chung nhiều người sửa đồng thời, thông tin quan trọng nhất ở đầu; dùng lại cho postmortem.</li>
+<li><strong>Bàn giao rõ ràng</strong>: IC cũ brief cho IC mới, chờ xác nhận rõ, thông báo cho mọi người ai đang chỉ huy.</li>
+<li>Kênh riêng cho incident (chat room/bridge), không lẫn với thảo luận khác.</li>
+<li><strong>Ưu tiên giảm thiểu tác động (mitigate) trước, tìm root cause sau.</strong></li>
+<li>Alert phải actionable và gắn playbook; on-call có quyền và công cụ để rollback/drain mà không phải chờ.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Alert (burn rate) → on-call xác nhận → tuyên bố incident, chỉ định IC
+   → Ops: mitigate (rollback / drain / thêm capacity)
+   → Comms: thông báo định kỳ
+   → Ổn định, theo dõi SLI về bình thường → đóng incident
+   → Postmortem blameless → action item có owner</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Drain / chuyển hướng traffic">
+<summary><span class="t-title">Drain / chuyển hướng traffic</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tầng</th><th scope="col">Cách drain / chuyển hướng</th></tr></thead><tbody><tr><td>Global external Application Load Balancer</td><td>Đặt <code>capacity-scaler</code> của backend lỗi về 0 hoặc gỡ backend; traffic tự sang region/zone khỏe; connection draining timeout cho request đang chạy hoàn tất</td></tr>
+<tr><td>Cloud Run</td><td>Chuyển 100% traffic về revision tốt; nhiều region sau global LB với serverless NEG → gỡ NEG region lỗi</td></tr>
+<tr><td>GKE</td><td><code>kubectl cordon</code>/<code>drain</code> node lỗi (tôn trọng PDB); scale Deployment lỗi về 0; multi-cluster Gateway chuyển sang cluster khác</td></tr>
+<tr><td>Compute Engine MIG</td><td>Autohealing thay VM lỗi; gỡ instance khỏi group; regional MIG phân bổ qua nhiều zone</td></tr>
+<tr><td>DNS</td><td>Cloud DNS routing policy (failover, weighted, geolocation) — chậm hơn LB vì TTL cache</td></tr>
+<tr><td>Bảo vệ hệ thống quá tải</td><td>Load shedding, rate limiting (Cloud Armor rate-based rule), circuit breaker, giảm tính năng không thiết yếu</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Rút traffic khỏi backend region us-east1 của backend service toàn cầu
+gcloud compute backend-services update-backend web-backend --global \
+  --instance-group=web-mig-us-east1 --instance-group-region=us-east1 \
+  --capacity-scaler=0
+
+# Cloud Run: dồn traffic về revision ổn định
+gcloud run services update-traffic web --region=us-central1 --to-revisions=web-00042-abc=100</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Thêm capacity &amp; rollback">
+<summary><span class="t-title">Thêm capacity &amp; rollback</span></summary>
+<div class="body">
+<h3>Thêm capacity khẩn cấp</h3>
+<ul><li>MIG: <code>gcloud compute instance-groups managed resize</code> hoặc tăng min của autoscaler; kiểm tra quota region.</li>
+<li>GKE: tăng max node của node pool / số replica; Autopilot tự thêm node theo request.</li>
+<li>Cloud Run: tăng <code>--max-instances</code>, <code>--min-instances</code> để có instance nóng.</li>
+<li>Database: tăng tier, thêm read replica; cache phía trước (Memorystore, Cloud CDN).</li>
+<li>Thêm capacity chỉ hiệu quả khi nút thắt là tài nguyên; nếu lỗi do code/cấu hình mới → rollback.</li></ul>
+<h3>Rollback theo nền tảng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Rollback</th><th scope="col">Tốc độ</th></tr></thead><tbody><tr><td>Cloud Run</td><td><code>update-traffic --to-revisions OLD=100</code></td><td>Tức thì (revision cũ còn sẵn)</td></tr>
+<tr><td>Cloud Deploy</td><td><code>gcloud deploy targets rollback</code> (rollout mới của release thành công trước)</td><td>Theo thời gian deploy</td></tr>
+<tr><td>GKE Deployment</td><td><code>kubectl rollout undo deployment/web</code></td><td>Theo rolling update</td></tr>
+<tr><td>MIG</td><td>Rolling update về instance template cũ; blue/green → chuyển lại backend cũ</td><td>Theo kích thước group</td></tr>
+<tr><td>Feature flag</td><td>Tắt flag</td><td>Tức thì, không cần deploy</td></tr>
+<tr><td>Hạ tầng (Terraform)</td><td>Revert commit và apply; Infra Manager có lịch sử revision</td><td>Phụ thuộc resource</td></tr></tbody></table></div>
+<h3>Rollback an toàn</h3>
+<ul><li>Thay đổi schema DB theo <strong>expand/contract</strong> (thêm cột trước, bỏ cột sau khi code mới ổn định) để code cũ vẫn chạy được khi rollback.</li>
+<li>Giữ phiên bản trước sẵn sàng (revision cũ, image cũ trong Artifact Registry — đừng để cleanup policy xóa mất).</li>
+<li>Roll forward chỉ khi bản sửa nhỏ, đã được test và rollback không khả thi (ví dụ migration không đảo ngược được).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Postmortem blameless">
+<summary><span class="t-title">Postmortem blameless</span></summary>
+<div class="body">
+<h3>Khi nào viết</h3>
+<ul><li>Downtime/suy giảm thấy được vượt ngưỡng; mất dữ liệu bất kỳ; on-call phải can thiệp (rollback, chuyển traffic); thời gian khắc phục vượt ngưỡng; giám sát không phát hiện được (người dùng báo trước).</li>
+<li>Bất kỳ stakeholder nào cũng có thể yêu cầu. Tiêu chí đặt trước, gắn với error budget policy.</li></ul>
+<h3>Nội dung</h3>
+<ol><li>Tóm tắt, mức ảnh hưởng (người dùng, thời gian, error budget tiêu thụ).</li>
+<li>Timeline (phát hiện, tuyên bố, mitigate, phục hồi) với dữ liệu từ log/metric.</li>
+<li>Root cause và yếu tố góp phần (contributing factors).</li>
+<li>Điều gì tốt, điều gì chưa tốt, chỗ nào may mắn.</li>
+<li>Action item: cụ thể, có owner, có hạn, có độ ưu tiên (phòng ngừa, phát hiện, giảm thiểu).</li></ol>
+<h3>Văn hóa blameless</h3>
+<ul><li>Tập trung vào hệ thống và quy trình, giả định mọi người hành động thiện chí với thông tin họ có.</li>
+<li>Không đổ lỗi → người ta dám báo cáo sự cố và near-miss; đổ lỗi dẫn tới che giấu.</li>
+<li>Review bởi kỹ sư cấp cao, chia sẻ rộng (không chứa thông tin nhận diện người dùng cuối), lưu vào kho chung.</li></ul>
+<p><strong>So với AWS</strong>: tương đương Incident Manager + Correction of Error (COE) — nguyên tắc giống nhau, đề Google nhấn mạnh từ khóa "blameless" và "error budget".</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Lỗi tăng vọt ngay sau deploy phiên bản mới</td><td>Rollback ngay (Cloud Run traffic / Cloud Deploy rollback), điều tra sau</td><td>Debug trên production trong lúc người dùng chịu lỗi</td></tr>
+<tr><td>Một region lỗi, ứng dụng chạy multi-region sau global LB</td><td>Drain region lỗi (capacity scaler 0 / gỡ backend) để traffic sang region khỏe</td><td>Đổi DNS chậm do TTL; global LB đã có sẵn cơ chế</td></tr>
+<tr><td>Nhiều người cùng sửa hệ thống trong sự cố, thay đổi chồng chéo</td><td>Chỉ định IC; chỉ ops lead/nhóm ops được thay đổi; ghi vào tài liệu sự cố</td><td>Để mọi người tự do "thử fix" làm tình hình tệ hơn</td></tr>
+<tr><td>Stakeholder liên tục hỏi on-call về tiến độ</td><td>Chỉ định communications lead cập nhật định kỳ</td><td>Ops lead vừa sửa vừa trả lời làm chậm khắc phục</td></tr>
+<tr><td>Traffic tăng do khuyến mại, latency cao nhưng không có lỗi code</td><td>Thêm capacity (tăng max instances/replica/MIG) và kiểm tra quota</td><td>Rollback không giúp vì nguyên nhân là tải</td></tr>
+<tr><td>Rollback bị lỗi vì DB schema đã đổi</td><td>Quy trình expand/contract cho migration; tách migration khỏi deploy code</td><td>Rollback code nhưng schema mới không tương thích ngược</td></tr>
+<tr><td>Postmortem kết luận "kỹ sư X gõ nhầm lệnh"</td><td>Viết lại theo hướng blameless: vì sao hệ thống cho phép lệnh đó, thêm guardrail/tự động hóa</td><td>Kỷ luật cá nhân không ngăn tái diễn</td></tr>
+<tr><td>Sự cố cũ lặp lại sau 2 tháng</td><td>Theo dõi action item postmortem có owner và hạn, ưu tiên theo error budget policy</td><td>Postmortem viết xong rồi để đó</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-incident" class="exam-tips"><h3 id="exam-tips-incident">Tóm tắt</h3><div class="body">
+<ul><li>Vai trò: IC, Ops lead (duy nhất được thay đổi hệ thống), Comms lead, Planning lead; tài liệu sự cố sống; bàn giao rõ.</li>
+<li>Mitigate trước, root cause sau: rollback, drain traffic, thêm capacity tùy nguyên nhân.</li>
+<li>Drain: capacity scaler/gỡ backend của LB, Cloud Run traffic, kubectl drain, DNS routing policy (chậm hơn).</li>
+<li>Rollback nhanh nhất: Cloud Run revision, feature flag; schema DB theo expand/contract.</li>
+<li>Postmortem blameless: timeline, root cause, action item có owner/hạn, chia sẻ rộng.</li></ul>
+</div></aside>

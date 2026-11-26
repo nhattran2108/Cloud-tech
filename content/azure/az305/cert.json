@@ -1,0 +1,31 @@
+{
+  "code": "AZ-305",
+  "name": "Azure Solutions Architect Expert",
+  "level": "Expert",
+  "heading": "Sổ tay Azure Solutions Architect Expert (AZ-305)",
+  "guide": "https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/az-305",
+  "domains": [
+    { "id": "identity", "label": "Design identity, governance & monitoring solutions", "weight": [25, 30] },
+    { "id": "data", "label": "Design data storage solutions", "weight": [20, 25] },
+    { "id": "bcdr", "label": "Design business continuity solutions", "weight": [15, 20] },
+    { "id": "infra", "label": "Design infrastructure solutions", "weight": [30, 35] }
+  ],
+  "sections": [
+    { "hash": "waf-caf-landing-zones", "name": "Well-Architected, CAF & landing zone", "domain": "identity", "desc": "5 pillar WAF, 7 giai đoạn CAF, Azure landing zone, platform vs workload, subscription vending" },
+    { "hash": "governance-design", "name": "Governance, compliance & identity governance", "domain": "identity", "desc": "Management group, subscription, tag, Azure Policy, Defender for Cloud, Arc, access review, entitlement" },
+    { "hash": "identity-authentication", "name": "Xác thực & quản lý danh tính", "domain": "identity", "desc": "Entra ID, PHS/PTA/federation, Cloud Sync, MFA, Conditional Access, External ID, managed identity" },
+    { "hash": "authorization-secrets", "name": "Phân quyền, truy cập on-prem & Key Vault", "domain": "identity", "desc": "Azure RBAC, ABAC, Entra roles, PIM, App Proxy, Private Access, Entra DS, Key Vault, Managed HSM" },
+    { "hash": "logging-monitoring", "name": "Logging & monitoring", "domain": "identity", "desc": "Azure Monitor, Log Analytics, AMA/DCR, diagnostic settings, routing log, App Insights, alert, Sentinel" },
+    { "hash": "relational-data", "name": "Dữ liệu quan hệ: Azure SQL & PostgreSQL/MySQL", "domain": "data", "desc": "SQL Database DTU/vCore, GP/BC/Hyperscale, serverless, elastic pool, SQL MI, Flexible Server, bảo mật" },
+    { "hash": "nonrelational-storage", "name": "Dữ liệu bán cấu trúc & phi cấu trúc", "domain": "data", "desc": "Storage account, redundancy, access tier, lifecycle, immutable, Cosmos DB, Data Lake, Files, disk" },
+    { "hash": "data-integration", "name": "Tích hợp & phân tích dữ liệu", "domain": "data", "desc": "Data Factory, Fabric, Synapse, Databricks, Stream Analytics, Event Hubs, Data Explorer, Purview" },
+    { "hash": "backup-dr", "name": "Backup & disaster recovery", "domain": "bcdr", "desc": "RPO/RTO, Azure Backup, Recovery Services vs Backup vault, immutable/MUA, Site Recovery, backup DB" },
+    { "hash": "high-availability", "name": "Thiết kế high availability", "domain": "bcdr", "desc": "Availability zone/set, VMSS Flexible, SLA ghép, SQL zone-redundant, failover group, GZRS, Cosmos DB" },
+    { "hash": "compute-design", "name": "Thiết kế compute", "domain": "infra", "desc": "VM series, VMSS, Spot/reservation, App Service, AKS, Container Apps, ACI, Functions Flex, Batch" },
+    { "hash": "application-architecture", "name": "Kiến trúc ứng dụng", "domain": "infra", "desc": "Service Bus, Event Grid, Event Hubs, API Management, Managed Redis, App Configuration, Bicep, CI/CD" },
+    { "hash": "migration", "name": "Thiết kế migration", "domain": "infra", "desc": "CAF Adopt, Azure Migrate, 6R, DMS, MI link, Data Box, AzCopy, Azure File Sync, Storage Mover" },
+    { "hash": "network-connectivity", "name": "Kết nối mạng: internet & hybrid", "domain": "infra", "desc": "VNet, hub-spoke, Virtual WAN, NAT Gateway, VPN Gateway, ExpressRoute, Private Link, Private DNS" },
+    { "hash": "network-security-lb", "name": "Bảo mật mạng, hiệu năng & load balancing", "domain": "infra", "desc": "NSG/ASG, Azure Firewall, WAF, DDoS, Bastion, Front Door, App Gateway, Load Balancer, Traffic Manager" },
+    { "hash": "design-decision-trees", "name": "Cây quyết định thiết kế", "domain": "infra", "desc": "Chọn compute, storage, database, load balancer, messaging; tính SLA ghép, mẫu kiến trúc tham chiếu" }
+  ]
+}

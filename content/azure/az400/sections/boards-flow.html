@@ -1,0 +1,102 @@
+<details class="topic">
+<summary><span class="t-title">Cấu trúc luồng công việc &amp; GitHub Flow</span></summary>
+<div class="body">
+<h3>GitHub Flow</h3>
+<p>GitHub Flow là mô hình nhẹ, phù hợp deploy liên tục: <strong>main luôn deploy được</strong>, mọi thay đổi đi qua branch ngắn hạn và pull request.</p>
+<div class="flow flow-h"><div class="node">Tạo branch từ main</div><div class="arrow">→</div><div class="node">Commit</div><div class="arrow">→</div><div class="node">Mở PR + review + CI</div><div class="arrow">→</div><div class="node">Deploy (tùy chọn từ branch)</div><div class="arrow">→</div><div class="node">Merge vào main</div><div class="arrow">→</div><div class="node">Xóa branch</div></div>
+<ul><li>Không có branch <code>develop</code>/<code>release</code> dài hạn như Git Flow → ít merge conflict, phù hợp web/SaaS.</li>
+<li>Kết hợp với branch protection (required review, status check) để main luôn xanh.</li>
+<li>Git Flow (develop, feature, release, hotfix) hợp sản phẩm phát hành theo version cố định, nhiều version song song; đề thường coi là nặng nề cho CI/CD hiện đại.</li></ul>
+<h3>Process template của Azure Boards</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Process</th><th scope="col">Backlog item</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Basic</td><td>Epic → Issue → Task</td><td>Team nhỏ, đơn giản nhất</td></tr>
+<tr><td>Agile</td><td>Epic → Feature → User Story → Task (Bug, Issue)</td><td>Team Agile chung</td></tr>
+<tr><td>Scrum</td><td>Epic → Feature → Product Backlog Item → Task (Bug, Impediment)</td><td>Scrum, sprint, effort</td></tr>
+<tr><td>CMMI</td><td>Epic → Feature → Requirement → Task (Change Request, Risk, Review)</td><td>Quy trình chính thức, audit, change control</td></tr></tbody></table></div>
+<ul><li>Muốn thêm field, work item type, state: tạo <strong>inherited process</strong> từ system process (không sửa system process trực tiếp).</li>
+<li>Area path = chia theo sản phẩm/team; Iteration path = sprint/thời gian. Team gắn với area path và tập iteration.</li>
+<li>Board (Kanban): cột, WIP limit, split column (Doing/Done), swimlane, Definition of Done trên cột; Sprint board/Taskboard cho task theo sprint.</li>
+<li>Delivery Plans: xem lịch nhiều team theo iteration, theo dõi dependency giữa team.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">GitHub Issues, Projects &amp; tích hợp Azure Boards</span></summary>
+<div class="body">
+<h3>GitHub Issues &amp; Projects</h3>
+<ul><li><strong>Issue</strong>: label, milestone, assignee, issue template/issue form (<code>.github/ISSUE_TEMPLATE/</code>), sub-issue, issue type ở cấp org.</li>
+<li><strong>Projects</strong> (thế hệ mới, cấp user/org): view dạng table, board, roadmap; custom field (iteration, single select, number, date); built-in workflow (ví dụ item đóng → Status = Done); Insights chart.</li>
+<li>Liên kết PR với issue bằng keyword trong mô tả PR: <code>Closes #123</code>, <code>Fixes #123</code>, <code>Resolves #123</code> → merge vào default branch thì issue tự đóng.</li></ul>
+<h3>Azure Boards ↔ GitHub</h3>
+<p>Cài <strong>Azure Boards app</strong> cho GitHub (org/repo), rồi tạo GitHub connection trong Project settings → Boards → GitHub connections.</p>
+<ul><li>Trong commit/PR/issue GitHub, gõ <code>AB#1234</code> để liên kết với work item 1234 → hiện link trong Development section của work item.</li>
+<li><code>Fixes AB#1234</code> (fix/fixes/fixed) trong PR merge vào default branch → work item chuyển sang trạng thái Done/Closed.</li>
+<li>Tạo branch / PR GitHub ngay từ work item; badge trạng thái Boards trong README.</li>
+<li>Azure Repos có sẵn liên kết: <code>#1234</code> trong commit, và branch policy "Check for linked work items" bắt buộc PR có work item.</li></ul>
+<pre><code class="language-text">git commit -m "Thêm retry cho payment API. Fixes AB#1234"
+# PR GitHub: "Closes #57" (GitHub issue) + "AB#1234" (Azure Boards)</code></pre>
+<h3>Chọn công cụ theo dõi công việc</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>Code trên GitHub, team nhỏ, muốn mọi thứ một chỗ</td><td>GitHub Issues + Projects</td></tr>
+<tr><td>Portfolio nhiều cấp (Epic/Feature), báo cáo Analytics, Delivery Plans, process CMMI</td><td>Azure Boards (có thể code trên GitHub)</td></tr>
+<tr><td>Code trên GitHub nhưng PM dùng Boards</td><td>Azure Boards app cho GitHub + AB#</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Traceability: source, bug &amp; quality</span></summary>
+<div class="body">
+<h3>Chuỗi truy vết end-to-end</h3>
+<pre class="flow-diagram"><code class="language-text">Epic/Feature → User Story ──(link)── Branch / Commit / PR
+                    │                        │
+                    └── Test Case ── Test Run ┘── Build (pipeline run)
+                                                   │
+                                        Release/Deployment (environment)
+                                                   │
+                                           Bug (link về build, test)</code></pre>
+<ul><li>Pipeline tự liên kết work item với build: trong YAML, các work item gắn với commit/PR được hiển thị trong run summary; trong Azure Repos có thể bật "Automatically link new work in this build".</li>
+<li>Environment trong Azure Pipelines lưu lịch sử deployment: commit nào, work item nào đã lên môi trường nào (deployment traceability).</li>
+<li>Requirement-based test suite trong Azure Test Plans: liên kết test case với user story → báo cáo "requirement nào chưa có test/đang fail".</li>
+<li>Bug tạo từ test run/Test &amp; Feedback extension tự đính kèm bước tái hiện, môi trường, ảnh chụp.</li>
+<li>Quality traceability: kết quả test, code coverage, security alert gắn vào build và PR (status check).</li></ul>
+<h3>Quy ước giúp truy vết</h3>
+<ul><li>Branch tên theo work item: <code>feature/1234-payment-retry</code>.</li>
+<li>Bắt buộc liên kết work item cho PR (branch policy) hoặc PR template có mục "Liên quan".</li>
+<li>Conventional Commits (<code>feat:</code>, <code>fix:</code>) để sinh changelog tự động.</li>
+<li>Tag release (<code>v1.4.0</code>) để biết commit nào trong bản phát hành.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Feedback cycle, notification, webhook &amp; Microsoft Teams</span></summary>
+<div class="body">
+<h3>Notification</h3>
+<ul><li><strong>Azure DevOps</strong>: subscription cá nhân, team, project, org (Project settings → Notifications). Sự kiện: work item thay đổi, PR được tạo/cần review, build fail, deployment chờ approval. Kênh mặc định là email; muốn đẩy vào kênh chat thì dùng app Teams/Slack hoặc service hook.</li>
+<li><strong>GitHub</strong>: watch repo, notification cho Actions (chỉ khi fail hoặc mọi run), email/web/mobile; CODEOWNERS tự yêu cầu review.</li>
+<li>Feedback từ người dùng: Test &amp; Feedback extension, GitHub Discussions, issue form, App Insights usage (xem phần monitoring).</li></ul>
+<h3>Webhook &amp; service hook</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Nơi cấu hình</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Service hooks (Azure DevOps)</td><td>Project settings → Service hooks</td><td>Gửi sự kiện (build completed, work item updated, PR created...) tới Web Hooks, Azure Service Bus, Storage Queue, Jenkins, Slack, Trello...; có filter theo sự kiện</td></tr>
+<tr><td>Webhooks (GitHub)</td><td>Repo/org settings → Webhooks</td><td>POST JSON tới URL; dùng <strong>secret</strong> để ký HMAC (<code>X-Hub-Signature-256</code>), xác minh ở phía nhận; chọn event cụ thể</td></tr>
+<tr><td>GitHub App</td><td>Developer settings</td><td>Nhận webhook + gọi API với quyền chi tiết, token ngắn hạn — tốt hơn webhook + PAT</td></tr>
+<tr><td>Generic webhook trigger cho pipeline</td><td>Incoming WebHook service connection</td><td>Hệ thống ngoài kích hoạt YAML pipeline qua <code>resources.webhooks</code></td></tr></tbody></table></div>
+<h3>Microsoft Teams</h3>
+<ul><li>App <strong>Azure Boards</strong>, <strong>Azure Pipelines</strong>, <strong>Azure Repos</strong> cho Teams: subscribe kênh vào sự kiện (ví dụ <code>@azure pipelines subscribe https://dev.azure.com/org/proj/_build?definitionId=12</code>), approve deployment ngay trong Teams, tạo work item từ tin nhắn.</li>
+<li>App <strong>GitHub</strong> cho Teams: <code>@github subscribe org/repo issues pulls workflows</code>; lọc theo label/branch.</li>
+<li>Slack có app tương đương cho cả hai nền tảng.</li></ul>
+<pre><code class="language-text">@azure pipelines subscribe https://dev.azure.com/contoso/web/_build?definitionId=12
+@github subscribe contoso/web workflows:{event:"push" branch:"main"}</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Code trên GitHub, PM dùng Azure Boards, cần commit tự liên kết work item</td><td>Cài Azure Boards app cho GitHub, dùng <code>AB#ID</code> trong commit/PR</td><td><code>#ID</code> chỉ hoạt động với Azure Repos; webhook tự viết tốn công</td></tr>
+<tr><td>Khi PR merge, work item phải tự chuyển sang Done</td><td><code>Fixes AB#ID</code> trong mô tả/commit của PR</td><td>Chỉ <code>AB#ID</code> thì liên kết nhưng không đổi state</td></tr>
+<tr><td>Bắt buộc mọi PR vào main phải có work item</td><td>Branch policy "Check for linked work items" = Required</td><td>PR template chỉ là gợi ý, không chặn merge</td></tr>
+<tr><td>Cần thêm field "Customer impact" vào User Story</td><td>Tạo inherited process từ Agile, thêm field, đổi project sang process đó</td><td>Không sửa được system process trực tiếp</td></tr>
+<tr><td>Team muốn nhận thông báo build fail trong kênh Teams và approve deployment tại đó</td><td>App Azure Pipelines cho Teams + subscribe pipeline</td><td>Email notification không cho approve trong kênh; incoming webhook không có tương tác</td></tr>
+<tr><td>Hệ thống ngoài nhận event push từ GitHub và phải xác thực nguồn gửi</td><td>GitHub webhook có secret, kiểm tra chữ ký <code>X-Hub-Signature-256</code></td><td>Lọc theo IP dễ thay đổi; không dùng PAT trong URL</td></tr>
+<tr><td>Quản lý nhiều team, cần xem dependency giữa các team theo sprint</td><td>Delivery Plans trong Azure Boards</td><td>Dashboard widget không hiển thị dependency theo timeline</td></tr>
+<tr><td>Team web deploy nhiều lần/ngày muốn mô hình branch đơn giản</td><td>GitHub Flow (branch ngắn hạn + PR vào main)</td><td>Git Flow với develop/release dài hạn làm chậm, nhiều merge</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>GitHub Flow: main luôn deploy được, branch ngắn hạn, PR + CI + review rồi merge.</li>
+<li>Process Basic/Agile/Scrum/CMMI; tùy biến bằng inherited process; area = team/sản phẩm, iteration = thời gian.</li>
+<li>Azure Boards ↔ GitHub: Azure Boards app, <code>AB#ID</code>, <code>Fixes AB#ID</code> để đóng; GitHub issue: <code>Closes #N</code>.</li>
+<li>Traceability: work item ↔ commit/PR ↔ build ↔ test ↔ environment deployment.</li>
+<li>Service hooks (Azure DevOps), webhooks có secret (GitHub), app Teams/Slack để subscribe và approve.</li></ul></aside>

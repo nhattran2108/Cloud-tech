@@ -1,0 +1,209 @@
+<details class="topic" data-track="Direct Connect: kết nối vật lý, LAG &amp; MACsec">
+<summary><span class="t-title">Direct Connect: kết nối vật lý, LAG &amp; MACsec</span></summary>
+<div class="body">
+<h3>Dedicated vs Hosted connection</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Dedicated</th><th scope="col">Hosted</th></tr></thead><tbody>
+<tr><td>Tốc độ</td><td>1, 10, 100, 400 Gbps</td><td>50 Mbps → 25 Gbps (từ 1 Gbps trở lên chỉ partner đủ điều kiện; 25 Gbps chỉ ở location có port 100G)</td></tr>
+<tr><td>Đặt hàng</td><td>Console/API → LOA-CFA → cross connect tại DX location</td><td>Qua AWS Direct Connect Partner, khách hàng <em>accept</em></td></tr>
+<tr><td>Số VIF</td><td>50 private/public + tối đa 4 transit (tổng 51)</td><td>1 VIF</td></tr>
+<tr><td>Đổi tốc độ</td><td>Không, tạo connection mới</td><td>Partner có thể nâng/hạ</td></tr>
+<tr><td>MACsec</td><td>10/100/400 Gbps ở location hỗ trợ</td><td>Không</td></tr>
+<tr><td>Đặc tính</td><td>Port riêng</td><td>Traffic policing: vượt rate bị drop, traffic bursty có thể thấp hơn</td></tr>
+</tbody></table></div>
+<h3>Lớp 1 / lớp 2</h3>
+<ul>
+<li>Single-mode fiber: 1000BASE-LX (1310 nm), 10GBASE-LR (1310 nm), 100GBASE-LR4, 400GBASE-LR4. Với port trên 1 Gbps phải tắt auto-negotiation trên router.</li>
+<li>LOA-CFA: phản hồi yêu cầu thông tin trong 7 ngày; billing bắt đầu khi port active hoặc 90 ngày sau khi cấp LOA (cái nào trước).</li>
+<li>802.1Q VLAN (1–4094) cho mỗi VIF; BGP với MD5 (AWS bật bắt buộc).</li>
+<li>Jumbo: frame 1522 hoặc 9023 byte ở link layer. Đổi MTU VIF làm gián đoạn mọi VIF trên connection tới 30 giây.</li>
+</ul>
+<h3>Link Aggregation Group (LAG)</h3>
+<ul>
+<li>LACP gộp nhiều dedicated connection cùng tốc độ, cùng DX location (cùng thiết bị AWS) thành 1 logical connection.</li>
+<li>Tối đa 4 connection khi port &lt; 100G; 2 connection khi port 100G. LAG/Region: 10.</li>
+<li>Thuộc tính <em>minimum links</em>: LAG down nếu số link hoạt động thấp hơn ngưỡng → buộc failover sang đường khác thay vì chạy thiếu băng thông.</li>
+<li>LAG không phải giải pháp resiliency theo location (cùng thiết bị) — chỉ tăng băng thông và chống hỏng một link.</li>
+</ul>
+<h3>MACsec (IEEE 802.1AE)</h3>
+<ul>
+<li>Mã hóa lớp 2 point-to-point giữa router khách hàng và thiết bị DX — không phải end-to-end.</li>
+<li>Cipher: 10G GCM-AES-256 hoặc GCM-AES-XPN-256; 100G/400G bắt buộc GCM-AES-XPN-256 (XPN tránh hết packet number). Key 256-bit, CKN/CAK dạng hex 64 ký tự, chỉ <strong>static CAK</strong>, lưu trong Secrets Manager.</li>
+<li>Mode: <code>should_encrypt</code> (mặc định, fallback không mã hóa nếu thất bại) và <code>must_encrypt</code> (không truyền nếu không mã hóa được).</li>
+<li>Keychain tối đa 3 cặp CKN/CAK để rotate không gián đoạn; SAK tự rotate.</li>
+<li>LAG: mọi connection phải hỗ trợ MACsec, cùng băng thông, một key dùng chung.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Virtual interface &amp; Direct Connect gateway">
+<summary><span class="t-title">Virtual interface &amp; Direct Connect gateway</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">VIF</th><th scope="col">Kết nối tới</th><th scope="col">MTU</th><th scope="col">Route on-prem → AWS</th></tr></thead><tbody>
+<tr><td>Private VIF</td><td>VGW (1 VPC, cùng Region) hoặc DX gateway → VGW</td><td>1500 / 9001</td><td>100 mặc định (IPv4 và IPv6 riêng), tăng tới 1.000 bằng prefix controls</td></tr>
+<tr><td>Transit VIF</td><td>DX gateway → TGW hoặc Cloud WAN</td><td>1500 / 8500</td><td>Như private VIF</td></tr>
+<tr><td>Public VIF</td><td>Dải public AWS (S3, DynamoDB, endpoint dịch vụ, EIP) mọi Region</td><td>1500</td><td>1.000, không tăng</td></tr>
+</tbody></table></div>
+<ul>
+<li>Vượt số prefix cho phép → BGP session chuyển <em>idle</em> (DOWN). Luôn summarize.</li>
+<li>Public VIF: phải sở hữu prefix public (đăng ký RIR), không dùng EIP/BYOIP từ pool Amazon cho peer IP; AWS không quảng bá prefix của bạn ra Internet; không có transit giữa các connection.</li>
+<li>VIF có thể tạo cho account khác (hosted VIF); với public VIF, account chủ được tính DTO.</li>
+<li>IPv6 peer: AWS tự cấp /125.</li>
+</ul>
+<h3>Direct Connect gateway (DXGW)</h3>
+<pre class="flow-diagram"><code class="language-text">On-prem ── DX location ── private VIF ──► DXGW (global) ──► VGW VPC A (us-east-1)
+                                                      └──► VGW VPC B (ap-northeast-1)
+On-prem ── DX location ── transit VIF ──► DXGW ──► TGW us-east-1 ──► nhiều VPC
+                                               └──► TGW eu-west-1</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Quota / quy tắc</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>VGW mỗi DXGW</td><td>20 (không tăng)</td></tr>
+<tr><td>TGW mỗi DXGW</td><td>6 (không tăng)</td></tr>
+<tr><td>VIF (private/transit) mỗi DXGW</td><td>30</td></tr>
+<tr><td>DXGW mỗi TGW</td><td>20</td></tr>
+<tr><td>Prefix AWS → on-prem trên transit VIF</td><td>200 mỗi TGW (IPv4+IPv6)</td></tr>
+<tr><td>Prefix Cloud WAN DXGW attachment → on-prem</td><td>5.000</td></tr>
+</tbody></table></div>
+<ul>
+<li>DXGW là tài nguyên global (trừ Region Trung Quốc), hoạt động như route reflector ngoài data path; HA sẵn.</li>
+<li>Không cho association này nói chuyện với association khác (VGW ↔ VGW) — trừ trường hợp on-prem quảng bá supernet bao các VPC trên cùng VIF.</li>
+<li><strong>Allowed prefixes</strong>: với VGW association là CIDR VPC được quảng bá; với TGW association bạn phải khai báo prefix (summary) quảng bá ra on-prem — TGW không tự quảng bá CIDR VPC qua DXGW.</li>
+<li>Cross-account: account sở hữu VGW/TGW gửi <em>association proposal</em>; chủ DXGW chấp nhận và có thể sửa allowed prefixes.</li>
+<li>CIDR của các VPC/TGW gắn vào cùng DXGW không được chồng lấn.</li>
+</ul>
+<h3>SiteLink</h3>
+<ul>
+<li>Bật trên private/transit VIF (không cho public VIF và private VIF gắn trực tiếp VGW) để site on-prem nói chuyện với nhau qua backbone AWS giữa các DX location, không cần qua Region. Tính phí riêng.</li>
+<li>Khi bật, AWS chọn đường theo AS_PATH ngắn nhất thay vì ưu tiên DX location của Region liên kết.</li>
+<li>Không hoạt động nếu router on-prem quảng bá cùng route trên nhiều VIF.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="BGP trên Direct Connect: điều khiển đường đi">
+<summary><span class="t-title">BGP trên Direct Connect: điều khiển đường đi</span></summary>
+<div class="body">
+<h3>AWS → on-prem (private/transit VIF): thứ tự AWS chọn</h3>
+<div class="flow"><div class="node">1. Longest prefix match (cách mạnh nhất cho active/passive)</div>
+<div class="arrow">↓ cùng prefix</div>
+<div class="node">2. Local preference community: 7224:7300 (high) &gt; 7224:7200 (medium) &gt; 7224:7100 (low)</div>
+<div class="arrow">↓ không gắn tag: ưu tiên DX location thuộc associated Region (mặc định medium)</div>
+<div class="node">3. AS_PATH ngắn hơn (on-prem prepend)</div>
+<div class="arrow">↓</div>
+<div class="node">4. MED thấp hơn (không khuyến nghị)</div>
+<div class="arrow">↓ bằng nhau</div>
+<div class="node">ECMP qua nhiều VIF</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mục tiêu</th><th scope="col">Cách làm (chiều AWS → on-prem)</th><th scope="col">Chiều on-prem → AWS</th></tr></thead><tbody>
+<tr><td>Active/active</td><td>Quảng bá cùng prefix, cùng community (ví dụ 7224:7200), cùng AS_PATH</td><td>Router on-prem ECMP/BGP multipath</td></tr>
+<tr><td>Active/passive</td><td>Primary 7224:7300, backup 7224:7100; hoặc prefix cụ thể hơn trên primary; hoặc prepend AS_PATH trên backup</td><td>Đặt local preference cao hơn cho route nhận từ primary trên router của bạn</td></tr>
+</tbody></table></div>
+<ul>
+<li>Local preference community được đánh giá trước AS_PATH; phải là standard community (extended community bị bỏ qua).</li>
+<li>Loop prevention: route có ASN 7224 xuất hiện ≥ 2 lần trong AS_PATH bị coi là loop → lọc route học từ AWS, không quảng bá lại.</li>
+<li>BFD: AWS bật asynchronous BFD sẵn, bạn phải cấu hình trên router; tối thiểu 300 ms × 3. BGP mặc định phát hiện lỗi chậm (theo hold timer) nếu không có BFD.</li>
+</ul>
+<h3>Public VIF communities</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiều</th><th scope="col">Community</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Bạn → AWS</td><td>7224:9100 / 9200 / 9300</td><td>Phạm vi lan truyền prefix của bạn: Region local / cả lục địa / toàn cầu (mặc định nếu không tag)</td></tr>
+<tr><td>AWS → bạn</td><td>7224:8100 / 8200 / không tag</td><td>Prefix AWS thuộc cùng Region / cùng lục địa / lục địa khác — dùng để lọc chỉ nhận prefix Region gần</td></tr>
+<tr><td>AWS → bạn</td><td>NO_EXPORT</td><td>Mọi prefix AWS quảng bá trên public VIF đều gắn; không quảng bá tiếp ra Internet</td></tr>
+</tbody></table></div>
+<ul>
+<li>Public VIF dùng private ASN: AWS thay bằng 7224, prepend bị xóa → muốn dùng AS_PATH prepend phải dùng public ASN của bạn.</li>
+<li>Cùng prefix trên Internet và public VIF: quảng bá prefix cụ thể hơn qua DX để AWS ưu tiên DX.</li>
+<li>Private ASN hợp lệ: 64512–65534 và 4200000000–4294967294; AWS phía VGW/DXGW mặc định 64512 nếu không chỉ định.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Site-to-Site VPN">
+<summary><span class="t-title">Site-to-Site VPN</span></summary>
+<div class="body">
+<h3>Gateway phía AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Virtual private gateway (VGW)</th><th scope="col">Transit Gateway / Cloud WAN</th></tr></thead><tbody>
+<tr><td>Phạm vi</td><td>1 VPC</td><td>Nhiều VPC, nhiều VPN</td></tr>
+<tr><td>ECMP nhiều tunnel</td><td>Không (1 tunnel active cho 1 prefix)</td><td>Có với BGP (dynamic routing)</td></tr>
+<tr><td>Accelerated VPN</td><td>Không</td><td>Có</td></tr>
+<tr><td>Route on-prem → AWS</td><td>100 dynamic / 100 static</td><td>1.000 dynamic</td></tr>
+<tr><td>Route AWS → on-prem</td><td>1.000</td><td>5.000</td></tr>
+<tr><td>Private IP VPN qua DX</td><td>Không</td><td>Có (transit VIF + TGW)</td></tr>
+</tbody></table></div>
+<h3>Hiệu năng &amp; MTU</h3>
+<ul>
+<li>Mỗi connection có 2 tunnel tới 2 endpoint AWS ở AZ khác nhau; nên dùng BGP để failover tự động.</li>
+<li>Standard tunnel: tới 1,25 Gbps và ~140.000 PPS; <strong>large bandwidth tunnel</strong>: tới 5 Gbps và ~400.000 PPS (tính năng mới — kiểm tra gateway hỗ trợ trước khi dùng).</li>
+<li>Vượt băng thông 1 tunnel: nhiều VPN connection trên TGW + ECMP (BGP, cùng AS_PATH). VGW không ECMP.</li>
+<li>MTU 1446, MSS 1406; không jumbo, không PMTUD → cấu hình MSS clamping trên CGW.</li>
+</ul>
+<h3>Tunnel options</h3>
+<ul>
+<li>IKEv1/IKEv2, thuật toán phase 1/2, DH group, lifetime; inside tunnel CIDR /30 trong 169.254.0.0/16 (IPv6 /126 trong fd00::/8).</li>
+<li>DPD timeout action: clear / restart / none. Startup action: add (CGW khởi tạo) hoặc start (AWS khởi tạo IKE).</li>
+<li>Xác thực: pre-shared key hoặc certificate (private cert từ ACM Private CA) — CGW IP động thì dùng certificate.</li>
+<li>NAT-T khi CGW sau NAT (UDP 4500). Tunnel endpoint lifecycle control cho phép chủ động chọn thời điểm AWS bảo trì endpoint.</li>
+<li>Giám sát: CloudWatch <code>TunnelState</code>, <code>TunnelDataIn/Out</code>; log tunnel (IKE/IPsec) gửi CloudWatch Logs.</li>
+</ul>
+<h3>Accelerated VPN</h3>
+<ul>
+<li>Chỉ cho VPN gắn TGW; AWS tạo 2 accelerator Global Accelerator ẩn (mỗi tunnel 1).</li>
+<li>Không bật/tắt trên connection có sẵn — phải tạo mới. NAT-T bắt buộc. IKE phải do CGW khởi tạo.</li>
+<li>Không dùng được trên DX public VIF; certificate-based auth cần CGW hỗ trợ IKE fragmentation.</li>
+</ul>
+<h3>VPN qua Direct Connect</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Cách làm</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>VPN qua public VIF</td><td>CGW tới endpoint public của VPN qua public VIF</td><td>Cách truyền thống để có IPsec trên DX; endpoint vẫn là IP public.</td></tr>
+<tr><td>Private IP VPN</td><td>Transit VIF → DXGW → TGW; VPN dùng IP private (TGW CIDR block) làm outside IP</td><td>Không cần public IP, phù hợp yêu cầu “không đi Internet, mã hóa IPsec”.</td></tr>
+</tbody></table></div>
+<p>Site-to-Site VPN Concentrator (mới): gom nhiều site nhỏ (tới 100 site/concentrator, ~100 Mbps/tunnel) vào TGW/Cloud WAN; không ECMP.</p>
+</div>
+</details>
+<details class="topic" data-track="Mô hình resiliency &amp; failover hybrid">
+<summary><span class="t-title">Mô hình resiliency &amp; failover hybrid</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình (Resiliency Toolkit)</th><th scope="col">Cấu trúc</th><th scope="col">SLA</th><th scope="col">Chống được</th></tr></thead><tbody>
+<tr><td>Maximum resiliency</td><td>Connection riêng biệt, thiết bị riêng, ở hơn 1 DX location (thường 4 connection: 2 location × 2 thiết bị)</td><td>99,99%</td><td>Hỏng thiết bị, link, mất cả location</td></tr>
+<tr><td>High resiliency</td><td>1 connection ở mỗi trong 2 location</td><td>99,9%</td><td>Đứt cáp, hỏng thiết bị, mất 1 location</td></tr>
+<tr><td>Development and test</td><td>2 connection, 2 thiết bị, 1 location</td><td>—</td><td>Hỏng thiết bị; không chống mất location</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">DC1 ─┬─ DX location A ─ device A1 ─┐
+     └─ DX location A ─ device A2 ─┤
+DC2 ─┬─ DX location B ─ device B1 ─┼─► DXGW ─► TGW / VGW
+     └─ DX location B ─ device B2 ─┘
+(Maximum resiliency)            + VPN backup (tùy chọn, chi phí thấp)</code></pre>
+<h3>DX chính + VPN dự phòng</h3>
+<ul>
+<li>VGW: cùng prefix thì propagated DX BGP thắng VPN → VPN tự là backup.</li>
+<li>TGW: route propagated từ DXGW ưu tiên hơn VPN cho cùng prefix; route backup chỉ hiện khi route chính biến mất.</li>
+<li>Muốn VPN là đường chính cho một số prefix: quảng bá prefix cụ thể hơn qua VPN.</li>
+<li>Băng thông VPN backup thường nhỏ hơn DX → tính toán ECMP nhiều tunnel hoặc chấp nhận suy giảm.</li>
+<li><strong>Failover test</strong>: Resiliency Toolkit cho phép tắt BGP session của VIF trong khoảng thời gian định trước để kiểm chứng.</li>
+<li>Toolkit không cho đặt các connection dư thừa trên cùng thiết bị DX.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cần 500 Mbps DX trong vài tuần, không có thiết bị tại DX location</td><td>Hosted connection qua partner</td><td>Dedicated nhỏ nhất 1 Gbps và cần cross connect tại location.</td></tr>
+<tr><td>Hai DX ở hai location, muốn AWS gửi traffic về DC qua link A, link B dự phòng, cùng prefix</td><td>Gắn 7224:7300 trên prefix link A, 7224:7100 trên link B</td><td>Local pref community thắng AS_PATH. Bẫy: đặt local pref trên router on-prem (chỉ ảnh hưởng chiều ra từ on-prem).</td></tr>
+<tr><td>Kết nối on-prem tới 15 VPC ở 3 Region qua 1 DX</td><td>Transit VIF → DXGW → TGW mỗi Region (≤ 6 TGW/DXGW)</td><td>Private VIF + DXGW giới hạn 20 VGW và không transit giữa VPC.</td></tr>
+<tr><td>BGP trên private VIF đột ngột DOWN sau khi on-prem thêm route</td><td>Vượt 100 prefix → summarize hoặc tăng qua prefix controls</td><td>Session bị idle khi quá quota.</td></tr>
+<tr><td>Yêu cầu mã hóa trên DX 100 Gbps với overhead thấp</td><td>MACsec (GCM-AES-XPN-256) trên dedicated connection hỗ trợ</td><td>VPN 1,25 Gbps/tunnel không đủ. MACsec không có trên hosted connection.</td></tr>
+<tr><td>Mã hóa IPsec qua DX, không dùng IP public</td><td>Private IP VPN: transit VIF + TGW</td><td>VPN qua public VIF dùng endpoint public. Bẫy: accelerated VPN (không qua DX public VIF).</td></tr>
+<tr><td>Cần &gt; 1,25 Gbps qua VPN</td><td>Nhiều VPN trên TGW + BGP + ECMP (hoặc large bandwidth tunnel nếu hỗ trợ)</td><td>VGW không ECMP; static routing không ECMP.</td></tr>
+<tr><td>Hai văn phòng ở hai châu lục nói chuyện qua DX của mỗi nơi, không qua Region</td><td>SiteLink trên VIF gắn DXGW</td><td>Không hỗ trợ VIF gắn trực tiếp VGW và public VIF.</td></tr>
+<tr><td>Failover DX chậm (hàng chục giây đến phút)</td><td>Cấu hình BFD trên router (300 ms × 3)</td><td>AWS đã bật BFD; thiếu phía khách hàng thì BGP chờ hold timer.</td></tr>
+<tr><td>SLA 99,99% cho hybrid</td><td>Maximum resiliency: 2 location × 2 thiết bị</td><td>LAG 4 link ở 1 location không chống mất location.</td></tr>
+<tr><td>CGW sau NAT, IP public thay đổi</td><td>VPN certificate-based authentication + NAT-T</td><td>PSK gắn với IP CGW cố định.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-direct-connect-vpn" class="exam-tips"><h3 id="exam-tips-direct-connect-vpn">Tóm tắt</h3><div class="body">
+<ul>
+<li>Dedicated 1/10/100/400G; hosted 50M–25G, 1 VIF. Dedicated: 50 VIF + 4 transit (≤ 51).</li>
+<li>Private VIF → VGW/DXGW (MTU 9001); transit VIF → DXGW → TGW/Cloud WAN (MTU 8500); public VIF 1.000 route.</li>
+<li>DXGW: 20 VGW, 6 TGW, 30 VIF; không VGW ↔ VGW; allowed prefixes cho TGW phải khai báo.</li>
+<li>AWS → on-prem: LPM &gt; 7224:7300/7200/7100 &gt; AS_PATH &gt; MED &gt; ECMP.</li>
+<li>Public VIF: 7224:9100/9200/9300 (scope), AWS tag 8100/8200, NO_EXPORT; private ASN prepend bị xóa.</li>
+<li>LAG: cùng tốc độ/location, 4 link (&lt;100G) hoặc 2 (100G), minimum links.</li>
+<li>MACsec: dedicated 10/100/400G, static CAK, should/must_encrypt; 100/400G dùng XPN.</li>
+<li>VPN: 2 tunnel, 1,25 Gbps/tunnel, MTU 1446/MSS 1406; ECMP chỉ trên TGW + BGP; accelerated chỉ TGW, tạo mới.</li>
+<li>Resiliency: maximum 99,99% / high 99,9% / dev-test; BFD 300 ms × 3.</li>
+</ul>
+</div></aside>

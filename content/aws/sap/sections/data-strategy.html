@@ -1,0 +1,142 @@
+<details class="topic" data-track="Chọn database purpose-built">
+<summary><span class="t-title">Chọn database purpose-built</span></summary>
+<div class="body">
+<h3>Bắt đầu từ access pattern</h3>
+<p>Chọn database dựa trên mô hình dữ liệu, kiểu truy vấn, yêu cầu nhất quán, quy mô và độ trễ, không dựa trên thói quen. Một ứng dụng hiện đại thường dùng nhiều database (polyglot persistence).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Service</th><th scope="col">Dấu hiệu trong đề</th></tr></thead><tbody><tr><td>Relational</td><td>RDS (MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2), Aurora</td><td>Join phức tạp, transaction ACID, schema ổn định.</td></tr>
+<tr><td>Distributed SQL serverless</td><td>Aurora DSQL</td><td>SQL tương thích PostgreSQL, active-active đa Region, không quản lý instance.</td></tr>
+<tr><td>Key-value / document quy mô lớn</td><td>DynamoDB</td><td>Truy cập theo key, độ trễ mili giây ổn định ở mọi quy mô, serverless.</td></tr>
+<tr><td>In-memory cache</td><td>ElastiCache (Valkey, Redis OSS, Memcached)</td><td>Micro đến sub-millisecond, cache, session, leaderboard.</td></tr>
+<tr><td>In-memory bền vững</td><td>MemoryDB</td><td>Cần API Redis/Valkey nhưng là primary database, dữ liệu bền qua transaction log Multi-AZ.</td></tr>
+<tr><td>Document (MongoDB API)</td><td>DocumentDB</td><td>Ứng dụng MongoDB muốn managed.</td></tr>
+<tr><td>Wide-column (Cassandra API)</td><td>Keyspaces</td><td>Ứng dụng Cassandra, serverless.</td></tr>
+<tr><td>Graph</td><td>Neptune (Neptune Database, Neptune Analytics)</td><td>Quan hệ nhiều tầng: mạng xã hội, gian lận, knowledge graph.</td></tr>
+<tr><td>Time-series</td><td>Timestream for InfluxDB</td><td>Metric thiết bị, IoT. Timestream for LiveAnalytics không nhận khách hàng mới từ 06/2025.</td></tr>
+<tr><td>Search / log analytics / vector</td><td>OpenSearch Service (managed hoặc Serverless)</td><td>Full-text search, phân tích log, vector search.</td></tr>
+<tr><td>Data warehouse</td><td>Redshift (provisioned RA3 hoặc Serverless)</td><td>OLAP, BI trên dữ liệu lớn có cấu trúc.</td></tr></tbody></table></div>
+<p>Amazon QLDB đã ngừng hoạt động (07/2025). Yêu cầu sổ cái bất biến có thể kiểm chứng trong thiết kế mới cần dựa vào giải pháp khác (ví dụ Aurora PostgreSQL với cơ chế audit/hash chain, hoặc S3 Object Lock cho bản ghi).</p>
+<h3>Đánh đổi hay bị hỏi</h3>
+<ul><li>Muốn tránh quản lý server và tải biến động mạnh: DynamoDB on-demand, Aurora Serverless v2, Aurora DSQL.</li>
+<li>Muốn giữ engine thương mại nhưng giảm license: chuyển SQL Server sang Aurora PostgreSQL với Babelfish (hiểu T-SQL) — xem nhóm Hiện đại hóa ứng dụng.</li>
+<li>Cần quyền OS/DB đặc thù trên engine thương mại: RDS Custom (RDS Custom for Oracle đang sunset, kết thúc 03/2027) hoặc tự quản trên EC2.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="RDS &amp; Aurora: scale và vận hành">
+<summary><span class="t-title">RDS &amp; Aurora: scale và vận hành</span></summary>
+<div class="body">
+<h3>RDS vs Aurora</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">RDS (MySQL/PostgreSQL)</th><th scope="col">Aurora</th></tr></thead><tbody><tr><td>Storage</td><td>EBS gắn instance, replication tầng engine</td><td>Cluster volume dùng chung, 6 bản sao trên 3 AZ, tự tăng dung lượng</td></tr>
+<tr><td>Read replica</td><td>Async tầng engine, có độ trễ</td><td>Tối đa 15 Aurora Replica dùng chung storage, độ trễ thấp; reader endpoint cân bằng tải</td></tr>
+<tr><td>Failover</td><td>Multi-AZ instance/cluster</td><td>Promote replica, thường nhanh hơn</td></tr>
+<tr><td>Tính năng đặc trưng</td><td>Nhiều engine, giá thấp hơn cho tải nhỏ</td><td>Global Database, cloning nhanh, Serverless v2, Backtrack (MySQL), I/O-Optimized, zero-ETL sang Redshift</td></tr></tbody></table></div>
+<h3>Các kỹ thuật scale</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Đọc nhiều</td><td>Read replica / Aurora Replica + reader endpoint; Aurora Auto Scaling cho replica; cache phía trước</td></tr>
+<tr><td>Tải biến động khó đoán</td><td>Aurora Serverless v2 (scale theo ACU, có thể xuống 0 ACU với auto-pause), có thể trộn với instance provisioned trong cùng cluster</td></tr>
+<tr><td>Ghi vượt khả năng một writer</td><td>Aurora Limitless Database (sharding PostgreSQL do AWS quản lý), hoặc chuyển access pattern sang DynamoDB</td></tr>
+<tr><td>Quá nhiều connection (Lambda, microservice)</td><td>RDS Proxy</td></tr>
+<tr><td>Môi trường test giống production nhanh, rẻ</td><td>Aurora cloning (copy-on-write)</td></tr>
+<tr><td>Nâng cấp version/schema ít downtime</td><td>RDS/Aurora Blue/Green Deployments (switchover thường dưới một phút)</td></tr>
+<tr><td>Chi phí I/O chiếm tỷ trọng lớn</td><td>Aurora I/O-Optimized (AWS gợi ý khi I/O vượt khoảng 25% chi phí Aurora)</td></tr></tbody></table></div>
+<h3>Bảo mật và vận hành</h3>
+<ul><li>Mã hóa chỉ bật lúc tạo; database chưa mã hóa → snapshot → copy có mã hóa → restore.</li>
+<li>Quản lý mật khẩu master bằng Secrets Manager (managed rotation); IAM database authentication cho ứng dụng.</li>
+<li>Performance Insights / CloudWatch Database Insights để tìm truy vấn chậm, wait event.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="DynamoDB ở mức thiết kế">
+<summary><span class="t-title">DynamoDB ở mức thiết kế</span></summary>
+<div class="body">
+<h3>Mô hình dữ liệu</h3>
+<ul><li>Partition key phân bố đều (high cardinality); tránh hot partition (ví dụ dùng ngày làm partition key). Có thể thêm suffix ngẫu nhiên (write sharding) cho key ghi rất nóng.</li>
+<li>Single-table design: nhiều entity trong một bảng, sort key phân cấp (<code>ORDER#2026-11#123</code>) để truy vấn theo khoảng.</li>
+<li>Item tối đa 400 KB → dữ liệu lớn để S3, lưu con trỏ.</li>
+<li>GSI: partition/sort key khác, tạo bất kỳ lúc nào, eventually consistent, capacity riêng. LSI: cùng partition key, phải tạo cùng bảng, hỗ trợ strongly consistent read.</li>
+<li>Transaction: <code>TransactWriteItems</code>/<code>TransactGetItems</code> ACID trên nhiều item (tối đa 100 item), chi phí gấp đôi.</li></ul>
+<h3>Capacity mode</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Phù hợp</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>On-demand</td><td>Tải khó đoán, mới ra mắt, spiky</td><td>Không cần lập kế hoạch; có thể đặt max throughput để chặn chi phí.</td></tr>
+<tr><td>Provisioned + Auto Scaling</td><td>Tải ổn định, dự đoán được</td><td>Rẻ hơn khi utilization cao; có reserved capacity.</td></tr></tbody></table></div>
+<p>Table class Standard-IA giảm chi phí lưu trữ cho bảng ít truy cập (đổi lại chi phí đọc/ghi cao hơn).</p>
+<h3>Tính năng tích hợp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>DAX</td><td>Cache in-memory tương thích API DynamoDB, độ trễ micro giây cho đọc nhiều; không cần sửa logic truy vấn.</td></tr>
+<tr><td>DynamoDB Streams / Kinesis Data Streams for DynamoDB</td><td>Change data capture, kích hoạt Lambda, replication, outbox.</td></tr>
+<tr><td>TTL</td><td>Tự xóa item hết hạn không tốn WCU (session, dữ liệu tạm).</td></tr>
+<tr><td>PITR + on-demand backup</td><td>Khôi phục theo thời điểm (tối đa 35 ngày); AWS Backup cho copy cross-account/Region.</td></tr>
+<tr><td>Export/Import S3</td><td>Export không tiêu RCU cho phân tích bằng Athena; zero-ETL sang Redshift/OpenSearch.</td></tr>
+<tr><td>Global Tables</td><td>Multi-Region multi-active (xem nhóm Thiết kế HA &amp; DR).</td></tr></tbody></table></div>
+<h3>DAX vs ElastiCache</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">DAX</th><th scope="col">ElastiCache</th></tr></thead><tbody><tr><td>Nguồn dữ liệu</td><td>Chỉ DynamoDB</td><td>Bất kỳ (RDS, API, kết quả tính toán)</td></tr>
+<tr><td>Thay đổi code</td><td>Tối thiểu (đổi client)</td><td>Ứng dụng tự quản lý cache logic</td></tr>
+<tr><td>Cấu trúc dữ liệu</td><td>Item/query cache</td><td>Hash, sorted set, pub/sub, stream...</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Caching nhiều tầng">
+<summary><span class="t-title">Caching nhiều tầng</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">User
+ → CloudFront (edge cache: static, API GET có cache key hợp lý)
+   → API Gateway REST cache (theo stage/method)
+     → Ứng dụng → ElastiCache / DAX (cache kết quả truy vấn, session)
+       → Database (read replica cho phần còn lại)</code></pre>
+<h3>Chiến lược cache</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách làm</th><th scope="col">Ưu / nhược</th></tr></thead><tbody><tr><td>Lazy loading (cache-aside)</td><td>Miss → đọc DB → ghi cache</td><td>Chỉ cache dữ liệu được dùng; lần đầu chậm, có thể stale.</td></tr>
+<tr><td>Write-through</td><td>Ghi DB đồng thời cập nhật cache</td><td>Cache luôn mới; tốn bộ nhớ cho dữ liệu ít đọc.</td></tr>
+<tr><td>TTL</td><td>Hết hạn tự động</td><td>Cân bằng giữa tươi và hit ratio; thêm jitter tránh hết hạn đồng loạt.</td></tr></tbody></table></div>
+<h3>ElastiCache: chọn cấu hình</h3>
+<ul><li><strong>Valkey</strong>: engine mã nguồn mở tương thích Redis OSS, giá thấp hơn trên ElastiCache; lựa chọn mặc định cho thiết kế mới.</li>
+<li><strong>Memcached</strong>: đa luồng, đơn giản, không replication/persistence.</li>
+<li><strong>ElastiCache Serverless</strong>: không quản lý node, tự scale; provisioned cluster mode enabled để shard khi dữ liệu/ghi lớn.</li>
+<li>Session store: ElastiCache hoặc DynamoDB, để ứng dụng stateless và scale ngang.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Data lake, streaming &amp; analytics">
+<summary><span class="t-title">Data lake, streaming &amp; analytics</span></summary>
+<div class="body">
+<h3>Kiến trúc data lake trên S3</h3>
+<pre class="flow-diagram"><code class="language-text">Nguồn: RDS/Aurora (DMS, zero-ETL) · SaaS (AppFlow) · Log/clickstream (Kinesis, Firehose, MSK) · File (DataSync, Transfer Family)
+   ↓
+S3 raw zone ──Glue ETL / EMR──→ S3 curated (Parquet / Apache Iceberg, partition)
+   │                                   │
+   └── Glue Data Catalog (crawler) ────┤  Lake Formation: quyền table/column/row, LF-tags, chia sẻ cross-account
+                                       ↓
+                 Athena (ad-hoc) · Redshift (Spectrum, warehouse) · EMR · QuickSight (BI) · SageMaker AI</code></pre>
+<h3>Chọn công cụ xử lý</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>SQL ad-hoc trên S3, trả tiền theo dữ liệu quét</td><td>Athena (giảm chi phí bằng Parquet, nén, partition)</td></tr>
+<tr><td>ETL serverless Spark, catalog</td><td>AWS Glue</td></tr>
+<tr><td>Spark/Hadoop/Presto cần tùy biến, cluster lớn</td><td>Amazon EMR (on EC2 với Spot cho task node, on EKS, hoặc Serverless)</td></tr>
+<tr><td>BI trên dữ liệu có cấu trúc, join lớn, nhiều người dùng đồng thời</td><td>Redshift (RA3 tách compute/storage, Serverless, concurrency scaling, data sharing giữa cluster/account)</td></tr>
+<tr><td>Truy vấn dữ liệu S3 từ Redshift không cần load</td><td>Redshift Spectrum</td></tr>
+<tr><td>Đưa dữ liệu OLTP sang phân tích gần real-time không viết ETL</td><td>Zero-ETL integration (Aurora, RDS, DynamoDB → Redshift)</td></tr>
+<tr><td>Bảng Iceberg managed trên S3, tự compaction</td><td>S3 Tables</td></tr>
+<tr><td>Quản trị quyền dữ liệu tập trung, chia sẻ giữa account</td><td>Lake Formation (LF-TBAC); phòng sạch dữ liệu với đối tác: AWS Clean Rooms</td></tr></tbody></table></div>
+<h3>Streaming</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Đặc điểm</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>Kinesis Data Streams</td><td>Shard (ghi 1 MB/s hoặc 1.000 record/s mỗi shard ở provisioned), hoặc on-demand; retention mặc định 24 giờ, đến 365 ngày; enhanced fan-out</td><td>Real-time, nhiều consumer, tự viết consumer.</td></tr>
+<tr><td>Amazon Data Firehose</td><td>Managed delivery, buffer theo thời gian/kích thước, chuyển đổi định dạng sang Parquet, đích S3/Redshift/OpenSearch/Splunk/HTTP/Iceberg</td><td>Chỉ cần đưa dữ liệu vào kho, gần real-time, không quản lý consumer.</td></tr>
+<tr><td>Managed Service for Apache Flink</td><td>Xử lý stream có trạng thái, cửa sổ thời gian</td><td>Aggregation, phát hiện bất thường real-time. (Kinesis Data Analytics for SQL đã ngừng 01/2026.)</td></tr>
+<tr><td>Amazon MSK (provisioned/Serverless), MSK Connect</td><td>Kafka tương thích</td><td>Đang dùng Kafka, cần ecosystem connector.</td></tr></tbody></table></div>
+<h3>OpenSearch Service</h3>
+<p>Search, log analytics, vector search. Dùng UltraWarm/cold storage để giảm chi phí log cũ; OpenSearch Serverless khi không muốn quản lý cluster; ingestion qua Firehose hoặc OpenSearch Ingestion.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Giỏ hàng, hàng triệu người dùng, truy cập theo userId, độ trễ ms ổn định</td><td>DynamoDB (on-demand nếu tải khó đoán)</td><td>Key-value ở mọi quy mô. Bẫy: RDS cần scale writer và connection.</td></tr>
+<tr><td>Đọc DynamoDB cần micro giây, không muốn sửa logic</td><td>DAX</td><td>Cache tương thích API. Bẫy: ElastiCache cần tự viết cache-aside.</td></tr>
+<tr><td>Phát hiện gian lận dựa trên quan hệ nhiều bước giữa tài khoản, thiết bị, giao dịch</td><td>Neptune</td><td>Graph traversal. Bẫy: join nhiều tầng trên RDS chậm.</td></tr>
+<tr><td>Tải database SQL dao động lớn trong ngày, dev/test hay idle</td><td>Aurora Serverless v2 (auto-pause xuống 0 ACU cho dev)</td><td>Scale chi tiết theo ACU. Bẫy: instance provisioned cỡ lớn cố định.</td></tr>
+<tr><td>Ứng dụng Lambda tạo hàng nghìn connection tới RDS PostgreSQL</td><td>RDS Proxy</td><td>Pool, multiplex. Bẫy: tăng max_connections/instance size.</td></tr>
+<tr><td>Báo cáo BI cần dữ liệu Aurora gần real-time, không muốn pipeline ETL</td><td>Aurora zero-ETL integration → Redshift</td><td>Không cần DMS/Glue. Bẫy: đặt BI trực tiếp lên writer.</td></tr>
+<tr><td>Truy vấn log trên S3 vài lần mỗi tuần, chi phí thấp</td><td>Athena trên Parquet có partition</td><td>Trả theo dữ liệu quét. Bẫy: dựng Redshift cluster chạy liên tục.</td></tr>
+<tr><td>Nhiều team cần quyền đến cột/dòng cụ thể trong data lake, chia sẻ cross-account</td><td>Lake Formation (LF-tags, row/column filter, chia sẻ qua RAM)</td><td>Quản trị tập trung. Bẫy: S3 bucket policy không kiểm soát được ở mức cột.</td></tr>
+<tr><td>Clickstream vào S3 dạng Parquet, chấp nhận trễ vài phút, ít vận hành nhất</td><td>Amazon Data Firehose (chuyển đổi định dạng)</td><td>Managed delivery. Bẫy: Kinesis Data Streams + consumer tự viết.</td></tr>
+<tr><td>Cần tính tổng trượt 5 phút trên luồng sự kiện và cảnh báo</td><td>Managed Service for Apache Flink</td><td>Xử lý stream có trạng thái. Bẫy: Kinesis Data Analytics for SQL (đã ngừng).</td></tr>
+<tr><td>Ứng dụng cần API Redis nhưng dữ liệu là nguồn chính, không được mất khi node lỗi</td><td>MemoryDB</td><td>Bền vững Multi-AZ. Bẫy: ElastiCache là cache, có thể mất dữ liệu gần nhất.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-data-strategy" class="exam-tips"><h3 id="exam-tips-data-strategy">Tóm tắt</h3><div class="body">
+<ul><li>Purpose-built: relational (RDS/Aurora/DSQL), key-value (DynamoDB), cache (ElastiCache Valkey), durable in-memory (MemoryDB), graph (Neptune), search (OpenSearch), warehouse (Redshift). QLDB đã ngừng; Timestream LiveAnalytics đóng với khách hàng mới.</li>
+<li>Aurora: 6 bản sao/3 AZ, 15 replica, Serverless v2, Limitless (sharding), cloning, Blue/Green, I/O-Optimized. RDS Proxy cho bài toán connection.</li>
+<li>DynamoDB: partition key phân bố đều, GSI vs LSI, item 400 KB, on-demand vs provisioned, DAX, Streams, TTL, PITR.</li>
+<li>Cache nhiều tầng: CloudFront → API Gateway cache → ElastiCache/DAX → read replica.</li>
+<li>Data lake: S3 + Glue Catalog + Lake Formation; Athena ad-hoc, Redshift BI, EMR tùy biến; zero-ETL; Firehose vs Kinesis Data Streams vs Flink vs MSK.</li></ul>
+</div></aside>

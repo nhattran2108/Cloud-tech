@@ -1,0 +1,157 @@
+<details class="topic" data-track="HA VPN: topology &amp; SLA">
+<summary><span class="t-title">HA VPN: topology &amp; SLA</span></summary>
+<div class="body">
+<ul>
+<li>HA VPN gateway regional, <strong>2 interface</strong> (mỗi interface một external IP từ pool khác nhau); chỉ <strong>dynamic routing (BGP)</strong> qua Cloud Router.</li>
+<li>IPsec: IKEv1/IKEv2, xác thực <strong>chỉ pre-shared key</strong>; ESP tunnel mode; IPv6 cần IKEv2. Stack type IPV4_ONLY / IPV4_IPV6 / IPV6_ONLY, không đổi sau khi tạo.</li>
+<li>Hiệu năng: mỗi tunnel tối đa 250.000 pps (tổng hai chiều), tương đương khoảng 1–3 Gbps tùy kích thước gói → cần hơn thì thêm tunnel/gateway và ECMP.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Peer</th><th scope="col">Redundancy type</th><th scope="col">SLA</th></tr></thead><tbody>
+<tr><td>2 thiết bị peer, mỗi cái 1 IP</td><td><code>TWO_IPS_REDUNDANCY</code></td><td>99,99%</td></tr>
+<tr><td>1 thiết bị, 2 IP</td><td><code>TWO_IPS_REDUNDANCY</code></td><td>99,99%</td></tr>
+<tr><td>1 thiết bị, 1 IP</td><td><code>SINGLE_IP_INTERNALLY_REDUNDANT</code></td><td>99,99% (phía Google)</td></tr>
+<tr><td>4 IP peer (ví dụ AWS: 2 VPN connection = 4 tunnel)</td><td><code>FOUR_IPS_REDUNDANCY</code></td><td>99,99%</td></tr>
+<tr><td>HA VPN ↔ HA VPN, cùng region</td><td>Tunnel interface 0↔0, 1↔1</td><td>99,99%</td></tr>
+<tr><td>HA VPN ↔ HA VPN, khác region</td><td>—</td><td>99,9%</td></tr>
+</tbody></table></div>
+<ul>
+<li>Điều kiện 99,99%: có tunnel trên <strong>cả hai</strong> interface của HA VPN gateway. Một tunnel duy nhất không đạt SLA.</li>
+<li><strong>Active/active</strong>: cùng MED/priority mọi tunnel → ECMP, cộng dồn băng thông. <strong>Active/passive</strong>: MED khác nhau → mất một nửa băng thông sau failover. Khuyến nghị active/passive với một gateway, active/active với nhiều gateway.</li>
+<li>Failover rút route có thể mất 40–60 s (DPD, BGP); BFD không hỗ trợ trên HA VPN.</li>
+<li>Firewall phía peer chỉ cần cho phép UDP 500, UDP 4500, ESP.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute vpn-gateways create havpn-usc1 --network=prod-vpc --region=us-central1
+gcloud compute external-vpn-gateways create onprem-gw \
+    --interfaces=0=203.0.113.10,1=203.0.113.11
+gcloud compute routers create cr-vpn-usc1 --network=prod-vpc \
+    --region=us-central1 --asn=65002
+gcloud compute vpn-tunnels create t0 --region=us-central1 \
+    --vpn-gateway=havpn-usc1 --interface=0 \
+    --peer-external-gateway=onprem-gw --peer-external-gateway-interface=0 \
+    --ike-version=2 --shared-secret=SECRET_FROM_SECRET_MANAGER --router=cr-vpn-usc1
+# lặp lại t1 với --interface=1 và peer interface 1, rồi add-interface + add-bgp-peer cho từng tunnel</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Classic VPN, MTU &amp; troubleshoot VPN">
+<summary><span class="t-title">Classic VPN, MTU &amp; troubleshoot VPN</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">HA VPN</th><th scope="col">Classic VPN</th></tr></thead><tbody>
+<tr><td>Interface/IP</td><td>2</td><td>1</td></tr>
+<tr><td>SLA</td><td>99,99%</td><td>99,9%</td></tr>
+<tr><td>Routing</td><td>Chỉ BGP</td><td>Chỉ static: <strong>route-based</strong> (traffic selector 0.0.0.0/0, route trỏ tunnel) hoặc <strong>policy-based</strong> (local/remote traffic selector cụ thể)</td></tr>
+<tr><td>IPv6</td><td>Có</td><td>Không</td></tr>
+<tr><td>NCC hybrid spoke</td><td>Có</td><td>Không</td></tr>
+</tbody></table></div>
+<ul>
+<li>Classic VPN chỉ nên dùng khi peer không hỗ trợ BGP; Google khuyến nghị migrate sang HA VPN.</li>
+<li>Policy-based: traffic selector hai phía phải khớp chính xác (lỗi phase 2 thường do lệch selector).</li>
+</ul>
+<h3>MTU</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Gateway</th><th scope="col">Gateway MTU</th><th scope="col">Payload MTU IPv4 (AES-GCM)</th></tr></thead><tbody>
+<tr><td>Cloud VPN (HA/Classic)</td><td>1.460</td><td>1.406 (1.398 khi NAT-T)</td></tr>
+<tr><td>HA VPN over Cloud Interconnect</td><td>1.440</td><td>1.386</td></tr>
+</tbody></table></div>
+<ul>
+<li>Cloud VPN làm MSS clamping cho TCP; peer phải fragment <em>trước</em> khi mã hóa (Cloud VPN không hỗ trợ fragment sau encapsulation). UDP gói lớn có DF → ICMP Fragmentation Needed.</li>
+</ul>
+<h3>Checklist troubleshoot VPN</h3>
+<ol>
+<li>Trạng thái tunnel (ESTABLISHED?) và log Cloud VPN: lỗi IKE (PSK sai, cipher/IKE version không khớp, peer IP sai, NAT-T).</li>
+<li>BGP session trên Cloud Router: IP link-local, ASN, MD5, route học/quảng bá.</li>
+<li>Route hiệu lực trong VPC và firewall (VPC + on-prem) cho dải hai phía.</li>
+<li>Băng thông: metric sent/received bytes, packets dropped; vượt ~250k pps/tunnel → thêm tunnel.</li>
+<li>MTU/MSS khi ứng dụng treo với gói lớn.</li>
+</ol>
+</div>
+</details>
+<details class="topic" data-track="Cloud Router: ASN, quảng bá &amp; học route">
+<summary><span class="t-title">Cloud Router: ASN, quảng bá &amp; học route</span></summary>
+<div class="body">
+<ul>
+<li>Cloud Router là control plane BGP phân tán (không chuyển tiếp gói); bắt buộc cho HA VPN, Interconnect, Router appliance; Cloud NAT dùng làm control plane.</li>
+<li><strong>ASN</strong> phía Google: private 64512–65534 hoặc 4200000000–4294967294 (không trùng ASN on-prem); <strong>16550</strong> cho Partner Interconnect. Peer có thể dùng ASN public hoặc private.</li>
+<li>BGP session dùng địa chỉ <strong>link-local 169.254.0.0/16</strong>; hỗ trợ <strong>MD5 authentication</strong>; keepalive mặc định 20 s (20–60 s); hỗ trợ graceful restart.</li>
+<li>IPv6: session IPv6 riêng hoặc MP-BGP trên session IPv4 (HA VPN, Dedicated Interconnect).</li>
+</ul>
+<h3>Advertised routes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Quảng bá</th><th scope="col">MED</th></tr></thead><tbody>
+<tr><td>Default (regional routing)</td><td>Subnet trong region của Cloud Router</td><td>Base priority (mặc định 100)</td></tr>
+<tr><td>Default (global routing)</td><td>Subnet mọi region</td><td>Region khác: base priority + inter-region cost</td></tr>
+<tr><td>Custom: chỉ custom range</td><td>Chỉ dải bạn chỉ định (ví dụ summary, VIP API, dải spoke peering)</td><td>Base priority</td></tr>
+<tr><td>Custom: all subnets + custom range</td><td>Subnet theo routing mode + custom range</td><td>Custom range = base priority</td></tr>
+</tbody></table></div>
+<ul>
+<li>Cấu hình ở cấp router hoặc từng BGP peer; cấu hình peer custom ghi đè router.</li>
+<li><strong>Custom learned routes</strong>: tự khai báo route “như học từ peer” trên BGP session (khi không kiểm soát được router peer); tự rút khi session down — ưu điểm so với static route.</li>
+<li>BGP route policies: lọc hoặc sửa thuộc tính route nhận/quảng bá.</li>
+<li>Quota prefix học được theo region/VPC; vượt quota → prefix bị drop (có log route quota).</li>
+</ul>
+<pre><code class="language-bash">gcloud compute routers update-bgp-peer cr-ic-usc1 --region=us-central1 \
+    --peer-name=dc1-z1 --advertised-route-priority=100 \
+    --advertisement-mode=CUSTOM --set-advertisement-groups=ALL_SUBNETS \
+    --set-advertisement-ranges=10.16.0.0/12,199.36.153.4/30 \
+    --md5-authentication-key=KEY_FROM_SECRET_MANAGER
+# custom learned routes (priority mặc định 100)
+gcloud compute routers update-bgp-peer cr-vpn-usc1 --region=us-central1 \
+    --peer-name=partner-t0 --set-custom-learned-route-ranges=172.20.0.0/16 \
+    --custom-learned-route-priority=200</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Chọn đường: MED, best path selection &amp; BFD">
+<summary><span class="t-title">Chọn đường: MED, best path selection &amp; BFD</span></summary>
+<div class="body">
+<h3>Điều khiển hai chiều</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiều</th><th scope="col">Cách điều khiển</th></tr></thead><tbody>
+<tr><td>On-prem → GCP</td><td>Cloud Router gửi MED = <code>advertised-route-priority</code> (base priority); router on-prem chọn MED thấp hơn (hoặc local preference phía bạn).</td></tr>
+<tr><td>GCP → on-prem</td><td>On-prem gửi MED khác nhau (hoặc AS path prepend khi dùng standard mode); VPC dùng MED làm priority của dynamic route.</td></tr>
+</tbody></table></div>
+<h3>Best path selection (cấp VPC)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mode</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Legacy (mặc định)</td><td>Chủ yếu theo MED; AS path chỉ so trong cùng BGP task, không so trên toàn VPC → AS path prepend có thể không có tác dụng như mong đợi.</td></tr>
+<tr><td>Standard</td><td>Gần RFC 4271: AS path ngắn nhất → origin → MED; tùy chọn luôn so MED bất kể neighbor ASN (<code>bgpAlwaysCompareMed</code>); <code>bgpInterRegionCost</code> = <code>ADD_COST_TO_MED</code> để cộng inter-region cost.</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">gcloud compute networks update prod-vpc \
+    --bgp-best-path-selection-mode=STANDARD \
+    --bgp-bps-always-compare-med \
+    --bgp-bps-inter-region-cost=ADD_COST_TO_MED</code></pre>
+<h3>BFD</h3>
+<ul>
+<li>Chỉ cho BGP session trên VLAN attachment (Dedicated/Partner), attachment phải dataplane version 2; không cho HA VPN/Router appliance.</li>
+<li>Mode: Active / Passive / Disabled (mặc định); ít nhất một phía Active.</li>
+<li>Min transmit/receive mặc định 1.000 ms (1.000–30.000), multiplier 5 (5–16) → phát hiện lỗi ~5 s thay vì ~60 s của BGP hold timer.</li>
+<li>Bật kèm graceful restart; cấu hình giống nhau hai phía.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute routers update-bgp-peer cr-ic-usc1 --region=us-central1 \
+    --peer-name=dc1-z1 --bfd-session-initialization-mode=ACTIVE \
+    --bfd-min-transmit-interval=1000 --bfd-min-receive-interval=1000 \
+    --bfd-multiplier=5</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Đã tạo HA VPN nhưng chỉ cấu hình một tunnel; cần SLA 99,99%</td><td>Thêm tunnel trên interface còn lại (và BGP session)</td><td>SLA yêu cầu tunnel trên cả hai interface.</td></tr>
+<tr><td>Peer không hỗ trợ BGP</td><td>Classic VPN route-based/policy-based (static), hoặc nâng cấp peer</td><td>HA VPN chỉ BGP; chấp nhận SLA 99,9%.</td></tr>
+<tr><td>Cần 8 Gbps qua VPN</td><td>Nhiều tunnel/gateway, active/active ECMP (cùng MED)</td><td>Một tunnel ~250k pps (1–3 Gbps).</td></tr>
+<tr><td>Muốn on-prem gửi traffic vào GCP qua Interconnect, VPN chỉ dự phòng</td><td>Base priority thấp (ví dụ 100) trên session Interconnect, cao (ví dụ 1000) trên VPN</td><td>Router on-prem chọn MED thấp. Bẫy: chỉnh priority static route.</td></tr>
+<tr><td>On-prem đã prepend AS path trên link backup nhưng GCP vẫn gửi qua link đó</td><td>Chuyển best path selection sang standard (hoặc dùng MED)</td><td>Legacy mode không so AS path trên toàn VPC.</td></tr>
+<tr><td>Failover Interconnect mất gần một phút</td><td>Bật BFD (Active) + graceful restart</td><td>BFD không có trên HA VPN.</td></tr>
+<tr><td>Spoke VPC (peering) không được on-prem học</td><td>Custom advertisement thêm dải spoke trên Cloud Router hub</td><td>Default chỉ quảng bá subnet của VPC chứa Cloud Router.</td></tr>
+<tr><td>Cần route tới dải sau appliance của đối tác qua HA VPN, đối tác không quảng bá BGP đúng</td><td>Custom learned routes trên BGP session</td><td>Tự rút khi session down, tốt hơn static route.</td></tr>
+<tr><td>Tunnel UP nhưng không có route; log báo lỗi BGP</td><td>Kiểm tra IP link-local 169.254.x.x, peer ASN, MD5 hai phía</td><td>Bẫy: tạo lại tunnel/đổi PSK khi IKE đã thành công.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpn-cloud-router" class="exam-tips"><h3 id="exam-tips-vpn-cloud-router">Tóm tắt</h3><div class="body">
+<ul>
+<li>HA VPN: 2 interface, BGP only, PSK only, 99,99% khi có tunnel ở cả 2 interface; HA VPN ↔ HA VPN khác region chỉ 99,9%.</li>
+<li>Redundancy type: TWO_IPS, SINGLE_IP_INTERNALLY_REDUNDANT, FOUR_IPS.</li>
+<li>Tunnel ~250k pps (1–3 Gbps); active/active = cùng MED + ECMP.</li>
+<li>Classic VPN: 1 IP, 99,9%, static route-based/policy-based, không IPv6.</li>
+<li>MTU VPN 1.460 (payload 1.406), over Interconnect 1.440; peer fragment trước mã hóa.</li>
+<li>Cloud Router: ASN private (16550 cho Partner), link-local 169.254/16, MD5, keepalive 20 s, base priority 100.</li>
+<li>Custom advertisement (router/peer), custom learned routes; global routing cộng inter-region cost.</li>
+<li>Best path legacy (MED) vs standard (AS path → origin → MED). BFD chỉ Interconnect: 1.000 ms × 5.</li>
+</ul>
+</div></aside>

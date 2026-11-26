@@ -1,0 +1,80 @@
+<details class="topic" data-track="Chọn dịch vụ dữ liệu quan hệ">
+<summary><span class="t-title">Chọn dịch vụ dữ liệu quan hệ</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Mô hình</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Azure SQL Database</td><td>PaaS, database đơn lẻ hoặc elastic pool, trên logical server</td><td>App mới/cloud-native, ít tính năng cấp instance; serverless, Hyperscale đến 128 TB</td></tr>
+<tr><td>Azure SQL Managed Instance</td><td>PaaS, instance gần như tương thích 100% SQL Server, chạy trong subnet VNet</td><td>Lift-and-shift cần tính năng cấp instance: SQL Agent, cross-database query, CLR, Service Broker, Database Mail, linked server; MI link với SQL Server on-prem</td></tr>
+<tr><td>SQL Server on Azure VM</td><td>IaaS, toàn quyền OS và SQL</td><td>Cần quyền OS/sysadmin, phiên bản cũ, SSRS/SSIS/SSAS cài cùng máy, tính năng MI không hỗ trợ, phần mềm bên thứ ba trên cùng VM</td></tr>
+<tr><td>Azure Database for PostgreSQL (Flexible Server)</td><td>PaaS PostgreSQL</td><td>Ứng dụng OSS; tier Burstable / General Purpose / Memory Optimized; elastic cluster (Citus) để scale ngang</td></tr>
+<tr><td>Azure Database for MySQL (Flexible Server)</td><td>PaaS MySQL</td><td>Ứng dụng LAMP/OSS; tier Burstable / General Purpose / Business Critical</td></tr>
+<tr><td>SQL database in Microsoft Fabric</td><td>SaaS, tích hợp OneLake</td><td>App/dữ liệu gắn với hệ sinh thái Fabric (ít gặp trong đề AZ-305)</td></tr></tbody></table></div>
+<p><strong>So với AWS/GCP</strong>: SQL Database ≈ RDS for SQL Server/Aurora serverless (về mô hình PaaS) ≈ Cloud SQL; Hyperscale ≈ Aurora (storage tách compute) ≈ AlloyDB; SQL MI ≈ RDS Custom for SQL Server; PostgreSQL Flexible ≈ RDS PostgreSQL ≈ Cloud SQL for PostgreSQL.</p>
+</div>
+</details>
+<details class="topic" data-track="Purchasing model, service tier &amp; compute tier">
+<summary><span class="t-title">Purchasing model, service tier &amp; compute tier</span></summary>
+<div class="body">
+<h3>DTU vs vCore</h3>
+<ul><li><strong>DTU</strong> (Basic, Standard, Premium): gói CPU+IO+memory cố định, đơn giản, chỉ SQL Database.</li>
+<li><strong>vCore</strong> (khuyến nghị): chọn độc lập vCPU, memory, storage; dùng được <strong>Azure Hybrid Benefit</strong> (mang license SQL Server có Software Assurance) và <strong>reserved capacity</strong>; chọn hardware (standard-series, premium-series...).</li></ul>
+<h3>Service tier (vCore)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Kiến trúc</th><th scope="col">Điểm chính</th></tr></thead><tbody><tr><td>General Purpose</td><td>Compute stateless + remote storage (Azure Premium storage)</td><td>Chi phí cân bằng, độ trễ IO cao hơn; failover vài chục giây; có zone redundancy; có serverless</td></tr>
+<tr><td>Business Critical</td><td>Always On availability group 4 node (1 primary + 3 secondary) với SSD local</td><td>IO thấp nhất, <strong>read scale-out</strong> (một replica đọc miễn phí), In-Memory OLTP, failover nhanh; zone-redundant đạt SLA cao nhất</td></tr>
+<tr><td>Hyperscale</td><td>Compute tách storage (page servers, log service), snapshot backup</td><td>Đến 128 TB, scale compute nhanh, backup/restore gần như tức thời không phụ thuộc kích thước, HA replicas + <strong>named replicas</strong> để scale-out đọc; có serverless</td></tr></tbody></table></div>
+<h3>Compute tier</h3>
+<ul><li><strong>Provisioned</strong>: trả theo vCore cố định; workload ổn định.</li>
+<li><strong>Serverless</strong> (General Purpose, Hyperscale): tự scale trong khoảng min–max vCore, tính tiền theo giây; General Purpose có <strong>auto-pause</strong> (chỉ trả storage khi idle) → dev/test, app dùng không liên tục. Bẫy: auto-pause gây độ trễ khi resume.</li></ul>
+<h3>Elastic pool</h3>
+<p>Nhiều database chia chung tài nguyên (eDTU/vCore) → SaaS multi-tenant với nhiều DB nhỏ có đỉnh tải không trùng nhau. Không phù hợp khi một DB luôn tải cao. Quản trị hàng loạt bằng <strong>elastic jobs</strong>.</p>
+<h3>SQL Managed Instance</h3>
+<ul><li>Tier General Purpose (có next-gen GP với IOPS/storage linh hoạt hơn) và Business Critical; instance pools cho nhiều instance nhỏ.</li>
+<li>Triển khai trong subnet delegated riêng; không có active geo-replication (dùng failover group).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Scalability cho database">
+<summary><span class="t-title">Scalability cho database</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kỹ thuật</th><th scope="col">Cách làm trên Azure</th><th scope="col">Khi nào</th></tr></thead><tbody><tr><td>Scale up/down</td><td>Đổi vCore/tier (online, ngắt kết nối ngắn), serverless tự scale</td><td>Tải tăng theo chu kỳ, đơn giản nhất</td></tr>
+<tr><td>Read scale-out</td><td>Business Critical/Premium: <code>ApplicationIntent=ReadOnly</code>; Hyperscale: HA/named replicas; geo-replica đọc được</td><td>Báo cáo/đọc nhiều tách khỏi ghi</td></tr>
+<tr><td>Horizontal (sharding)</td><td>Elastic Database tools (shard map manager), mỗi tenant một DB trong elastic pool; PostgreSQL elastic cluster (Citus)</td><td>Vượt giới hạn một DB, multi-tenant lớn</td></tr>
+<tr><td>Vertical partitioning</td><td>Tách bảng theo chức năng sang DB khác, elastic query</td><td>Domain độc lập</td></tr>
+<tr><td>Caching</td><td>Azure Managed Redis (cache-aside)</td><td>Đọc lặp lại, giảm tải DB</td></tr>
+<tr><td>Storage lớn</td><td>Hyperscale (đến 128 TB)</td><td>DB vượt vài TB, cần restore nhanh</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Bảo vệ dữ liệu quan hệ">
+<summary><span class="t-title">Bảo vệ dữ liệu quan hệ</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Tính năng</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Mã hóa at rest</td><td>Transparent Data Encryption (TDE), mặc định bật</td><td>Service-managed key hoặc CMK (Key Vault/Managed HSM) để kiểm soát/thu hồi khóa</td></tr>
+<tr><td>DBA/cloud operator không được thấy dữ liệu nhạy cảm (số thẻ, CCCD)</td><td><strong>Always Encrypted</strong> (có secure enclaves cho query phong phú hơn)</td><td>Mã hóa phía client, khóa không bao giờ ở server</td></tr>
+<tr><td>Che dữ liệu khi hiển thị cho user không đặc quyền</td><td>Dynamic Data Masking</td><td>Không phải mã hóa; user có quyền UNMASK vẫn thấy</td></tr>
+<tr><td>Mỗi user chỉ thấy hàng thuộc tenant/khu vực của mình</td><td>Row-Level Security</td><td>Security predicate</td></tr>
+<tr><td>Phát hiện SQL injection, truy cập bất thường, đánh giá lỗ hổng</td><td>Microsoft Defender for SQL (Advanced Threat Protection + Vulnerability Assessment)</td><td>Cho SQL DB, MI, SQL on VM, Arc</td></tr>
+<tr><td>Ghi nhận truy cập cho audit</td><td>Auditing → Log Analytics / Storage / Event Hubs</td><td>Bật ở server để áp cho mọi DB</td></tr>
+<tr><td>Chống chỉnh sửa trái phép, chứng minh toàn vẹn</td><td>Ledger tables</td><td>Hash chain, digest lưu ở immutable storage</td></tr>
+<tr><td>Xác thực</td><td>Microsoft Entra authentication (Entra-only), managed identity cho app</td><td>Tắt SQL auth khi có thể</td></tr>
+<tr><td>Mạng</td><td>Private endpoint, tắt public network access; MI ở trong VNet</td><td>Firewall rule IP chỉ là lớp bổ sung</td></tr>
+<tr><td>Phân loại dữ liệu nhạy cảm</td><td>Data Discovery &amp; Classification, Microsoft Purview</td><td>Gắn nhãn cột, kết hợp audit</td></tr></tbody></table></div>
+<p>Backup, PITR, LTR và geo-replication được trình bày ở phần Backup &amp; DR và HA.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Migrate 50 DB SQL Server dùng SQL Agent jobs và cross-database query, giảm quản trị tối đa</td><td>Azure SQL Managed Instance</td><td>SQL Database không có SQL Agent/cross-DB query; SQL on VM tăng quản trị OS.</td></tr>
+<tr><td>App cũ cần SSRS và quyền sysadmin trên OS cùng máy với SQL</td><td>SQL Server on Azure VM</td><td>PaaS không cấp quyền OS, không cài SSRS cùng instance.</td></tr>
+<tr><td>SaaS có 300 tenant, mỗi tenant một DB nhỏ, tải không đồng thời, tối ưu chi phí</td><td>Azure SQL Database elastic pool (vCore)</td><td>Single DB provisioned riêng lãng phí; một DB chung khó cô lập tenant.</td></tr>
+<tr><td>DB dev/test dùng vài giờ mỗi ngày, muốn trả tiền ít nhất khi không dùng</td><td>SQL Database General Purpose serverless với auto-pause</td><td>Provisioned tính tiền 24/7; Hyperscale serverless không auto-pause.</td></tr>
+<tr><td>OLTP 40 TB, cần restore nhanh và tăng compute nhanh</td><td>Hyperscale</td><td>General Purpose/Business Critical giới hạn kích thước thấp hơn nhiều; restore phụ thuộc kích thước.</td></tr>
+<tr><td>OLTP độ trễ IO thấp nhất, cần replica chỉ đọc cho báo cáo không trả thêm</td><td>Business Critical + read scale-out</td><td>General Purpose dùng remote storage, không có replica đọc tích hợp.</td></tr>
+<tr><td>Đã có license SQL Server Enterprise với Software Assurance, muốn giảm chi phí PaaS</td><td>vCore + Azure Hybrid Benefit (+ reserved capacity)</td><td>DTU không áp dụng AHB.</td></tr>
+<tr><td>Admin cloud và DBA không được đọc cột số thẻ tín dụng</td><td>Always Encrypted</td><td>TDE giải mã trong engine nên DBA vẫn đọc; DDM có thể bị vượt qua bởi user có quyền.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-relational-data" class="exam-tips"><h3 id="exam-tips-relational-data">Tóm tắt</h3><div class="body">
+<ul><li>SQL DB (PaaS DB) → SQL MI (tương thích instance, VNet) → SQL on VM (toàn quyền OS).</li>
+<li>vCore cho AHB/reserved; GP (remote storage), BC (4 replica, SSD local, read scale-out), Hyperscale (128 TB, named replicas).</li>
+<li>Serverless GP auto-pause cho tải không liên tục; elastic pool cho nhiều DB tải lệch pha.</li>
+<li>Scale: up, read scale-out, sharding (elastic tools), cache.</li>
+<li>Bảo vệ: TDE (CMK), Always Encrypted (ẩn với DBA), DDM, RLS, Defender for SQL, auditing, ledger, Entra-only auth, private endpoint.</li>
+<li>PostgreSQL/MySQL Flexible Server cho OSS; MySQL tier cao là Business Critical, PostgreSQL là Memory Optimized.</li></ul>
+</div></aside>

@@ -1,0 +1,32 @@
+{
+  "code": "AZ-104",
+  "name": "Azure Administrator",
+  "level": "Associate",
+  "heading": "Sổ tay Microsoft Azure Administrator (AZ-104)",
+  "guide": "https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/az-104",
+  "domains": [
+    { "id": "identity", "label": "Manage Azure identities & governance", "weight": [20, 25] },
+    { "id": "storage", "label": "Implement & manage storage", "weight": [15, 20] },
+    { "id": "compute", "label": "Deploy & manage Azure compute resources", "weight": [20, 25] },
+    { "id": "networking", "label": "Implement & manage virtual networking", "weight": [15, 20] },
+    { "id": "monitor", "label": "Monitor & maintain Azure resources", "weight": [10, 15] }
+  ],
+  "sections": [
+    { "hash": "entra-id", "name": "Microsoft Entra ID: user, group, license, B2B & SSPR", "domain": "identity", "desc": "User/group, dynamic group, group-based licensing, usage location, guest B2B, SSPR, administrative unit" },
+    { "hash": "azure-rbac", "name": "Azure RBAC: role, scope & đọc assignment", "domain": "identity", "desc": "Owner/Contributor/Reader, data-plane role, scope kế thừa, custom role, deny assignment, Check access" },
+    { "hash": "governance-hierarchy", "name": "Management group, subscription, resource group, tag & lock", "domain": "identity", "desc": "Hierarchy, move resource, resource provider, quota, tag không kế thừa, CanNotDelete/ReadOnly lock" },
+    { "hash": "azure-policy-cost", "name": "Azure Policy & quản lý chi phí", "domain": "identity", "desc": "Definition/initiative, effect, remediation, exemption, Cost Management, budget, cost alert, Azure Advisor" },
+    { "hash": "storage-accounts", "name": "Storage account, redundancy, encryption & công cụ dữ liệu", "domain": "storage", "desc": "Loại account, LRS/ZRS/GRS/GZRS/RA-, CMK, object replication, AzCopy, Storage Explorer" },
+    { "hash": "storage-access", "name": "Bảo mật truy cập storage", "domain": "storage", "desc": "Firewall & VNet, private endpoint, SAS, stored access policy, access key, identity cho Azure Files" },
+    { "hash": "blob-files", "name": "Blob Storage & Azure Files", "domain": "storage", "desc": "Container, access tier, lifecycle, soft delete, versioning, file share, snapshot, tier Azure Files" },
+    { "hash": "arm-bicep", "name": "ARM template & Bicep", "domain": "compute", "desc": "Cấu trúc template, parameter, Bicep, deploy scope/mode, what-if, export, decompile ARM sang Bicep" },
+    { "hash": "virtual-machines", "name": "Virtual machine, disk, availability & VMSS", "domain": "compute", "desc": "Size, managed disk, encryption at host, move VM, availability zone/set, Virtual Machine Scale Sets" },
+    { "hash": "containers", "name": "Container Registry, Container Instances & Container Apps", "domain": "compute", "desc": "ACR SKU & auth, ACI container group, Container Apps environment, revision, ingress, scale rule" },
+    { "hash": "app-service", "name": "Azure App Service", "domain": "compute", "desc": "App Service plan, scale up/out, TLS & certificate, custom domain, backup, VNet integration, slot" },
+    { "hash": "vnet-routing", "name": "Virtual network, peering, public IP & UDR", "domain": "networking", "desc": "Address space, subnet, peering & gateway transit, Standard public IP, UDR, outbound, troubleshoot" },
+    { "hash": "network-security", "name": "NSG, ASG, Bastion, service & private endpoint", "domain": "networking", "desc": "NSG rule & thứ tự xử lý, effective rules, ASG, Azure Bastion SKU, service endpoint vs private endpoint" },
+    { "hash": "dns-load-balancing", "name": "Azure DNS & Azure Load Balancer", "domain": "networking", "desc": "Public/private DNS zone, VNet link, auto-registration, LB public/internal, probe, rule, troubleshoot" },
+    { "hash": "azure-monitor", "name": "Azure Monitor, Log Analytics & Network Watcher", "domain": "monitor", "desc": "Metric, diagnostic setting, KQL, alert/action group/processing rule, Insights, Connection monitor" },
+    { "hash": "backup-recovery", "name": "Azure Backup & Azure Site Recovery", "domain": "monitor", "desc": "Recovery Services vault vs Backup vault, policy, restore, ASR replication & failover, report/alert" }
+  ]
+}

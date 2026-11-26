@@ -1,0 +1,134 @@
+<details class="topic" data-track="Firewall policy, VPC firewall rule và thứ tự đánh giá">
+<summary><span class="t-title">Firewall policy, VPC firewall rule và thứ tự đánh giá</span></summary>
+<div class="body">
+<h3>Các loại firewall trong Cloud NGFW</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Gắn vào</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>Hierarchical firewall policy</td><td>Organization hoặc folder</td><td>Guardrail tập trung do team security quản: chặn dải nguy hiểm, cho phép health check, ủy quyền xuống bằng <code>goto_next</code></td></tr>
+<tr><td>Global network firewall policy</td><td>Một VPC network (mọi region)</td><td>Rule của team network/app; hỗ trợ đủ tính năng NGFW</td></tr>
+<tr><td>Regional network firewall policy</td><td>VPC network trong một region</td><td>Rule chỉ cho một region</td></tr>
+<tr><td>VPC firewall rule (classic)</td><td>Một VPC network</td><td>Mô hình cũ; target theo network tag hoặc service account; nên chuyển dần sang policy</td></tr></tbody></table></div>
+<h3>Thứ tự đánh giá</h3>
+<div class="flow"><div class="node">Hierarchical policy: organization → folder cha → folder con (allow/deny dừng; goto_next chuyển xuống cấp tiếp)</div>
+<div class="arrow">↓</div>
+<div class="node">Regional system firewall policy (nếu có)</div>
+<div class="arrow">↓</div>
+<div class="node">Mặc định AFTER_CLASSIC_FIREWALL: VPC firewall rules → global network policy → regional network policy. Hoặc BEFORE_CLASSIC_FIREWALL: global → regional network policy → VPC firewall rules</div>
+<div class="arrow">↓</div>
+<div class="node">Implied rule: deny mọi ingress, allow mọi egress (priority thấp nhất 65535)</div></div>
+<pre><code class="language-bash"># Đưa network firewall policy lên trước VPC firewall rules
+gcloud compute networks update prod-vpc \
+  --network-firewall-policy-enforcement-order=BEFORE_CLASSIC_FIREWALL
+# Xem rule thực sự áp dụng
+gcloud compute networks get-effective-firewalls prod-vpc</code></pre>
+<ul><li>Trong cùng policy: số priority nhỏ hơn được ưu tiên; rule đầu tiên khớp quyết định.</li>
+<li>Hành động: <code>allow</code>, <code>deny</code>, <code>goto_next</code>, <code>apply_security_profile_group</code> (chuyển sang kiểm tra L7).</li>
+<li>Firewall là <strong>stateful</strong>: cho phép chiều đi thì chiều về tự được phép.</li>
+<li>Default network tạo sẵn rule rộng (<code>default-allow-internal</code>, <code>-ssh</code>, <code>-rdp</code>, <code>-icmp</code> từ 0.0.0.0/0) → xóa hoặc chặn tạo default network bằng org policy.</li>
+<li>Một số traffic luôn bị chặn/không qua firewall như mong đợi (ví dụ egress TCP 25 ra internet bị chặn); traffic tới metadata server 169.254.169.254 luôn được phép.</li></ul>
+<h3>Target: network tag vs secure tag vs service account</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Target</th><th scope="col">Ai gán được</th><th scope="col">Nhận xét</th></tr></thead><tbody>
+<tr><td>Network tag (chuỗi tự do trên VM)</td><td>Ai có quyền sửa VM</td><td>Không kiểm soát bằng IAM → dev tự gắn tag "allow-ssh" để mở cổng</td></tr>
+<tr><td>Secure tag (Resource Manager tag, purpose GCE_FIREWALL)</td><td>Chỉ ai có <code>tagUser</code> trên tag value</td><td>Khuyến nghị cho firewall policy; dùng được ở hierarchical/global/regional</td></tr>
+<tr><td>Service account</td><td>Ai có actAs trên SA</td><td>Gắn identity workload với rule; một VM một SA</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Cloud NGFW tiers và tính năng nâng cao">
+<summary><span class="t-title">Cloud NGFW tiers và tính năng nâng cao</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Tính năng</th><th scope="col">Tính phí</th></tr></thead><tbody>
+<tr><td>Essentials</td><td>Rule L3/L4 (IP, port, protocol), hierarchical/global/regional policy, VPC firewall rule, address groups, secure tags</td><td>Không tính phí</td></tr>
+<tr><td>Standard</td><td>Thêm FQDN objects, geolocation objects, Google Threat Intelligence list (ví dụ IP Tor exit node, IP độc hại đã biết)</td><td>Theo lượng dữ liệu được xử lý; rule geolocation tính phí cho mọi traffic rule đó đánh giá</td></tr>
+<tr><td>Enterprise</td><td>L7: intrusion prevention service (IPS), TLS inspection, URL filtering — qua firewall endpoint (công nghệ Palo Alto Networks)</td><td>Theo endpoint-giờ và dữ liệu</td></tr></tbody></table></div>
+<ul><li>Một rule dùng tính năng của nhiều tier → tính theo tier cao nhất.</li>
+<li><strong>Address group</strong>: tập IP/dải dùng lại giữa nhiều rule, quản lý ở project hoặc organization.</li>
+<li><strong>FQDN object</strong>: cho phép egress tới <code>api.partner.com</code> mà không cần biết IP (Cloud NGFW tự resolve và cập nhật).</li>
+<li><strong>Geolocation</strong>: chặn ingress từ quốc gia bị cấm vận.</li>
+<li><strong>Firewall Rules Logging</strong>: bật theo rule; log gồm connection, rule khớp, VM; xem phần logging. Firewall Insights (Network Intelligence Center) phát hiện rule bị che (shadowed), rule quá rộng, rule không có hit.</li></ul>
+<pre><code class="language-bash"># Global network firewall policy: chặn egress tới IP độc hại đã biết (Standard tier)
+gcloud compute network-firewall-policies rules create 1000 \
+  --firewall-policy=prod-fw --global-firewall-policy \
+  --direction=EGRESS --action=deny --layer4-configs=all \
+  --dest-threat-intelligence=iplist-known-malicious-ips --enable-logging
+
+# Chỉ cho VM gắn secure tag app=web nhận HTTPS từ load balancer/health check
+gcloud compute network-firewall-policies rules create 2000 \
+  --firewall-policy=prod-fw --global-firewall-policy \
+  --direction=INGRESS --action=allow --layer4-configs=tcp:443 \
+  --src-ip-ranges=35.191.0.0/16,130.211.0.0/22 \
+  --target-secure-tags=organizations/123456789012/app/web</code></pre>
+<p>Dải 35.191.0.0/16 và 130.211.0.0/22 là nguồn health check (và proxy của một số load balancer) của Google — phải cho phép nếu dùng load balancer.</p>
+</div>
+</details>
+<details class="topic" data-track="Kiểm tra L7: IPS và TLS inspection">
+<summary><span class="t-title">Kiểm tra L7: IPS và TLS inspection</span></summary>
+<div class="body">
+<h3>Thành phần Cloud NGFW Enterprise</h3>
+<pre class="flow-diagram"><code class="language-text">Security profile (type threat-prevention: override hành động theo severity/threat ID)
+        │ nằm trong
+Security profile group  ──(tham chiếu bởi)──► Firewall policy rule: action apply_security_profile_group
+                                                        │ traffic khớp L3/L4 được chuyển tới
+Firewall endpoint (zonal, Google-managed, tạo ở organization/project)
+        │ association theo zone
+VPC network ──► inspect L7: chống intrusion, malware, spyware, C2; ghi threat log</code></pre>
+<ul><li>Chữ ký threat: anti-spyware, vulnerability protection, antivirus; cập nhật do Google quản lý.</li>
+<li>Endpoint là zonal → cần endpoint và association ở mỗi zone có workload cần kiểm tra.</li>
+<li>Hạn chế cần nhớ: không kiểm tra egress của serverless, không thấy traffic intranode của GKE.</li></ul>
+<h3>TLS inspection</h3>
+<ul><li>Traffic mã hóa phải được giải mã thì IPS mới thấy payload → cần <strong>TLS inspection policy</strong> tham chiếu một CA pool của <strong>Certificate Authority Service</strong>; rule firewall bật <code>--tls-inspect</code>.</li>
+<li>Client phải tin cậy CA đó (phân phối root/subordinate CA vào trust store của VM).</li>
+<li>Chỉ bật cho traffic cần thiết; cân nhắc quyền riêng tư và ứng dụng dùng certificate pinning.</li></ul>
+<h3>Cloud IDS vs Cloud NGFW Enterprise</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Cloud IDS</th><th scope="col">Cloud NGFW Enterprise IPS</th></tr></thead><tbody>
+<tr><td>Chế độ</td><td>Chỉ phát hiện, cảnh báo (out-of-band)</td><td>Phát hiện và chặn (inline)</td></tr>
+<tr><td>Cơ chế</td><td>Packet Mirroring tới IDS endpoint (regional, qua private services access)</td><td>Firewall rule chuyển traffic tới firewall endpoint</td></tr>
+<tr><td>Dùng khi</td><td>Yêu cầu giám sát/compliance (ví dụ PCI DSS 11.4) không muốn ảnh hưởng đường traffic</td><td>Cần ngăn chặn tấn công tự động</td></tr></tbody></table></div>
+<p>So với AWS: Cloud NGFW Enterprise ≈ AWS Network Firewall (Suricata IPS, TLS inspection); hierarchical policy ≈ Firewall Manager áp policy cho nhiều account; secure tag gần với security group reference.</p>
+</div>
+</details>
+<details class="topic" data-track="Secure Web Proxy và bảo mật Cloud DNS">
+<summary><span class="t-title">Secure Web Proxy và bảo mật Cloud DNS</span></summary>
+<div class="body">
+<h3>Secure Web Proxy (SWP)</h3>
+<ul><li>Proxy được quản lý cho traffic <strong>egress HTTP/HTTPS</strong> ra internet (kể cả từ AI agent); mặc định deny-all, chỉ cho phép khi có rule.</li>
+<li>Triển khai: explicit proxy (client cấu hình proxy), next hop (route đẩy traffic qua proxy, client không cần cấu hình), hoặc qua PSC service attachment để dùng chung cho nhiều VPC.</li>
+<li>Rule theo nguồn (service account, secure tag, mTLS client cert) và đích (hostname, URL, header, method); URL list; TLS inspection dùng CA Service để lọc theo URL đầy đủ của HTTPS.</li>
+<li>Mọi request được ghi vào Cloud Logging. Traffic được phép thường ra internet qua Cloud NAT.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu egress</th><th scope="col">Chọn</th></tr></thead><tbody>
+<tr><td>VM private cần ra internet, không lọc nội dung</td><td>Cloud NAT</td></tr>
+<tr><td>Chỉ cho phép một số domain theo FQDN ở L3/L4</td><td>Cloud NGFW Standard FQDN object</td></tr>
+<tr><td>Lọc theo URL/path, method, identity workload, log từng request HTTP</td><td>Secure Web Proxy</td></tr>
+<tr><td>Chặn malware/exploit trong traffic</td><td>Cloud NGFW Enterprise (IPS)</td></tr></tbody></table></div>
+<h3>Cloud DNS security</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Tác dụng</th></tr></thead><tbody>
+<tr><td>DNSSEC (public zone)</td><td>Ký bản ghi để resolver kiểm tra tính toàn vẹn — chống spoofing/cache poisoning; không mã hóa truy vấn</td></tr>
+<tr><td>Private zone</td><td>Tên nội bộ chỉ VPC được ủy quyền resolve được; không lộ cấu trúc nội bộ ra internet</td></tr>
+<tr><td>DNS server policy</td><td>Inbound forwarding (on-prem resolve tên trong VPC), alternative name server, bật DNS logging</td></tr>
+<tr><td>Response policy</td><td>Ghi đè/chặn câu trả lời cho tên cụ thể (ví dụ trả về VIP private.googleapis.com, chặn domain xấu)</td></tr>
+<tr><td>DNS Armor</td><td>Bật DNS threat detector theo project: phát hiện DNS tunneling, C2, DGA, fast flux, domain mới đăng ký, lookalike domain trong truy vấn ra internet; threat log vào Cloud Logging, chuyển tiếp SCC/SIEM</td></tr></tbody></table></div>
+<ul><li>Hạn chế ai sửa zone: IAM <code>roles/dns.admin</code> chỉ cho team network; audit log cho thay đổi bản ghi.</li>
+<li>Subdomain takeover: xóa bản ghi trỏ tới resource đã xóa (bucket, IP).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Team security muốn chặn SSH từ internet cho mọi project, team dự án không được ghi đè</td><td>Hierarchical firewall policy ở organization với rule deny</td><td>VPC firewall rule trong từng project có thể bị team dự án sửa.</td></tr>
+<tr><td>Muốn cho phép health check nhưng để team dự án quyết định phần còn lại</td><td>Hierarchical rule allow health check, rule <code>goto_next</code> cho phần còn lại</td><td>Deny-all ở organization làm gãy mọi ứng dụng.</td></tr>
+<tr><td>Dev tự gắn network tag để mở firewall rule</td><td>Dùng secure tag (IAM kiểm soát ai gắn) làm target</td><td>Network tag gán được bởi bất kỳ ai sửa VM.</td></tr>
+<tr><td>Chặn VM tải payload từ IP độc hại đã biết</td><td>Cloud NGFW Standard, rule egress với Threat Intelligence list</td><td>Không cần Enterprise cho chặn theo danh sách IP.</td></tr>
+<tr><td>Phát hiện và chặn exploit trong traffic east-west, kể cả HTTPS</td><td>Cloud NGFW Enterprise IPS + TLS inspection (CA Service)</td><td>Cloud IDS chỉ phát hiện; Cloud Armor chỉ ở load balancer.</td></tr>
+<tr><td>Yêu cầu compliance: giám sát intrusion, không được ảnh hưởng luồng traffic</td><td>Cloud IDS (Packet Mirroring)</td><td>IPS inline có thể ảnh hưởng latency/false positive.</td></tr>
+<tr><td>VM chỉ được gọi tới một số URL của SaaS, cần log từng request</td><td>Secure Web Proxy với URL list</td><td>Cloud NAT không lọc; FQDN object không lọc theo path.</td></tr>
+<tr><td>Rule mới trong network firewall policy không có hiệu lực vì VPC firewall rule cũ allow trước</td><td>Đổi enforcement order sang BEFORE_CLASSIC_FIREWALL (hoặc dọn VPC rule)</td><td>Mặc định VPC firewall rule được đánh giá trước network policy.</td></tr>
+<tr><td>Chống giả mạo bản ghi DNS của domain public</td><td>Bật DNSSEC cho public zone (và DS record ở registrar)</td><td>DNSSEC không mã hóa; chỉ xác thực.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-firewall" class="exam-tips"><h3 id="exam-tips-network-firewall">Tóm tắt</h3><div class="body">
+<ul><li>Thứ tự: hierarchical (org → folder) → regional system → (mặc định) VPC rules → global → regional network policy → implied (deny ingress, allow egress).</li>
+<li>goto_next ủy quyền xuống cấp dưới; secure tag thay network tag để có IAM.</li>
+<li>Tier: Essentials (L3/L4, address group, miễn phí) → Standard (FQDN, geolocation, threat intelligence) → Enterprise (IPS, TLS inspection qua firewall endpoint).</li>
+<li>Cloud IDS = phát hiện qua Packet Mirroring; NGFW Enterprise = chặn inline.</li>
+<li>Egress: Cloud NAT (ra ngoài) vs SWP (lọc URL/identity) vs FQDN object.</li>
+<li>DNS: DNSSEC, private zone, response policy, DNS Armor, DNS logging.</li></ul>
+</div></aside>

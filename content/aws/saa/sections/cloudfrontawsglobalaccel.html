@@ -1,0 +1,200 @@
+<details class="topic" data-track="Amazon CloudFront: CDN &amp; origins">
+<summary><span class="t-title">Amazon CloudFront: CDN &amp; origins</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon CloudFront là CDN (Content Delivery Network), giúp phân phối nội dung thông qua Edge Location gần người dùng để giảm Latency và tải lên Origin.</p>
+<pre class="flow-diagram"><code class="language-text">User → CloudFront Edge Location
+        ├── Cache Hit  → Trả nội dung
+        └── Cache Miss → Origin → Cache → Trả nội dung</code></pre>
+<p>CloudFront hỗ trợ cả nội dung tĩnh và nội dung động qua HTTP/HTTPS.</p>
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Distribution</td><td>Cấu hình phân phối nội dung CloudFront.</td></tr>
+<tr><td>Edge Location</td><td>Điểm phục vụ và Cache nội dung gần người dùng.</td></tr>
+<tr><td>Origin</td><td>Nguồn cung cấp nội dung gốc.</td></tr>
+<tr><td>Cache Behavior</td><td>Quy định Origin và cách xử lý Request theo URL Path.</td></tr></tbody></table></div>
+<h3>CloudFront Origins</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>S3 Origin</td><td>Lấy nội dung từ S3 Bucket.</td></tr>
+<tr><td>Custom Origin</td><td>Kết nối Public ALB, EC2 hoặc HTTP Server On-premises.</td></tr>
+<tr><td>VPC Origin</td><td>Kết nối đến Private ALB, NLB hoặc EC2 được hỗ trợ.</td></tr>
+<tr><td>Origin Group</td><td>Kết hợp Primary và Secondary Origin để Failover.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">CloudFront
+├── /images/* → S3
+├── /api/*    → ALB
+└── Default   → Web Server</code></pre>
+<p>CloudFront xét Cache Behavior theo thứ tự cấu hình và sử dụng Behavior khớp đầu tiên.</p>
+<p>Origin Group: Chỉ hỗ trợ Failover cho GET, HEAD và OPTIONS phù hợp cấu hình, không hỗ trợ POST.</p>
+<h3>CloudFront Security</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>OAC (Origin Access Control)</td><td>Cho phép CloudFront truy cập Private S3 Bucket.</td></tr>
+<tr><td>ACM</td><td>Cung cấp chứng chỉ SSL/TLS.</td></tr>
+<tr><td>AWS WAF</td><td>Lọc và chặn HTTP Request độc hại.</td></tr>
+<tr><td>AWS Shield</td><td>Bảo vệ trước DDoS.</td></tr>
+<tr><td>Signed URL / Cookie</td><td>Kiểm soát người dùng truy cập nội dung Private.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">HTTPS</span>
+<span class="arrow">→</span>
+<span class="node">CloudFront</span>
+<span class="arrow">→</span>
+<span class="node">OAC</span>
+<span class="arrow">→</span>
+<span class="node">Private S3</span></div>
+<p>OAC sử dụng S3 REST Endpoint, không sử dụng S3 Website Endpoint.</p>
+<h3>Custom Domain &amp; HTTPS</h3>
+<div class="flow"><div class="node">ACM Certificate (us-east-1)</div>
+<div class="arrow">↓</div>
+<div class="node">CloudFront Alternate Domain Name</div>
+<div class="arrow">↓</div>
+<div class="node">Route 53 A/AAAA Alias → CloudFront</div></div>
+<p>Chứng chỉ ACM cho kết nối Viewer → CloudFront phải được tạo tại us-east-1.</p>
+<h3>Video Streaming</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Kiến trúc</th></tr></thead><tbody><tr><td>Video On-Demand (VOD)</td><td>S3 → CloudFront → User</td></tr>
+<tr><td>Live Streaming</td><td>MediaLive → MediaPackage → CloudFront → User</td></tr></tbody></table></div>
+<p>CloudFront phân phối và Cache Video Segment, không trực tiếp Encode Video.</p>
+</div>
+</details>
+<details class="topic" data-track="CloudFront caching, delivery controls &amp; geo restriction">
+<summary><span class="t-title">CloudFront caching, delivery controls &amp; geo restriction</span></summary>
+<div class="body">
+<h3>Cache Key &amp; Cache Policy</h3>
+<p>Cache Key xác định các Request nào có thể sử dụng chung một bản Cache.</p>
+<p>Cache Key có thể bao gồm URL Path, Query String, Header và Cookie.</p>
+<pre class="flow-diagram"><code class="language-text">/products?lang=vi → Cache A
+/products?lang=en → Cache B</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Cache Policy</td><td>Xác định Cache Key và TTL.</td></tr>
+<tr><td>Origin Request Policy</td><td>Chuyển thêm Header, Cookie, Query String đến Origin mà không cần đưa vào Cache Key.</td></tr></tbody></table></div>
+<p>Cache Key quá chi tiết làm giảm Cache Hit Ratio; thiếu thông tin cần thiết có thể trả sai nội dung.</p>
+<h3>TTL, Versioning &amp; Invalidation</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>TTL</td><td>Quy định thời gian giữ nội dung trong Cache.</td></tr>
+<tr><td>File Versioning</td><td>Đổi tên File khi cập nhật, ví dụ app.v2.js.</td></tr>
+<tr><td>Invalidation</td><td>Loại bỏ nội dung khỏi Cache trước khi TTL hết hạn.</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Origin cập nhật file</div>
+<div class="arrow">↓</div>
+<div class="node">CloudFront vẫn có thể giữ bản cũ</div>
+<div class="arrow">↓</div>
+<div class="node">TTL hết hạn / Invalidation</div>
+<div class="arrow">↓</div>
+<div class="node">CloudFront lấy bản mới từ Origin</div></div>
+<h3>Signed URL vs Signed Cookie</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Signed URL</th><th scope="col">Signed Cookie</th></tr></thead><tbody><tr><td>Phạm vi</td><td>Một File cụ thể</td><td>Nhiều File</td></tr>
+<tr><td>Dùng khi</td><td>Download tài liệu trả phí</td><td>Video Streaming, nhiều Video Segment</td></tr></tbody></table></div>
+<p>Cả hai kiểm soát quyền truy cập nội dung Private qua CloudFront. S3 Pre-signed URL cấp quyền truy cập trực tiếp đến S3.</p>
+<h3>Geo Restriction vs Price Class</h3>
+<ul><li>Geo Restriction: Cho phép hoặc chặn truy cập theo quốc gia.</li>
+<li>Price Class: Giới hạn nhóm Edge Location để tối ưu chi phí.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Price Class</th><th scope="col">Phạm vi</th></tr></thead><tbody><tr><td>100</td><td>Chủ yếu Bắc Mỹ, châu Âu và Israel.</td></tr>
+<tr><td>200</td><td>Class 100 + nhiều khu vực châu Á, châu Phi, Trung Đông, bao gồm Việt Nam.</td></tr>
+<tr><td>All</td><td>Toàn bộ mạng lưới Edge Location.</td></tr></tbody></table></div>
+<p>Price Class không chặn người dùng từ các quốc gia nằm ngoài phạm vi Edge Location đã chọn.</p>
+<h3>Viewer Protocol Policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>HTTP and HTTPS</td><td>Cho phép cả HTTP và HTTPS.</td></tr>
+<tr><td>Redirect HTTP to HTTPS</td><td>Chuyển Request HTTP phù hợp sang HTTPS.</td></tr>
+<tr><td>HTTPS Only</td><td>Chỉ cho HTTPS, HTTP bị từ chối.</td></tr></tbody></table></div>
+<div class="flow flow-h"><span class="node">Đây là cấu hình cho Viewer</span>
+<span class="arrow">→</span>
+<span class="node">CloudFront. Kết nối CloudFront</span>
+<span class="arrow">→</span>
+<span class="node">Origin có Protocol Policy riêng.</span></div>
+<h3>Automatic Compression</h3>
+<p>CloudFront tự động nén nội dung đủ điều kiện bằng Gzip hoặc Brotli, giúp giảm dung lượng truyền tải.</p>
+<h3>CloudFront Functions vs Lambda@Edge</h3>
+<div class="flow"><div class="node">User</div>
+<div class="arrow">↓ Viewer Request</div>
+<div class="node">CloudFront Cache</div>
+<div class="arrow">↓ Origin Request (Cache Miss)</div>
+<div class="node">Origin</div>
+<div class="arrow">↓ Origin Response</div>
+<div class="node">CloudFront</div>
+<div class="arrow">↓ Viewer Response</div>
+<div class="node">User</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Event</th><th scope="col">CloudFront Functions</th><th scope="col">Lambda@Edge</th></tr></thead><tbody><tr><td>Viewer Request</td><td>Có</td><td>Có</td></tr>
+<tr><td>Viewer Response</td><td>Có</td><td>Có</td></tr>
+<tr><td>Origin Request</td><td>Không</td><td>Có</td></tr>
+<tr><td>Origin Response</td><td>Không</td><td>Có</td></tr></tbody></table></div>
+<p>Origin Events chỉ chạy khi CloudFront cần gọi Origin. Viewer Events có thể chạy cả khi Cache Hit.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Global Accelerator">
+<summary><span class="t-title">AWS Global Accelerator</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Global Accelerator giúp tăng tốc kết nối TCP/UDP toàn cầu bằng Static Anycast IP và AWS Backbone Network, không Cache nội dung.</p>
+<pre class="flow-diagram"><code class="language-text">Client
+  ↓ Static Anycast IP
+AWS Edge Location
+  ↓ AWS Backbone Network
+Regional Endpoint
+  ├── Singapore
+  └── Tokyo</code></pre>
+<h3>Các thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Static Anycast IP</td><td>Cung cấp IP cố định toàn cầu, thông thường gồm 2 IPv4.</td></tr>
+<tr><td>Listener</td><td>Nhận kết nối theo TCP/UDP và Port.</td></tr>
+<tr><td>Endpoint Group</td><td>Nhóm các Endpoint trong cùng Region.</td></tr>
+<tr><td>Endpoint</td><td>ALB, NLB, EC2 hoặc Elastic IP.</td></tr>
+<tr><td>Health Check</td><td>Xác định Endpoint khỏe mạnh để nhận Traffic.</td></tr></tbody></table></div>
+<h3>Traffic Distribution</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Traffic Dial</td><td>Điều chỉnh tỷ lệ Traffic vào một Region.</td></tr>
+<tr><td>Endpoint Weight</td><td>Điều chỉnh tỷ lệ Traffic giữa các Endpoint trong cùng Endpoint Group.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Global Accelerator
+├── Singapore (Endpoint Group)
+│   ├── ALB A
+│   └── ALB B
+└── Tokyo (Endpoint Group)
+    └── NLB C</code></pre>
+<p>Khi Endpoint gặp sự cố, Global Accelerator chuyển Traffic đến Endpoint khỏe mạnh mà không cần chờ DNS Cache hết hạn để nhận IP mới.</p>
+<h3>Trường hợp sử dụng</h3>
+<ul><li>Game Online sử dụng UDP, VoIP.</li>
+<li>Ứng dụng TCP/UDP triển khai nhiều Region.</li>
+<li>API cần Static IP để cấu hình Firewall Allowlist.</li>
+<li>Ứng dụng cần Network Failover nhanh.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="CloudFront vs Global Accelerator vs S3 CRR">
+<summary><span class="t-title">CloudFront vs Global Accelerator vs S3 CRR</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">CloudFront</th><th scope="col">Global Accelerator</th><th scope="col">S3 CRR</th></tr></thead><tbody><tr><td>Bản chất</td><td>CDN</td><td>Network Acceleration</td><td>Data Replication</td></tr>
+<tr><td>Giao thức</td><td>HTTP/HTTPS</td><td>TCP/UDP</td><td>S3 Replication</td></tr>
+<tr><td>Cache</td><td>Có</td><td>Không</td><td>Không</td></tr>
+<tr><td>Static Anycast IP</td><td>Không mặc định</td><td>Có</td><td>Không</td></tr>
+<tr><td>Sao chép dữ liệu bền vững</td><td>Không</td><td>Không</td><td>Có</td></tr>
+<tr><td>Mục đích</td><td>Phân phối nội dung nhanh</td><td>Tối ưu kết nối mạng</td><td>Cross-Region DR</td></tr>
+<tr><td>Dùng khi</td><td>Website, ảnh, video, API</td><td>Gaming, VoIP, Global App</td><td>Backup, Compliance</td></tr></tbody></table></div>
+<h3>Cách hoạt động</h3>
+<p>CloudFront:</p>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">Edge Cache</span>
+<span class="arrow">→</span>
+<span class="node">Origin</span></div>
+<p>Global Accelerator:</p>
+<div class="flow flow-h"><span class="node">User</span>
+<span class="arrow">→</span>
+<span class="node">Edge</span>
+<span class="arrow">→</span>
+<span class="node">AWS Backbone</span>
+<span class="arrow">→</span>
+<span class="node">Healthy Endpoint</span></div>
+<p>S3 CRR:</p>
+<div class="flow flow-h"><span class="node">S3 Singapore</span>
+<span class="arrow">→</span>
+<span class="node">Async Replication</span>
+<span class="arrow">→</span>
+<span class="node">S3 Tokyo</span></div>
+<p>CloudFront Cache có thể hết hạn hoặc bị loại bỏ, không thay thế Backup. S3 CRR tạo bản sao dữ liệu thực sự nhưng không tự định tuyến người dùng sang Bucket dự phòng.</p>
+<p>Có thể kết hợp CloudFront để phân phối nội dung và CRR để bảo vệ dữ liệu ở nhiều Region.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloudfrontawsglobalaccel" class="exam-tips"><h3 id="exam-tips-cloudfrontawsglobalaccel">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chủ đề</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>CloudFront</td><td>CDN, phân phối và Cache nội dung tại Edge.</td></tr>
+<tr><td>OAC</td><td>Cho phép CloudFront truy cập Private S3.</td></tr>
+<tr><td>Cache Key</td><td>Xác định Request nào dùng chung Cache.</td></tr>
+<tr><td>TTL</td><td>Thời gian lưu Cache.</td></tr>
+<tr><td>Invalidation</td><td>Loại bỏ Cache trước khi hết TTL.</td></tr>
+<tr><td>Signed URL/Cookie</td><td>Kiểm soát truy cập nội dung Private.</td></tr>
+<tr><td>Geo Restriction</td><td>Giới hạn truy cập theo quốc gia.</td></tr>
+<tr><td>Price Class</td><td>Cân bằng chi phí và phạm vi Edge Location.</td></tr>
+<tr><td>CloudFront Functions</td><td>Xử lý Viewer Events tại Edge.</td></tr>
+<tr><td>Lambda@Edge</td><td>Xử lý Viewer và Origin Events.</td></tr>
+<tr><td>Global Accelerator</td><td>Static Anycast IP, tăng tốc TCP/UDP, không Cache.</td></tr>
+<tr><td>S3 CRR</td><td>Sao chép Object sang Region khác.</td></tr></tbody></table></div>
+</div></aside>

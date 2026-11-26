@@ -1,0 +1,171 @@
+<details class="topic" data-track="VPC Flow Logs: tạo, đọc &amp; phân tích">
+<summary><span class="t-title">VPC Flow Logs: tạo, đọc &amp; phân tích</span></summary>
+<div class="body">
+<h3>Cấu hình</h3>
+<ul>
+<li>Phạm vi: VPC, subnet, ENI (kể cả ENI của ELB, NAT GW, endpoint), Transit Gateway / TGW attachment.</li>
+<li>Đích: CloudWatch Logs, S3 (text hoặc Parquet, phân vùng kiểu Hive), Kinesis Data Firehose (cùng/khác account).</li>
+<li>Aggregation interval tối đa 10 phút (mặc định) hoặc 1 phút; ENI gắn Nitro instance luôn ≤ 1 phút. Giao log: ~5 phút (CW Logs), ~10 phút (S3), best effort.</li>
+<li>Không sửa được sau khi tạo (format, IAM role, field) → xóa và tạo lại. Không bật cho VPC peer thuộc account khác.</li>
+<li>Bộ lọc: ACCEPT, REJECT hoặc ALL.</li>
+</ul>
+<h3>Default format (version 2)</h3>
+<pre class="flow-diagram"><code class="language-text">version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status
+2 123456789012 eni-0a1b 203.0.113.12 10.0.1.5 49152 22 6 10 840 1700000000 1700000060 REJECT OK</code></pre>
+<h3>Trường mở rộng hay dùng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Trường (version)</th><th scope="col">Dùng để</th></tr></thead><tbody>
+<tr><td>vpc-id, subnet-id, instance-id (3)</td><td>Gắn ngữ cảnh tài nguyên.</td></tr>
+<tr><td>tcp-flags (3)</td><td>FIN=1, SYN=2, RST=4, SYN-ACK=18; giá trị OR trong interval (ví dụ 19 = SYN-ACK+FIN). Chỉ thấy SYN mà không SYN-ACK → đích không trả lời/bị chặn chiều về.</td></tr>
+<tr><td>type (3)</td><td>IPv4 / IPv6 / EFA.</td></tr>
+<tr><td>pkt-srcaddr, pkt-dstaddr (3)</td><td>IP gốc ở mức gói khi đi qua lớp trung gian (NAT GW, pod EKS dùng IP khác ENI node).</td></tr>
+<tr><td>region, az-id, sublocation-type/id (4)</td><td>Phân tích traffic cross-AZ, Local Zone/Outposts/Wavelength.</td></tr>
+<tr><td>pkt-src-aws-service, pkt-dst-aws-service (5)</td><td>Nhận diện traffic tới S3, DynamoDB, CloudFront, Route 53…</td></tr>
+<tr><td>flow-direction (5)</td><td>ingress / egress so với ENI.</td></tr>
+<tr><td>traffic-path (5)</td><td>Đường ra: 1 cùng VPC, 2 IGW/gateway endpoint, 3 VGW, 4 peering intra-Region, 5 peering inter-Region, 6 Local/Wavelength Zone, 7 gateway endpoint, 8 IGW…</td></tr>
+<tr><td>ecs-* (7), reject-reason (8), encryption-status (10), interface-type/next-hop-* (11), eks-* (12)</td><td>Metadata container, lý do reject (BPA, encryption controls), trạng thái mã hóa, next hop.</td></tr>
+</tbody></table></div>
+<h3>Đọc ACCEPT/REJECT để tìm SG hay NACL</h3>
+<div class="flow"><div class="node">Inbound ACCEPT nhưng outbound (phản hồi) REJECT</div>
+<div class="arrow">↓</div>
+<div class="node">NACL chặn chiều về (thường thiếu ephemeral port 1024–65535) — SG stateful không gây ra mẫu này</div>
+<div class="arrow">↓</div>
+<div class="node">Inbound REJECT ngay từ đầu → SG hoặc NACL inbound</div></div>
+<h3>Không được ghi log</h3>
+<ul>
+<li>Traffic tới Amazon DNS server (dùng DNS riêng thì có log), Windows license activation, 169.254.169.254 (IMDS), 169.254.169.123 (Time Sync), DHCP, ARP, IP reserved của VPC router.</li>
+<li>Traffic gốc bị mirror (chỉ thấy traffic tới target), traffic giữa endpoint ENI và NLB ENI.</li>
+</ul>
+<h3>Phân tích</h3>
+<ul>
+<li>CloudWatch Logs Insights cho truy vấn nhanh; Contributor Insights tìm top talker; metric filter + alarm cho số REJECT.</li>
+<li>S3 + Athena (Parquet, partition) cho khối lượng lớn, chi phí thấp; Firehose → OpenSearch/ SIEM.</li>
+<li>GuardDuty dùng flow logs/DNS logs nội bộ để phát hiện mối đe dọa — không cần bật flow logs riêng.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Reachability Analyzer &amp; Network Access Analyzer">
+<summary><span class="t-title">Reachability Analyzer &amp; Network Access Analyzer</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Reachability Analyzer</th><th scope="col">Network Access Analyzer</th></tr></thead><tbody>
+<tr><td>Câu hỏi</td><td>“A có tới được B không? Nếu không, vì thành phần nào?”</td><td>“Có đường nào vi phạm ý định (ví dụ Internet → DB)?”</td></tr>
+<tr><td>Đầu vào</td><td>Source/destination cụ thể (instance, ENI, IGW, TGW attachment, endpoint, peering…), protocol/port</td><td>Network Access Scope (điều kiện match/exclude); có scope AWS dựng sẵn</td></tr>
+<tr><td>Cách làm</td><td>Phân tích cấu hình tĩnh (route, SG, NACL, ELB…) — không gửi gói</td><td>Phân tích cấu hình tĩnh trên toàn bộ tài nguyên</td></tr>
+<tr><td>Kết quả</td><td>Reachable + hop-by-hop path, hoặc explanation code thành phần chặn</td><td>Danh sách findings (đường truy cập thỏa scope)</td></tr>
+<tr><td>Use case</td><td>Troubleshoot, xác minh sau thay đổi</td><td>Audit compliance, phân đoạn mạng</td></tr>
+</tbody></table></div>
+<ul>
+<li>Reachability Analyzer hỗ trợ đường đi qua nhiều account trong Organization (cần bật trusted access/delegated admin).</li>
+<li>Không phát hiện lỗi ở OS, ứng dụng, hiệu năng hoặc phía on-prem — chỉ cấu hình AWS.</li>
+<li><strong>Xác minh ý định tự động</strong>: EventBridge bắt sự kiện thay đổi (CloudTrail: CreateRoute, ModifySecurityGroupRules…) → Lambda chạy lại các path đã lưu → alarm/SNS nếu không còn reachable.</li>
+<li>Transit Gateway Network Manager Route Analyzer: phân tích đường đi giữa 2 attachment TGW (kể cả qua peering) dựa trên route table — chỉ route, không xét SG/NACL.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Traffic Mirroring &amp; phân tích gói">
+<summary><span class="t-title">Traffic Mirroring &amp; phân tích gói</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Source ENI (EC2 Nitro) ──filter──► mirror session (priority, VNI, packet length)
+        │  VXLAN UDP 4789
+        ▼
+Target: ENI của appliance | NLB (UDP listener 4789) | GWLB endpoint
+        (cùng VPC, VPC peer cùng Region, qua TGW, hoặc GWLBe sang VPC khác)</code></pre>
+<ul>
+<li>Filter: rule inbound/outbound theo protocol, CIDR, port, action accept/reject, rule number.</li>
+<li>Session: một ENI có thể có nhiều session, priority quyết định session nào áp dụng khi trùng; <em>packet length</em> để cắt gói (chỉ lấy header, giảm băng thông).</li>
+<li>Mirror traffic tính vào băng thông ENI nguồn; có thể bị drop ưu tiên thấp hơn traffic production.</li>
+<li>Dùng cho: IDS/IPS ngoài băng (out-of-band), forensic, phân tích nội dung gói (retransmission, MSS, window, packet shaping) — điều flow logs không làm được.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Công cụ</th></tr></thead><tbody>
+<tr><td>Metadata 5-tuple, ACCEPT/REJECT, khối lượng</td><td>VPC Flow Logs</td></tr>
+<tr><td>Payload, header TCP chi tiết, IDS</td><td>Traffic Mirroring</td></tr>
+<tr><td>Kiểm tra cấu hình có cho phép không</td><td>Reachability Analyzer</td></tr>
+<tr><td>Đo mất gói/latency thực tế</td><td>Network Synthetic Monitor / Network Flow Monitor</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="CloudWatch metrics &amp; CloudWatch Network Monitoring">
+<summary><span class="t-title">CloudWatch metrics &amp; CloudWatch Network Monitoring</span></summary>
+<div class="body">
+<h3>Metric theo dịch vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Metric quan trọng</th></tr></thead><tbody>
+<tr><td>Direct Connect</td><td>ConnectionState, ConnectionBpsEgress/Ingress, ConnectionPpsEgress/Ingress, ConnectionErrorCount, ConnectionLightLevelTx/Rx (quang), ConnectionEncryptionState (MACsec), VirtualInterfaceBps/Pps</td></tr>
+<tr><td>Site-to-Site VPN</td><td>TunnelState, TunnelDataIn, TunnelDataOut</td></tr>
+<tr><td>Transit Gateway</td><td>BytesIn/Out, PacketsIn/Out, PacketDropCountBlackhole, PacketDropCountNoRoute</td></tr>
+<tr><td>NAT Gateway</td><td>ErrorPortAllocation, PacketsDropCount, ActiveConnectionCount, ConnectionAttemptCount/EstablishedCount</td></tr>
+<tr><td>NLB</td><td>ActiveFlowCount, NewFlowCount, TCP_Client/Target/ELB_Reset_Count, UnHealthyHostCount, PortAllocationErrorCount</td></tr>
+<tr><td>EC2 (ENA, qua ethtool/CloudWatch agent)</td><td>bw_in/out_allowance_exceeded, pps_allowance_exceeded, conntrack_allowance_exceeded, linklocal_allowance_exceeded</td></tr>
+</tbody></table></div>
+<ul>
+<li>Baseline: dùng CloudWatch dashboard + anomaly detection trên các metric trên; alarm → SNS/EventBridge.</li>
+<li>Access log: ALB/NLB(TLS)/CloudFront → S3 (CloudFront real-time log qua Kinesis Data Streams); Resolver query log; Network Firewall log.</li>
+</ul>
+<h3>CloudWatch Network Monitoring</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Đo gì</th><th scope="col">Cách hoạt động</th></tr></thead><tbody>
+<tr><td>Network Synthetic Monitor</td><td>Packet loss, RTT từ subnet AWS tới IP on-prem (qua DX/VPN)</td><td>Probe ICMP/TCP do AWS quản lý, không cài agent; Network Health Indicator (0/100) cho biết suy giảm có nằm trong mạng AWS không</td></tr>
+<tr><td>Network Flow Monitor</td><td>Retransmission, timeout, RTT, dữ liệu giữa workload trong AWS</td><td>Agent trên EC2/EKS node, passive TCP stats</td></tr>
+<tr><td>Internet Monitor</td><td>Availability/performance giữa người dùng Internet và ứng dụng (theo vị trí, ASN)</td><td>Agentless, dữ liệu từ mạng AWS</td></tr>
+</tbody></table></div>
+<h3>AWS Network Manager</h3>
+<ul>
+<li>Global network: đăng ký TGW, Cloud WAN, site/device/link on-prem (kể cả SD-WAN partner) để xem topology toàn cầu.</li>
+<li>Event (thay đổi topology, route, trạng thái VPN/DX) gửi tới EventBridge ở home Region của Network Manager (us-west-2) để tự động hóa.</li>
+<li>Route Analyzer cho TGW; dashboard Cloud WAN (routing information base).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="MTU, PMTUD &amp; tối ưu throughput">
+<summary><span class="t-title">MTU, PMTUD &amp; tối ưu throughput</span></summary>
+<div class="body">
+<h3>MTU theo đường đi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đường đi</th><th scope="col">MTU tối đa</th></tr></thead><tbody>
+<tr><td>Trong VPC, VPC peering cùng Region</td><td>9001</td></tr>
+<tr><td>Peering inter-Region</td><td>8500</td></tr>
+<tr><td>Transit Gateway (VPC, DX, Connect, peering)</td><td>8500</td></tr>
+<tr><td>Private VIF / transit VIF</td><td>9001 / 8500 (mặc định 1500 nếu không bật jumbo)</td></tr>
+<tr><td>Interface endpoint, NAT Gateway</td><td>8500</td></tr>
+<tr><td>Internet Gateway, Site-to-Site VPN</td><td>1500 (VPN: 1446 / MSS 1406 bên trong tunnel)</td></tr>
+</tbody></table></div>
+<ul>
+<li>PMTUD cần ICMP type 3 code 4 (IPv4) / ICMPv6 Packet Too Big được phép tới host (SG inbound, NACL hai chiều).</li>
+<li>Không hỗ trợ PMTUD: VPN, interface endpoint, TGW với traffic vào từ VPN/DX/peering → dựa vào MSS clamping (TCP) hoặc đặt MTU thấp; UDP lớn sẽ bị drop.</li>
+<li>Hai VIF quảng bá cùng route với MTU khác nhau (hoặc có VPN cùng route) → dùng 1500.</li>
+<li>Instance có thể cấu hình MTU theo route (ví dụ 9001 trong VPC, 1500 ra Internet).</li>
+</ul>
+<h3>Throughput</h3>
+<ul>
+<li>Một flow (5-tuple): tối đa 5 Gbps khi hai instance không cùng cluster placement group; <strong>ENA Express</strong> (SRD) nâng lên 25 Gbps trong cùng Region (instance hỗ trợ, cả hai đầu bật, không qua middlebox).</li>
+<li>Nhiều flow song song để đạt băng thông instance tối đa; cluster placement group cho latency thấp nhất.</li>
+<li><strong>ENA</strong>: enhanced networking SR-IOV cho mọi instance hiện đại. <strong>EFA</strong>: OS-bypass cho HPC/ML (MPI, NCCL), traffic OS-bypass chỉ trong cùng subnet.</li>
+<li>Phân biệt ENI (card mạng ảo), ENA (driver/enhanced networking), EFA (ENA + OS-bypass).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Flow log: inbound port 443 ACCEPT, phản hồi ra REJECT</td><td>Sửa NACL outbound cho ephemeral port</td><td>SG stateful tự cho chiều về. Bẫy: sửa SG outbound.</td></tr>
+<tr><td>Xác định IP thật của instance phía sau NAT GW trong flow log của NAT</td><td>Custom format có <code>pkt-srcaddr</code>/<code>pkt-dstaddr</code></td><td>srcaddr/dstaddr là IP ENI của NAT.</td></tr>
+<tr><td>Cần thêm trường <code>tcp-flags</code> vào flow log hiện có</td><td>Xóa flow log và tạo lại với custom format</td><td>Không sửa được flow log.</td></tr>
+<tr><td>Kiểm tra tự động sau mỗi thay đổi SG rằng web vẫn tới được DB</td><td>EventBridge + Lambda chạy Reachability Analyzer path</td><td>Không gửi gói thật, chỉ phân tích cấu hình.</td></tr>
+<tr><td>Audit: không subnet DB nào có đường từ Internet</td><td>Network Access Analyzer scope</td><td>Reachability Analyzer cần cặp source/dest cụ thể.</td></tr>
+<tr><td>IDS cần phân tích payload của traffic production</td><td>Traffic Mirroring → NLB/GWLB endpoint → appliance</td><td>Flow logs không có payload.</td></tr>
+<tr><td>Đo packet loss/latency DX tới DC và xác định lỗi trong AWS hay không</td><td>Network Synthetic Monitor (NHI)</td><td>Không cần agent. Internet Monitor chỉ cho đường Internet tới người dùng.</td></tr>
+<tr><td>SSH vào được nhưng truyền file lớn qua VPN treo</td><td>MTU/MSS: clamp MSS 1406 hoặc giảm MTU; cho phép ICMP</td><td>VPN không jumbo, không PMTUD; handshake gói nhỏ nên vẫn OK.</td></tr>
+<tr><td>Một flow giữa 2 instance chỉ đạt ~5 Gbps dù instance 100 Gbps</td><td>Nhiều flow song song hoặc ENA Express (tới 25 Gbps/flow)</td><td>Giới hạn per-flow, không phải lỗi instance.</td></tr>
+<tr><td>Drop gói khi tải cao, ethtool <code>pps_allowance_exceeded</code> tăng</td><td>Instance lớn hơn/tối ưu (vượt PPS allowance)</td><td>Không phải giới hạn SG/NACL.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-monitoring" class="exam-tips"><h3 id="exam-tips-monitoring">Tóm tắt</h3><div class="body">
+<ul>
+<li>Flow logs: VPC/subnet/ENI/TGW → CW Logs, S3, Firehose; 1 hoặc 10 phút; không sửa được.</li>
+<li>Default v2: version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status.</li>
+<li>pkt-srcaddr/pkt-dstaddr cho NAT/EKS; tcp-flags SYN=2, SYN-ACK=18, FIN=1, RST=4; traffic-path, flow-direction.</li>
+<li>Không log: Amazon DNS, IMDS, Time Sync, DHCP, ARP, license activation.</li>
+<li>Reachability Analyzer = cặp đường cụ thể; Network Access Analyzer = audit theo scope; Route Analyzer = route TGW.</li>
+<li>Traffic Mirroring: Nitro ENI → ENI/NLB/GWLBe, VXLAN 4789, filter + session priority + truncation.</li>
+<li>Synthetic Monitor (hybrid, NHI) / Flow Monitor (agent, trong AWS) / Internet Monitor (người dùng Internet).</li>
+<li>MTU: VPC 9001, TGW 8500, IGW/VPN 1500; PMTUD cần ICMP 3/4.</li>
+</ul>
+</div></aside>

@@ -1,0 +1,33 @@
+{
+  "code": "PCNE",
+  "name": "Professional Cloud Network Engineer",
+  "level": "Professional",
+  "heading": "Sổ tay Google Cloud Professional Cloud Network Engineer",
+  "guide": "https://services.google.com/fh/files/misc/professional_cloud_network_engineer_exam_guide_english.pdf",
+  "domains": [
+    { "id": "design", "label": "Designing and planning a VPC network", "weight": 21 },
+    { "id": "vpc", "label": "Implementing a VPC network", "weight": 20 },
+    { "id": "services", "label": "Configuring managed network services", "weight": 16 },
+    { "id": "hybrid", "label": "Hybrid and multicloud interconnectivity", "weight": 16 },
+    { "id": "operations", "label": "Managing, monitoring and troubleshooting", "weight": 14 },
+    { "id": "security", "label": "Cloud network security", "weight": 13 }
+  ],
+  "sections": [
+    { "hash": "vpc-design", "name": "Thiết kế VPC & quy hoạch IP", "domain": "design", "desc": "Global VPC, subnet, IPv6, PUPI/BYOIP, internal ranges, MTU, Network Tiers, quota, IAM" },
+    { "hash": "hybrid-design", "name": "Thiết kế hybrid & multicloud", "domain": "design", "desc": "Chọn Interconnect/VPN/CCI, Direct Peering/VPP, DR đa region, MTU, mã hóa, API riêng tư" },
+    { "hash": "gke-networking", "name": "Mạng GKE", "domain": "design", "desc": "VPC-native, Pod/Service range, control plane endpoint, Dataplane V2, IP masq, DNS GKE" },
+    { "hash": "shared-vpc-peering", "name": "Shared VPC & VPC Network Peering", "domain": "vpc", "desc": "Host/service project, IAM networkUser, route exchange, PUPI, giới hạn transitive" },
+    { "hash": "vpc-routing", "name": "Định tuyến VPC", "domain": "vpc", "desc": "Route types, thứ tự chọn route, tag, ILB next hop, policy-based routes, routing mode" },
+    { "hash": "ncc", "name": "Network Connectivity Center", "domain": "vpc", "desc": "Hub, VPC/hybrid/producer spoke, mesh/star, filter, PSC propagation, Router appliance" },
+    { "hash": "private-access", "name": "Truy cập riêng tư Google APIs & managed services", "domain": "vpc", "desc": "Private Google Access, PSC, private services access, Serverless VPC Access, VPC-SC" },
+    { "hash": "load-balancing", "name": "Cloud Load Balancing", "domain": "services", "desc": "Application/proxy/passthrough LB, backend service, NEG, health check, traffic mgmt, GKE" },
+    { "hash": "cloud-cdn", "name": "Cloud CDN & Media CDN", "domain": "services", "desc": "Origin, cache mode, cache key, TTL, signed URL, invalidation, internet NEG, Media CDN" },
+    { "hash": "cloud-dns", "name": "Cloud DNS", "domain": "services", "desc": "Public/private zone, forwarding, peering, server/response policy, routing policy, DNSSEC" },
+    { "hash": "interconnect", "name": "Cloud Interconnect", "domain": "hybrid", "desc": "Dedicated/Partner/Cross-Cloud, VLAN attachment, SLA 99,9/99,99%, MACsec, HA VPN over IC" },
+    { "hash": "vpn-cloud-router", "name": "Cloud VPN & Cloud Router (BGP)", "domain": "hybrid", "desc": "HA VPN topology, Classic VPN, MTU, ASN, MED, custom routes, BFD, best path selection" },
+    { "hash": "monitoring-troubleshooting", "name": "Giám sát & xử lý sự cố mạng", "domain": "operations", "desc": "Logging/metrics, VPC Flow Logs, Connectivity Tests, Network Analyzer, Firewall Insights" },
+    { "hash": "firewall-ngfw", "name": "Cloud NGFW & firewall policies", "domain": "security", "desc": "VPC firewall rules, hierarchical/global/regional policy, secure tags, tiers, IPS, logging" },
+    { "hash": "cloud-armor", "name": "Google Cloud Armor", "domain": "security", "desc": "Backend/edge/network edge policy, WAF CRS, rate limiting, bot, Adaptive Protection" },
+    { "hash": "egress-nva", "name": "Cloud NAT, Secure Web Proxy & NVA", "domain": "security", "desc": "Cloud NAT port/IP, Secure Web Proxy, multi-NIC NVA, NSI, Packet Mirroring" }
+  ]
+}

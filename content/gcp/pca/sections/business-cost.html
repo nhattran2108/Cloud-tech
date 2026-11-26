@@ -1,0 +1,83 @@
+<details class="topic" data-track="Stakeholder, change management &amp; kỹ năng đội ngũ">
+<summary><span class="t-title">Stakeholder, change management &amp; kỹ năng đội ngũ</span></summary>
+<div class="body">
+<h3>Quản lý stakeholder</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Stakeholder</th><th scope="col">Quan tâm</th><th scope="col">Cách thuyết phục</th></tr></thead><tbody><tr><td>CEO / lãnh đạo nghiệp vụ</td><td>Doanh thu, tốc độ ra thị trường, rủi ro</td><td>KPI nghiệp vụ, ROI, câu chuyện khách hàng</td></tr>
+<tr><td>CFO / tài chính</td><td>TCO, dòng tiền, khả năng dự đoán chi phí</td><td>CapEx → OpEx, CUD để ổn định chi phí, showback/chargeback</td></tr>
+<tr><td>CISO / pháp chế</td><td>Bảo mật, tuân thủ, residency</td><td>Mô hình trách nhiệm chung, kiểm soát (VPC SC, CMEK, audit), chứng nhận</td></tr>
+<tr><td>Team vận hành / dev</td><td>Khối lượng việc, kỹ năng, công cụ quen thuộc</td><td>Managed service giảm toil, đào tạo, lộ trình chuyển dần</td></tr></tbody></table></div>
+<ul><li>Influencing &amp; facilitation: đưa ra phương án có trade-off rõ ràng (chi phí, rủi ro, thời gian) thay vì một đáp án duy nhất; ghi quyết định kiến trúc (ADR) để minh bạch.</li>
+<li>Decision-making: xác định ai quyết định (RACI), tiêu chí chọn, và thời điểm quyết định có thể đảo ngược hay không (quyết định một chiều cần thận trọng hơn).</li></ul>
+<h3>Change management &amp; skills readiness</h3>
+<ul><li>Đánh giá kỹ năng hiện tại → kế hoạch đào tạo (Google Cloud Skills Boost, chứng chỉ), pairing với đối tác/chuyên gia, Cloud Center of Excellence (CCoE).</li>
+<li><strong>Google Cloud Adoption Framework</strong>: đánh giá mức trưởng thành (tactical → strategic → transformational) theo bốn chủ đề learn, lead, scale, secure.</li>
+<li>Ưu tiên dịch vụ managed khi đội ngũ thiếu kỹ năng (đề KnightMotives và EHR đều nhắc đào tạo, giảm gánh nặng vận hành).</li>
+<li>Customer success management: định nghĩa tiêu chí thành công với người dùng nội bộ/khách hàng, thu phản hồi sau mỗi wave, đo mức độ chấp nhận.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Mô hình giá &amp; giảm giá compute">
+<summary><span class="t-title">Mô hình giá &amp; giảm giá compute</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Mức giảm (theo tài liệu hiện tại)</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Sustained use discount (SUD)</td><td>Tự động theo mức sử dụng trong tháng</td><td>Chỉ một số machine series; không cần cam kết</td></tr>
+<tr><td>Resource-based CUD</td><td>Tới 55% (đa số series), tới 70% (memory-optimized)</td><td>Cam kết vCPU/RAM/GPU/Local SSD… trong một region, 1 hoặc 3 năm; không hủy được</td></tr>
+<tr><td>Compute flexible CUD (spend-based)</td><td>Ví dụ 46% (3 năm) / 28% (1 năm) cho nhiều series phổ biến, GKE, Cloud Run instance-based</td><td>Cam kết chi tiêu theo giờ ở cấp billing account; linh hoạt giữa series, region, Compute Engine/GKE/Cloud Run; không áp cho Spot</td></tr>
+<tr><td>Spot VM</td><td>Tới 91%</td><td>Có thể bị thu hồi, không SLA</td></tr>
+<tr><td>CUD cho dịch vụ khác</td><td>Tùy dịch vụ</td><td>Cloud SQL, AlloyDB, Spanner, Memorystore, BigQuery (capacity commitment)...</td></tr></tbody></table></div>
+<ul><li>Thứ tự áp: resource-based CUD trước, rồi flexible CUD, phần còn lại trả on-demand (có thể được SUD).</li>
+<li>Chiến lược: phủ tải nền ổn định bằng CUD (resource-based nếu chắc chắn về series/region; flexible nếu còn thay đổi), tải dao động bằng on-demand/autoscaling, tải chịu gián đoạn bằng Spot.</li>
+<li>Chi phí ẩn: network egress (Internet, cross-region), inter-zone traffic, log ingest, Data Access log, NAT xử lý, IP tĩnh không dùng.</li></ul>
+<p><strong>So với AWS</strong>: resource-based CUD ≈ EC2 Instance Savings Plan/RI; flexible CUD ≈ Compute Savings Plans; SUD không có tương đương ở AWS.</p>
+</div>
+</details>
+<details class="topic" data-track="Tối ưu tài nguyên &amp; CapEx/OpEx">
+<summary><span class="t-title">Tối ưu tài nguyên &amp; CapEx/OpEx</span></summary>
+<div class="body">
+<h3>CapEx vs OpEx</h3>
+<ul><li>On-prem: CapEx lớn trả trước, khấu hao, dự phòng cho đỉnh tải → lãng phí khi tải thấp.</li>
+<li>Cloud: OpEx trả theo dùng; đổi lại cần quản trị chi phí liên tục (FinOps). CUD là cách "mua trước" để giảm giá mà vẫn là OpEx.</li></ul>
+<h3>Đòn bẩy tối ưu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lĩnh vực</th><th scope="col">Hành động</th></tr></thead><tbody><tr><td>Compute</td><td>Rightsizing theo Recommender, custom machine type, autoscaling, tắt môi trường dev ngoài giờ (instance schedule), Spot cho batch, Cloud Run scale to zero</td></tr>
+<tr><td>Kubernetes</td><td>Autopilot (trả theo Pod request), đặt request/limit đúng, cluster autoscaler, Spot node pool, GKE cost allocation theo namespace/label</td></tr>
+<tr><td>Storage</td><td>Lifecycle/Autoclass, xóa snapshot/disk mồ côi, chọn location phù hợp (regional rẻ hơn dual/multi-region)</td></tr>
+<tr><td>BigQuery</td><td>Partition/cluster, giới hạn bytes billed, chọn on-demand vs capacity, xóa bảng tạm bằng expiration</td></tr>
+<tr><td>Mạng</td><td>Giữ traffic trong region, Cloud CDN giảm egress từ origin, Standard Tier cho workload không cần backbone Google</td></tr>
+<tr><td>Log</td><td>Exclusion filter cho log ồn ào, retention phù hợp, route log lưu trữ dài sang Cloud Storage</td></tr>
+<tr><td>AI</td><td>Model nhỏ hơn cho tác vụ đơn giản, batch inference, context caching, Provisioned Throughput khi tải ổn định</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Quản trị chi phí: billing, budget, label &amp; FinOps">
+<summary><span class="t-title">Quản trị chi phí: billing, budget, label &amp; FinOps</span></summary>
+<div class="body">
+<ul><li><strong>Cloud Billing account</strong> gắn với nhiều project; IAM billing tách khỏi IAM project (Billing Account Administrator, Billing Account User, Viewer).</li>
+<li><strong>Budget &amp; alert</strong>: cảnh báo theo % ngân sách thực tế hoặc dự báo; budget <em>không</em> tự chặn chi tiêu. Muốn tự động hành động: budget gửi Pub/Sub → Cloud Run function (ví dụ tắt billing project sandbox, scale down).</li>
+<li><strong>Label</strong> (key-value trên resource) để phân bổ chi phí theo team/ứng dụng/môi trường; áp nhất quán bằng IaC; khác <strong>tag</strong> (dùng cho IAM conditions/org policy/firewall).</li>
+<li><strong>Billing export sang BigQuery</strong> (standard, detailed, pricing) → báo cáo showback/chargeback trong Looker.</li>
+<li><strong>FinOps hub</strong> và Recommender: tổng hợp cơ hội tiết kiệm (idle VM, rightsizing, CUD đề xuất); Gemini Cloud Assist hỏi đáp chi phí bằng ngôn ngữ tự nhiên và phân tích bất thường.</li>
+<li>Quota ở project/region giới hạn rủi ro chi tiêu bất ngờ (ví dụ giới hạn số GPU, giới hạn query BigQuery theo ngày cho user).</li></ul>
+<pre class="flow-diagram"><code class="language-text">Billing account ─export─→ BigQuery (detailed usage) ─→ Looker dashboard theo label team/env
+Budget 80%/100% (forecast) ─→ email + Pub/Sub ─→ Cloud Run function: thông báo Slack / dừng sandbox
+Recommender + FinOps hub ─→ backlog tối ưu hàng tháng ─→ mua CUD cho baseline ổn định</code></pre>
+<h3>Business continuity ở góc nhìn nghiệp vụ</h3>
+<ul><li>Chi phí DR cân với thiệt hại mỗi giờ downtime; không phải ứng dụng nào cũng cần hot standby.</li>
+<li>Đa dạng hóa phụ thuộc quan trọng (nhà cung cấp, kết nối, con người) và có kế hoạch liên lạc khi sự cố.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Tải nền ổn định 3 năm nhưng sẽ đổi machine series và region</td><td>Compute flexible CUD</td><td>Cam kết chi tiêu, linh hoạt. Bẫy: resource-based CUD gắn region/series.</td></tr>
+<tr><td>Database SAP trên memory-optimized chạy 24/7 nhiều năm</td><td>Resource-based CUD 3 năm</td><td>Mức giảm cao nhất cho memory-optimized. Bẫy: Spot.</td></tr>
+<tr><td>Muốn ngừng chi tiêu tự động khi project thử nghiệm vượt ngân sách</td><td>Budget → Pub/Sub → function tắt billing/tài nguyên</td><td>Budget chỉ cảnh báo. Bẫy: cho rằng đặt budget là chặn được chi tiêu.</td></tr>
+<tr><td>Tài chính cần chi phí theo từng team, phân tích chi tiết</td><td>Label nhất quán + billing export BigQuery + Looker</td><td>Showback/chargeback. Bẫy: mỗi team một billing account riêng.</td></tr>
+<tr><td>Team thiếu kỹ năng Kubernetes, lãnh đạo lo rủi ro vận hành</td><td>Dịch vụ managed (Cloud Run/Autopilot) + đào tạo + CCoE</td><td>Giảm rủi ro con người. Bẫy: tự dựng Kubernetes để "linh hoạt".</td></tr>
+<tr><td>Dev VM chạy 24/7 nhưng chỉ dùng giờ hành chính</td><td>Instance schedule tắt/bật tự động</td><td>Giảm khoảng 2/3 thời gian chạy. Bẫy: mua CUD cho môi trường dev.</td></tr>
+<tr><td>CFO lo chi phí cloud khó dự đoán</td><td>CUD cho baseline + budget forecast alert + báo cáo định kỳ</td><td>Ổn định và minh bạch. Bẫy: giữ toàn bộ on-demand.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-business-cost" class="exam-tips"><h3 id="exam-tips-business-cost">Tóm tắt</h3><div class="body">
+<ul><li>Stakeholder: nói bằng KPI/ROI cho lãnh đạo, TCO/OpEx cho tài chính, kiểm soát cho CISO; ghi ADR; Cloud Adoption Framework + CCoE + đào tạo.</li>
+<li>Giảm giá: SUD tự động; resource-based CUD tới 55%/70%; flexible CUD (ví dụ 46%/28%) linh hoạt; Spot tới 91%.</li>
+<li>Tối ưu: rightsizing, autoscaling, scale to zero, lifecycle/Autoclass, BigQuery partition, giảm egress, log exclusion.</li>
+<li>Quản trị: budget chỉ cảnh báo (tự động bằng Pub/Sub), label cho phân bổ, billing export BigQuery, FinOps hub, Recommender.</li>
+<li>CapEx → OpEx; chi phí DR cân với thiệt hại downtime.</li></ul>
+</div></aside>

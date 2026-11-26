@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{INTRO}}">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/styles.css">
+<script>
+  // Link cũ dạng /#/iam (từ site chỉ có SAA) → chuyển sang trang SAA.
+  (function () {
+    var legacy = {{LEGACY_HASHES}};
+    function go() {
+      var h = location.hash.replace(/^#\/?/, "");
+      if (h && legacy.indexOf(h) >= 0) location.replace("{{LEGACY_TARGET}}#/" + h);
+    }
+    go();
+    window.addEventListener("hashchange", go);
+  })();
+</script>
+</head>
+<body class="landing">
+<header class="top">
+  <div class="topbar">
+    <a class="brand" href="./">{{TITLE}}</a>
+    <div class="spacer"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="landing-hero">
+    <h1 class="home-title">{{HEADING}}</h1>
+    <p class="landing-intro">{{INTRO}}</p>
+  </div>
+{{PROVIDERS}}
+</main>
+</body>
+</html>

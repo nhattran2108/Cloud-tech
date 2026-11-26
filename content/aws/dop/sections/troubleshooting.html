@@ -1,0 +1,118 @@
+<details class="topic" data-track="Lỗi CodeDeploy, CodeBuild &amp; CodePipeline">
+<summary><span class="t-title">Lỗi CodeDeploy, CodeBuild &amp; CodePipeline</span></summary>
+<div class="body">
+<h3>CodeDeploy (EC2/On-Premises)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân thường gặp</th><th scope="col">Cách xử lý</th></tr></thead><tbody><tr><td>Deployment đứng ở Pending/In progress rồi timeout, instance không có lifecycle event</td><td>Agent chưa cài/không chạy; instance không ra được endpoint CodeDeploy/S3</td><td>Cài agent qua SSM, kiểm tra service, NAT/VPC endpoint</td></tr>
+<tr><td>Lỗi DownloadBundle, AccessDenied</td><td>Instance profile không đọc được bucket revision hoặc KMS key (cross-account)</td><td>Bổ sung quyền S3 + kms:Decrypt; bucket/key policy</td></tr>
+<tr><td>Lỗi tại ApplicationStop</td><td>Script của revision trước bị hỏng/thiếu</td><td>Deploy lại với tùy chọn bỏ qua lỗi ApplicationStop</td></tr>
+<tr><td>Lỗi tại Install: file already exists</td><td>File ở đích không do CodeDeploy tạo</td><td><code>file_exists_behavior: OVERWRITE</code> hoặc dọn đích</td></tr>
+<tr><td>Script timeout</td><td>Script chờ vô hạn (service không trả về, đọc stdin)</td><td>Đặt timeout, chạy nền đúng cách, redirect output</td></tr>
+<tr><td>HEALTH_CONSTRAINTS / too few healthy instances</td><td>Nhiều instance lỗi hơn mức minimum healthy hosts cho phép</td><td>Sửa lỗi gốc trên instance, xem lại deployment config</td></tr>
+<tr><td>Lỗi AllowTraffic / BlockTraffic</td><td>Target không qua health check của ELB, deregistration delay dài</td><td>Sửa health check path/port, giảm deregistration delay</td></tr>
+<tr><td>Instance mới scale-out chạy bản cũ</td><td>ASG scale-out trong lúc deploy</td><td>CodeDeploy tự tạo follow-up deployment; tạm suspend scaling khi deploy</td></tr></tbody></table></div>
+<p>Log trên instance Linux: <code>/var/log/aws/codedeploy-agent/codedeploy-agent.log</code> và <code>/opt/codedeploy-agent/deployment-root/deployment-logs/codedeploy-agent-deployments.log</code> (output script). Console hiển thị lifecycle event lỗi và 4 KB output cuối.</p>
+<h3>CodeDeploy (ECS/Lambda)</h3>
+<ul><li>Hook Lambda không gọi <code>PutLifecycleEventHookExecutionStatus</code> → deployment fail sau 1 giờ. Kiểm tra quyền <code>codedeploy:PutLifecycleEventHookExecutionStatus</code> của function.</li>
+<li>Rollback do alarm: xem alarm nào ALARM trong thời gian deploy; đôi khi alarm quá nhạy (Average thay vì p99, period quá ngắn).</li>
+<li>ECS: target group thứ hai/test listener cấu hình sai, task set mới không healthy.</li></ul>
+<h3>CodeBuild — đọc theo phase lỗi</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phase lỗi</th><th scope="col">Thường do</th></tr></thead><tbody><tr><td>PROVISIONING</td><td>Không pull được custom image (ECR permission, image không tồn tại), VPC subnet hết IP</td></tr>
+<tr><td>DOWNLOAD_SOURCE</td><td>Connection chưa được cấp quyền, token Git hết hạn, không ra Internet từ VPC</td></tr>
+<tr><td>INSTALL</td><td>runtime-versions không hỗ trợ trên image, package repo không truy cập được</td></tr>
+<tr><td>PRE_BUILD</td><td>ECR login thất bại, thiếu quyền ssm:GetParameters / secretsmanager:GetSecretValue / kms:Decrypt</td></tr>
+<tr><td>BUILD</td><td>Test fail, Docker daemon không chạy (chưa bật privileged), hết memory (chọn compute lớn hơn)</td></tr>
+<tr><td>UPLOAD_ARTIFACTS</td><td>Không ghi được S3 artifact bucket / KMS key</td></tr></tbody></table></div>
+<h3>CodePipeline</h3>
+<ul><li>Pipeline không tự chạy: EventBridge rule cho source bị xóa/sai, connection ở trạng thái PENDING (cần hoàn tất bắt tay trên console), trigger filter V2 loại trừ thay đổi.</li>
+<li>Action lỗi quyền: kiểm tra service role, roleArn của action, cross-account KMS (xem phần CodePipeline).</li>
+<li>CloudFormation action lỗi "Requires capabilities": thêm CAPABILITY_IAM / NAMED_IAM / AUTO_EXPAND.</li>
+<li>Retry stage/action thất bại trực tiếp trong console sau khi sửa lỗi môi trường, không cần chạy lại từ đầu.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Lỗi CloudFormation &amp; cách thoát trạng thái kẹt">
+<summary><span class="t-title">Lỗi CloudFormation &amp; cách thoát trạng thái kẹt</span></summary>
+<div class="body">
+<h3>Tìm nguyên nhân gốc</h3>
+<ul><li>Đọc tab Events theo thứ tự thời gian, tìm sự kiện <strong>FAILED đầu tiên</strong>; các lỗi sau thường là "Resource creation cancelled" do rollback dây chuyền.</li>
+<li>Nested stack: mở stack con để xem lỗi thật.</li>
+<li>CloudTrail của principal CloudFormation (service role) cho biết API nào bị AccessDenied.</li></ul>
+<h3>Bảng xử lý nhanh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Trạng thái / thông báo</th><th scope="col">Nguyên nhân</th><th scope="col">Xử lý</th></tr></thead><tbody><tr><td>CREATE_FAILED rồi ROLLBACK_COMPLETE</td><td>Lỗi tạo resource</td><td>Stack ở ROLLBACK_COMPLETE chỉ có thể xóa rồi tạo lại; dùng <code>--disable-rollback</code> khi debug</td></tr>
+<tr><td>WaitCondition / CreationPolicy timeout</td><td>Không nhận đủ cfn-signal: cfn-init lỗi, instance không ra Internet/endpoint, sai tên resource/stack trong lệnh</td><td>Xem cfn-init.log, cloud-init-output.log; mở đường ra; kiểm tra Count/Timeout</td></tr>
+<tr><td>Custom resource treo lâu</td><td>Lambda lỗi hoặc không gửi response (đặc biệt khi Delete)</td><td>Sửa Lambda luôn gửi response trong try/finally; đặt ServiceTimeout</td></tr>
+<tr><td>UPDATE_ROLLBACK_FAILED</td><td>Resource đã bị sửa/xóa ngoài CloudFormation, hết quota</td><td><code>continue-update-rollback</code> (có thể skip resource)</td></tr>
+<tr><td>DELETE_FAILED</td><td>S3 bucket còn object, SG đang được ENI dùng, export đang được import</td><td>Dọn phụ thuộc hoặc xóa với retain resource</td></tr>
+<tr><td>"Export ... cannot be updated as it is in use"</td><td>Stack khác đang ImportValue</td><td>Cập nhật stack tiêu thụ trước, hoặc dùng SSM Parameter</td></tr>
+<tr><td>"Resource already exists"</td><td>Tên vật lý cố định trùng resource có sẵn</td><td>Bỏ tên cứng, hoặc import resource vào stack</td></tr>
+<tr><td>Update thất bại do drift</td><td>Resource bị sửa tay</td><td>Drift detection; drift-aware change set để đưa về template</td></tr>
+<tr><td>StackSet instance FAILED</td><td>Thiếu execution role, Region chưa bật, trùng tên resource global</td><td>Xem status reason của từng stack instance</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Lỗi Auto Scaling &amp; EC2">
+<summary><span class="t-title">Lỗi Auto Scaling &amp; EC2</span></summary>
+<div class="body">
+<h3>Nơi xem</h3>
+<p>ASG <strong>Activity history</strong> (lý do launch/terminate), event EventBridge "EC2 Instance Launch Unsuccessful", CloudTrail, EC2 console output/screenshot, status check.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân</th><th scope="col">Xử lý</th></tr></thead><tbody><tr><td>Launch thất bại liên tục</td><td>AMI bị xóa/không chia sẻ, instance type không có ở AZ, InsufficientInstanceCapacity, subnet hết IP, vượt quota vCPU</td><td>Sửa launch template, mixed instances nhiều type, thêm subnet/AZ, tăng quota</td></tr>
+<tr><td>Launch lỗi với EBS mã hóa bằng customer managed key</td><td>Service-linked role của Auto Scaling không có quyền dùng KMS key</td><td>Thêm key policy/grant cho AWSServiceRoleForAutoScaling</td></tr>
+<tr><td>Launch lỗi "not authorized to perform iam:PassRole"</td><td>Người/role tạo ASG không được pass instance profile</td><td>Cấp iam:PassRole cho role đó</td></tr>
+<tr><td>Instance launch rồi bị terminate ngay, lặp lại</td><td>ELB health check fail khi app chưa sẵn sàng; grace period ngắn; user data lỗi</td><td>Tăng grace period, kiểm tra health check path, debug bằng Standby/suspend ReplaceUnhealthy</td></tr>
+<tr><td>Instance kẹt Pending:Wait / Terminating:Wait</td><td>Lifecycle hook không nhận CompleteLifecycleAction</td><td>Sửa Lambda/script gọi complete; đặt default result phù hợp</td></tr>
+<tr><td>Không scale-out dù tải cao</td><td>Đạt max size, alarm không ở ALARM, warmup/cooldown, metric sai dimension</td><td>Kiểm tra alarm/metric, tăng max</td></tr>
+<tr><td>Instance refresh dừng/rollback</td><td>Healthy percentage không đạt, alarm vào ALARM</td><td>Xem trạng thái refresh và alarm</td></tr>
+<tr><td>Instance bị terminate khi AZ mất cân bằng</td><td>Process AZRebalance</td><td>Suspend AZRebalance nếu không mong muốn</td></tr></tbody></table></div>
+<h3>EC2 không truy cập được</h3>
+<ul><li>System status check fail → vấn đề hạ tầng AWS: stop/start (chuyển host) hoặc alarm Recover.</li>
+<li>Instance status check fail → OS/cấu hình: xem console output, dùng EC2 Serial Console, runbook <code>AWSSupport-*</code> để chẩn đoán.</li>
+<li>Kết nối mạng: VPC Reachability Analyzer, VPC Flow Logs (REJECT), security group/NACL/route.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Lỗi ECS, Lambda &amp; công cụ chẩn đoán">
+<summary><span class="t-title">Lỗi ECS, Lambda &amp; công cụ chẩn đoán</span></summary>
+<div class="body">
+<h3>ECS task dừng: đọc stoppedReason</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thông báo</th><th scope="col">Nguyên nhân</th><th scope="col">Xử lý</th></tr></thead><tbody><tr><td>CannotPullContainerError</td><td>Không có đường tới ECR (subnet private không NAT/endpoint), execution role thiếu quyền ECR, image/tag không tồn tại, rate limit Docker Hub</td><td>NAT hoặc VPC endpoint <code>ecr.api</code>, <code>ecr.dkr</code> + S3 gateway endpoint; sửa execution role; pull through cache</td></tr>
+<tr><td>ResourceInitializationError</td><td>Không lấy được secret/parameter (execution role thiếu ssm/secretsmanager/kms), không tới được endpoint, không tạo được log stream</td><td>Bổ sung quyền execution role, VPC endpoint cho Secrets Manager/SSM/Logs</td></tr>
+<tr><td>Essential container in task exited</td><td>Ứng dụng crash, sai command/env, thiếu config</td><td>Xem log awslogs của container</td></tr>
+<tr><td>OutOfMemoryError: Container killed</td><td>Vượt memory hard limit</td><td>Tăng memory, sửa leak</td></tr>
+<tr><td>Task failed ELB health checks</td><td>Sai health check path/port, app khởi động chậm, SG chặn ALB → task</td><td>Sửa health check, đặt healthCheckGracePeriodSeconds, mở SG</td></tr></tbody></table></div>
+<h3>ECS service không đặt được task / deploy kẹt</h3>
+<ul><li>Event của service: "unable to place a task... insufficient memory/CPU", "no container instance met all requirements" (port tĩnh bị chiếm ở network mode bridge, placement constraint).</li>
+<li>Deploy kẹt vì task mới liên tục fail → deployment circuit breaker rollback; với native blue/green kiểm tra hook Lambda và alarm.</li>
+<li>Debug bên trong container: <strong>ECS Exec</strong> (bật <code>enableExecuteCommand</code>, task role có quyền ssmmessages, log phiên ra S3/CloudWatch).</li>
+<li>Phân biệt: <strong>task execution role</strong> (ECS pull image, lấy secret, ghi log) và <strong>task role</strong> (ứng dụng gọi AWS API).</li></ul>
+<h3>Lambda</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tín hiệu</th><th scope="col">Ý nghĩa và xử lý</th></tr></thead><tbody><tr><td>Metric Throttles, lỗi 429 TooManyRequestsException</td><td>Hết concurrency (account hoặc reserved); tăng quota/reserved, giảm đồng thời ở nguồn</td></tr>
+<tr><td>"Task timed out"</td><td>Timeout quá ngắn hoặc dependency chậm (thường do Lambda trong VPC không ra Internet → cần NAT/endpoint)</td></tr>
+<tr><td>AccessDenied trong log</td><td>Execution role thiếu quyền; KMS key policy</td></tr>
+<tr><td>Async invocation thất bại âm thầm</td><td>Cấu hình on-failure destination / DLQ, xem metric AsyncEventsDropped</td></tr>
+<tr><td>Lỗi chỉ sau deploy mới</td><td>Kiểm tra alias trỏ version nào; CodeDeploy rollback theo alarm</td></tr></tbody></table></div>
+<h3>Bộ công cụ chẩn đoán chung</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>API nào bị từ chối, bởi ai?</td><td>CloudTrail (errorCode AccessDenied), IAM policy simulator, thông báo lỗi chứa loại policy từ chối (SCP, permissions boundary...)</td></tr>
+<tr><td>Đường mạng có thông không?</td><td>VPC Reachability Analyzer, VPC Flow Logs</td></tr>
+<tr><td>Lỗi xuất hiện từ khi nào, tần suất?</td><td>Logs Insights, metric + alarm history</td></tr>
+<tr><td>Chậm ở service nào?</td><td>X-Ray trace map</td></tr>
+<tr><td>Ai thay đổi cấu hình gì?</td><td>Config timeline + CloudTrail</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Fargate task ở private subnet báo CannotPullContainerError, không có NAT</td><td>VPC interface endpoint ecr.api + ecr.dkr và S3 gateway endpoint (+ logs endpoint)</td><td>Thiếu S3 gateway endpoint vẫn lỗi vì layer image nằm trên S3</td></tr>
+<tr><td>Task báo ResourceInitializationError khi lấy secret từ Secrets Manager</td><td>Thêm quyền secretsmanager:GetSecretValue (và kms:Decrypt) cho <strong>task execution role</strong></td><td>Sửa task role không có tác dụng vì ECS agent lấy secret bằng execution role</td></tr>
+<tr><td>CodeDeploy deployment treo, không instance nào nhận lifecycle event</td><td>Kiểm tra CodeDeploy agent đang chạy và kết nối mạng</td><td>Sửa appspec không giải quyết vì agent chưa nhận việc</td></tr>
+<tr><td>ASG không launch được instance sau khi bật EBS encryption mặc định bằng CMK</td><td>Cấp quyền KMS key cho service-linked role của Auto Scaling</td><td>Cấp quyền cho instance profile không đúng chỗ</td></tr>
+<tr><td>Stack CloudFormation timeout chờ tín hiệu từ EC2 trong private subnet</td><td>Cho instance đường ra endpoint CloudFormation (NAT hoặc VPC endpoint) và kiểm tra cfn-init log</td><td>Tăng Timeout không giải quyết nếu signal không bao giờ tới</td></tr>
+<tr><td>Stack bị ROLLBACK_COMPLETE sau lần tạo đầu tiên, muốn deploy lại</td><td>Xóa stack rồi tạo lại (sau khi sửa template)</td><td>Không update được stack ở ROLLBACK_COMPLETE</td></tr>
+<tr><td>CodeBuild Docker build lỗi "Cannot connect to the Docker daemon"</td><td>Bật privileged mode</td><td>Thêm quyền IAM không liên quan</td></tr>
+<tr><td>Lambda trong VPC gọi API bên ngoài bị timeout</td><td>NAT Gateway cho private subnet (hoặc VPC endpoint cho dịch vụ AWS)</td><td>Gắn Lambda vào public subnet không cho Lambda public IP</td></tr>
+<tr><td>Cần debug process trong container ECS đang chạy</td><td>ECS Exec</td><td>SSH vào Fargate không khả dụng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-troubleshooting" class="exam-tips"><h3 id="exam-tips-troubleshooting">Tóm tắt</h3><div class="body">
+<ul><li>CodeDeploy: agent + instance profile + mạng trước; sau đó lifecycle event lỗi và log agent; ApplicationStop dùng script bản trước.</li>
+<li>CodeBuild: xác định phase lỗi; privileged mode cho Docker; VPC cần NAT/endpoint.</li>
+<li>CloudFormation: tìm FAILED đầu tiên; ROLLBACK_COMPLETE chỉ xóa; UPDATE_ROLLBACK_FAILED → continue-update-rollback; cfn-signal cần đường ra.</li>
+<li>ASG: activity history; KMS cho service-linked role; grace period; lifecycle hook kẹt.</li>
+<li>ECS: CannotPullContainerError (mạng/ECR), ResourceInitializationError (execution role/secret); execution role ≠ task role; ECS Exec để debug.</li></ul>
+</div></aside>

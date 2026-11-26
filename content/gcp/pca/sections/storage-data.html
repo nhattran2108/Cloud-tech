@@ -1,0 +1,108 @@
+<details class="topic" data-track="Object, file &amp; block storage">
+<summary><span class="t-title">Object, file &amp; block storage</span></summary>
+<div class="body">
+<h3>Chọn loại storage</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Dịch vụ</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Object không giới hạn (media, backup, data lake, landing zone)</td><td>Cloud Storage</td><td>Truy cập qua API/HTTP; location: region, dual-region, multi-region.</td></tr>
+<tr><td>Shared file system NFS cho nhiều VM/pod (lift-and-shift app cần POSIX)</td><td>Filestore</td><td>Managed NFS; GKE dùng qua CSI driver.</td></tr>
+<tr><td>Ổ đĩa gắn VM, bền vững, snapshot được</td><td>Persistent Disk / Hyperdisk</td><td>Hyperdisk cho phép cấu hình IOPS/throughput độc lập với dung lượng; regional disk replicate đồng bộ giữa 2 zone.</td></tr>
+<tr><td>Scratch tốc độ cao, chấp nhận mất khi VM dừng</td><td>Local SSD</td><td>Ephemeral, gắn vật lý với host.</td></tr></tbody></table></div>
+<h3>Cloud Storage classes</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Min storage duration</th><th scope="col">Retrieval fee</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Standard</td><td>Không</td><td>Không</td><td>Dữ liệu nóng, website, analytics</td></tr>
+<tr><td>Nearline</td><td>30 ngày</td><td>Có</td><td>Truy cập khoảng 1 lần/tháng</td></tr>
+<tr><td>Coldline</td><td>90 ngày</td><td>Có</td><td>Truy cập khoảng 1 lần/quý, DR copy</td></tr>
+<tr><td>Archive</td><td>365 ngày</td><td>Có</td><td>Lưu trữ dài hạn, tuân thủ; vẫn truy cập tức thì (khác Glacier Deep Archive)</td></tr></tbody></table></div>
+<ul><li>Mọi class có cùng độ trễ truy cập mili giây và cùng API; khác nhau ở giá lưu trữ/truy xuất và SLA availability.</li>
+<li><strong>Lifecycle rule</strong>: chuyển class hoặc xóa theo tuổi, số version, prefix. <strong>Autoclass</strong>: Cloud Storage tự chuyển class theo mẫu truy cập từng object, phù hợp khi không đoán được mẫu truy cập (thư viện media lớn).</li>
+<li>Bảo vệ dữ liệu: Object Versioning, soft delete, retention policy + Bucket Lock (WORM), object hold.</li>
+<li>Kiểm soát truy cập: uniform bucket-level access (chỉ IAM), signed URL cho truy cập tạm thời không cần tài khoản Google, Public Access Prevention.</li></ul>
+<p><strong>So với AWS</strong>: Nearline/Coldline/Archive gần với S3 Standard-IA/Glacier Instant Retrieval/Glacier, nhưng Archive của Google không cần restore; Autoclass tương tự S3 Intelligent-Tiering.</p>
+</div>
+</details>
+<details class="topic" data-track="Chọn database vận hành">
+<summary><span class="t-title">Chọn database vận hành</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Mô hình</th><th scope="col">Phạm vi / scale</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Cloud SQL</td><td>MySQL, PostgreSQL, SQL Server managed</td><td>Regional; HA với standby ở zone khác; read replica (cả cross-region)</td><td>Lift-and-shift OLTP, dung lượng và write vừa phải. Enterprise Plus edition: SLA 99,99%, bảo trì gần như không downtime.</td></tr>
+<tr><td>AlloyDB for PostgreSQL</td><td>PostgreSQL-compatible hiệu năng cao</td><td>Regional, HA SLA 99,99%; cross-region secondary cluster</td><td>OLTP PostgreSQL nặng, cần analytics trên dữ liệu vận hành (columnar engine), vector search cho ứng dụng AI.</td></tr>
+<tr><td>Spanner</td><td>Relational, scale ngang, strong consistency (GoogleSQL hoặc PostgreSQL interface)</td><td>Regional hoặc multi-region; tới 99,999% availability ở multi-region</td><td>Ghi toàn cầu, quy mô lớn, không chấp nhận sharding thủ công, cần strong consistency.</td></tr>
+<tr><td>Bigtable</td><td>Wide-column NoSQL, API tương thích HBase</td><td>Scale tới petabyte, latency mili giây một chữ số; replication nhiều cluster</td><td>Time series, IoT, telemetry xe, lịch sử click, feature store throughput cao. Không có SQL join/transaction đa hàng.</td></tr>
+<tr><td>Firestore</td><td>Document, serverless</td><td>Regional hoặc multi-region</td><td>App mobile/web, đồng bộ realtime/offline, profile người dùng. Enterprise edition có MongoDB compatibility (GA 08/2025) cho ứng dụng MongoDB.</td></tr>
+<tr><td>Memorystore</td><td>In-memory: Valkey, Redis, Redis Cluster, Memcached</td><td>Regional</td><td>Cache, session, leaderboard; giảm tải database.</td></tr></tbody></table></div>
+<h3>Cây quyết định nhanh</h3>
+<div class="flow"><div class="node">Dữ liệu có cấu trúc, cần SQL/transaction?</div>
+<div class="arrow">↓ Có: một region, quy mô vừa</div>
+<div class="node">Cloud SQL (lift-and-shift) hoặc AlloyDB (PostgreSQL hiệu năng cao, HTAP)</div>
+<div class="arrow">↓ Có: toàn cầu, scale ngang, strong consistency</div>
+<div class="node">Spanner</div>
+<div class="arrow">↓ Không: key-value/wide-column, throughput rất cao, latency thấp</div>
+<div class="node">Bigtable</div>
+<div class="arrow">↓ Không: document cho app mobile/web, serverless</div>
+<div class="node">Firestore</div>
+<div class="arrow">↓ Phân tích, báo cáo trên khối lớn</div>
+<div class="node">BigQuery (không phải database OLTP)</div></div>
+<h3>Bẫy chọn database</h3>
+<ul><li>Cloud SQL không scale ghi ngang; khi đề nói "tăng trưởng toàn cầu, hàng triệu ghi/giây" → Spanner.</li>
+<li>Bigtable cần thiết kế row key tránh hotspot (không dùng timestamp tăng dần làm tiền tố); không dùng cho dữ liệu nhỏ (dưới cỡ TB) vì chi phí node tối thiểu.</li>
+<li>BigQuery là data warehouse: không dùng làm backend giao dịch cho web app.</li>
+<li>SQL Server/MySQL cũ với feature đặc thù → Cloud SQL tương ứng; Oracle cần giữ nguyên → Bare Metal Solution hoặc chuyển đổi sang PostgreSQL/AlloyDB bằng DMS.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Analytics &amp; xử lý dữ liệu">
+<summary><span class="t-title">Analytics &amp; xử lý dữ liệu</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Vai trò</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Pub/Sub</td><td>Messaging/ingest sự kiện toàn cầu</td><td>Ingest stream (clickstream, telemetry), tách producer/consumer. BigQuery subscription ghi thẳng vào bảng không cần pipeline.</td></tr>
+<tr><td>Dataflow</td><td>Apache Beam managed, batch + streaming chung một mô hình</td><td>ETL/ELT mới, streaming có windowing, autoscaling không quản cluster.</td></tr>
+<tr><td>Dataproc / Serverless for Apache Spark</td><td>Spark/Hadoop managed</td><td>Đã có job Spark/Hive, muốn migrate ít sửa; cluster ephemeral theo job để tiết kiệm.</td></tr>
+<tr><td>BigQuery</td><td>Data warehouse serverless, tách storage và compute</td><td>Phân tích SQL quy mô lớn, BigQuery ML, BI; on-demand (theo dữ liệu quét) hoặc capacity theo slot (editions).</td></tr>
+<tr><td>Datastream</td><td>CDC serverless</td><td>Đồng bộ MySQL/PostgreSQL/Oracle/SQL Server sang BigQuery gần realtime.</td></tr>
+<tr><td>Cloud Composer</td><td>Apache Airflow managed</td><td>Điều phối DAG nhiều hệ thống, lịch chạy phức tạp.</td></tr>
+<tr><td>Dataplex Universal Catalog</td><td>Catalog, metadata, governance, data quality</td><td>Phá data silo, tìm kiếm dữ liệu, lineage (đề KnightMotives: dữ liệu bị silo, muốn monetize).</td></tr>
+<tr><td>Looker</td><td>BI semantic layer</td><td>Báo cáo nhất quán, nhúng dashboard cho đối tác.</td></tr></tbody></table></div>
+<h3>Kiến trúc tham chiếu streaming</h3>
+<pre class="flow-diagram"><code class="language-text">Thiết bị / app ──→ Pub/Sub ──→ Dataflow (streaming: làm sạch, enrich, window)
+                                   ├──→ Bigtable (truy vấn điểm latency thấp, dashboard realtime)
+                                   └──→ BigQuery (phân tích, BigQuery ML) ──→ Looker
+Batch: Cloud Storage (landing) ──→ Dataflow/Dataproc ──→ BigQuery
+CDC:   Cloud SQL/AlloyDB ──Datastream──→ BigQuery</code></pre>
+<h3>Tối ưu BigQuery</h3>
+<ul><li><strong>Partition</strong> theo ngày/ingestion time và <strong>cluster</strong> theo cột lọc thường dùng để giảm dữ liệu quét.</li>
+<li>Bảo mật mức hàng/cột: row-level access policy, policy tag (column-level), authorized view/dataset để chia sẻ có kiểm soát.</li>
+<li>Chi phí: tránh <code>SELECT *</code>; đặt giới hạn bytes billed; dùng capacity (slot reservation) khi tải ổn định, on-demand khi tải thất thường.</li>
+<li>BigLake/external table để truy vấn dữ liệu nằm trong Cloud Storage (Parquet, Iceberg) mà không nạp lại.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cấu hình storage: phân bổ, truy cập, vòng đời &amp; tăng trưởng">
+<summary><span class="t-title">Cấu hình storage: phân bổ, truy cập, vòng đời &amp; tăng trưởng</span></summary>
+<div class="body">
+<p>Exam guide 2.2 hỏi cách <em>cấu hình</em> từng hệ storage, không chỉ chọn dịch vụ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khía cạnh</th><th scope="col">Thực hành</th></tr></thead><tbody><tr><td>Phân bổ &amp; tăng trưởng</td><td>Cloud SQL bật automatic storage increase; Spanner/Bigtable dùng autoscaling compute; theo dõi xu hướng dung lượng bằng Cloud Monitoring và lập kế hoạch quota.</td></tr>
+<tr><td>Bảo mật &amp; truy cập</td><td>IAM ở mức bucket/dataset; Private Service Connect hoặc private IP cho Cloud SQL/AlloyDB; CMEK khi cần kiểm soát key; VPC SC chặn exfiltration.</td></tr>
+<tr><td>Latency &amp; truyền dữ liệu</td><td>Đặt dữ liệu cùng region với compute; Cloud CDN cho nội dung tĩnh/media; read replica gần người dùng; tránh egress cross-region không cần thiết.</td></tr>
+<tr><td>Retention &amp; lifecycle</td><td>Lifecycle rule/Autoclass cho object; partition expiration trong BigQuery; retention của log bucket; Bucket Lock cho dữ liệu WORM.</td></tr>
+<tr><td>Data protection</td><td>Backup tự động + PITR (Cloud SQL, AlloyDB, Spanner); Backup and DR Service với backup vault bất biến; versioning + soft delete cho Cloud Storage.</td></tr></tbody></table></div>
+<h3>Lưu trữ media lớn tối ưu chi phí</h3>
+<pre class="flow-diagram"><code class="language-text">Upload ─→ bucket Standard (region gần nơi xử lý) ─→ Eventarc → Cloud Run: transcode, trích metadata
+Phục vụ: Global external Application LB + Cloud CDN ─→ backend bucket
+Sau đó: Autoclass (mẫu truy cập khó đoán) hoặc lifecycle 30d → Nearline, 90d → Coldline, 365d → Archive
+Bản lưu trữ pháp lý: bucket riêng, retention policy + Bucket Lock</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Ứng dụng giao dịch toàn cầu, strong consistency, ghi ở nhiều châu lục</td><td>Spanner multi-region</td><td>Scale ngang + strong consistency toàn cầu. Bẫy: Cloud SQL với cross-region replica (chỉ đọc, replication async).</td></tr>
+<tr><td>Hàng tỷ điểm telemetry/ngày từ xe, truy vấn theo VIN + thời gian, latency mili giây</td><td>Bigtable với row key VIN#timestamp đảo</td><td>Throughput ghi rất cao, truy vấn theo khóa. Bẫy: BigQuery (không cho truy vấn điểm latency thấp) hoặc Firestore.</td></tr>
+<tr><td>Ứng dụng PostgreSQL cần cả OLTP lẫn báo cáo phân tích trên dữ liệu live</td><td>AlloyDB (columnar engine)</td><td>HTAP không cần ETL. Bẫy: Cloud SQL + replica chạy báo cáo nặng.</td></tr>
+<tr><td>Thư viện media lớn, không đoán được mẫu truy cập, muốn giảm chi phí</td><td>Cloud Storage Autoclass</td><td>Tự chuyển class theo từng object, không phí retrieval/early deletion khi Autoclass quản lý. Bẫy: lifecycle cố định đẩy file đột nhiên "hot" xuống Archive.</td></tr>
+<tr><td>Dữ liệu phải lưu 7 năm, không ai được xóa kể cả admin</td><td>Retention policy + Bucket Lock</td><td>Khóa vĩnh viễn, WORM. Bẫy: chỉ dựa vào IAM hoặc Object Versioning.</td></tr>
+<tr><td>Đang chạy hàng trăm job Spark on-prem, muốn migrate nhanh ít sửa code</td><td>Dataproc (cluster ephemeral theo job) hoặc Serverless for Apache Spark</td><td>Giữ nguyên Spark. Bẫy: viết lại sang Dataflow (tốn công, không yêu cầu).</td></tr>
+<tr><td>Pipeline mới vừa batch vừa streaming, không muốn quản cluster</td><td>Dataflow</td><td>Beam thống nhất, autoscaling. Bẫy: Dataproc (phải quản cluster).</td></tr>
+<tr><td>Nhiều VM cần cùng đọc/ghi một thư mục chia sẻ POSIX</td><td>Filestore</td><td>NFS managed. Bẫy: tự dựng NFS server trên VM (tốn vận hành, single point of failure) hoặc dùng Cloud Storage FUSE cho workload cần đầy đủ ngữ nghĩa POSIX (khóa file, ghi đè một phần).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-storage-data" class="exam-tips"><h3 id="exam-tips-storage-data">Tóm tắt</h3><div class="body">
+<ul><li>Cloud Storage: Standard / Nearline 30 ngày / Coldline 90 / Archive 365, cùng latency; Autoclass khi không đoán được mẫu truy cập; Bucket Lock cho WORM.</li>
+<li>Database: Cloud SQL (lift-and-shift), AlloyDB (PostgreSQL hiệu năng cao, HTAP), Spanner (global, strong consistency), Bigtable (wide-column throughput cao), Firestore (document, MongoDB compatibility), Memorystore (cache).</li>
+<li>Analytics: Pub/Sub → Dataflow → BigQuery/Bigtable; Dataproc khi giữ Spark; Datastream cho CDC; Composer điều phối; Dataplex Universal Catalog cho governance.</li>
+<li>BigQuery: partition + cluster, row/column security, on-demand vs capacity.</li>
+<li>Cấu hình: đặt dữ liệu gần compute, private connectivity, CMEK, lifecycle, backup + PITR.</li></ul>
+</div></aside>

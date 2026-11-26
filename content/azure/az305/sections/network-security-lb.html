@@ -1,0 +1,69 @@
+<details class="topic" data-track="Bảo mật mạng nhiều lớp">
+<summary><span class="t-title">Bảo mật mạng nhiều lớp</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Dịch vụ</th><th scope="col">Phạm vi/ghi chú</th></tr></thead><tbody><tr><td>L3/L4 trong VNet</td><td><strong>NSG</strong> (gắn subnet/NIC), <strong>ASG</strong> (nhóm VM theo vai trò để viết rule thay vì IP), service tag (Storage, Sql, AzureCloud...)</td><td>Stateful, miễn phí; security admin rules của Virtual Network Manager áp ưu tiên trên toàn tổ chức</td></tr>
+<tr><td>Firewall tập trung (L3–L7)</td><td><strong>Azure Firewall</strong> Basic/Standard/Premium, Firewall Manager + firewall policy</td><td>FQDN filtering, threat intelligence, DNAT/SNAT; Premium thêm TLS inspection, IDPS, URL filtering, web categories</td></tr>
+<tr><td>Web application (L7)</td><td><strong>WAF</strong> trên Front Door (global) hoặc Application Gateway (regional)</td><td>OWASP/Default Rule Set, bot protection, custom rule, rate limit, geo-filter</td></tr>
+<tr><td>DDoS</td><td>DDoS Network Protection (theo VNet, có rapid response, cost protection) hoặc DDoS IP Protection (theo public IP)</td><td>Infrastructure protection cơ bản có sẵn miễn phí</td></tr>
+<tr><td>Quản trị VM</td><td><strong>Azure Bastion</strong> (Developer/Basic/Standard/Premium), JIT VM access của Defender for Cloud</td><td>Không cần public IP/port RDP/SSH mở</td></tr>
+<tr><td>PaaS</td><td>Private endpoint, tắt public access, Network Security Perimeter</td><td>Giảm bề mặt tấn công</td></tr>
+<tr><td>Quan sát</td><td>VNet flow logs, Traffic Analytics, Firewall logs (structured), Defender for Cloud network recommendations</td><td>Phát hiện traffic bất thường</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Internet → Front Door + WAF (global, DDoS edge)
+          → App Gateway + WAF (private frontend, regional) trong spoke
+          → AKS / App Service (private endpoint) → Azure SQL (private endpoint)
+Egress spoke ─UDR 0.0.0.0/0→ Azure Firewall Premium (hub): FQDN allow-list, IDPS, TLS inspection
+Spoke ↔ spoke ─UDR→ Azure Firewall; on-prem ─ER→ gateway → Firewall (UDR trên GatewaySubnet)</code></pre>
+<ul><li>Azure Firewall chọn khi cần kiểm soát tập trung nhiều VNet, filter FQDN outbound; NSG đủ khi chỉ lọc L4 trong VNet. NVA bên thứ ba khi tổ chức đã chuẩn hóa vendor.</li>
+<li>Zero Trust: deny-by-default, phân đoạn (micro-segmentation bằng NSG/ASG), kiểm tra mọi luồng đông-tây qua firewall khi yêu cầu.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tối ưu hiệu năng mạng">
+<summary><span class="t-title">Tối ưu hiệu năng mạng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Giảm độ trễ và jitter, tăng PPS cho VM</td><td><strong>Accelerated Networking</strong> (SR-IOV), chọn VM size hỗ trợ băng thông cao</td></tr>
+<tr><td>VM cần độ trễ cực thấp giữa nhau</td><td><strong>Proximity placement group</strong> (cùng datacenter), cùng zone</td></tr>
+<tr><td>HPC/AI training</td><td>VM có InfiniBand (HB/ND series)</td></tr>
+<tr><td>Người dùng toàn cầu truy cập web/static content</td><td>Front Door (anycast, edge POP, caching, split TCP)</td></tr>
+<tr><td>On-prem ↔ Azure độ trễ thấp, ổn định</td><td>ExpressRoute (+ FastPath), chọn peering location gần</td></tr>
+<tr><td>Hai site on-prem qua Microsoft backbone</td><td>ExpressRoute Global Reach</td></tr>
+<tr><td>Traffic tới PaaS đi qua backbone Microsoft từ VNet</td><td>Private endpoint/service endpoint</td></tr>
+<tr><td>Đo và chẩn đoán độ trễ, mất gói hybrid</td><td>Network Watcher Connection Monitor</td></tr>
+<tr><td>Định tuyến user tới region có độ trễ thấp nhất</td><td>Traffic Manager performance routing hoặc Front Door latency-based</td></tr></tbody></table></div>
+<ul><li>Azure luôn định tuyến traffic giữa region của Azure trên backbone Microsoft; lựa chọn <strong>routing preference</strong> "Microsoft network" (mặc định) vs "Internet" (rẻ hơn egress, đi qua ISP sớm) cho public IP.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Load balancing &amp; routing">
+<summary><span class="t-title">Load balancing &amp; routing</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Phạm vi</th><th scope="col">Layer</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Azure Front Door (Standard/Premium)</td><td>Global</td><td>L7 HTTP(S)</td><td>Anycast, CDN, WAF, URL/path routing, session affinity, health probe, failover nhanh; Premium thêm Private Link tới origin, WAF managed rules/bot. Front Door (classic) đang retire.</td></tr>
+<tr><td>Traffic Manager</td><td>Global</td><td>DNS</td><td>Mọi giao thức (vì chỉ trả về DNS); routing: Priority, Weighted, Performance, Geographic, MultiValue, Subnet; failover phụ thuộc TTL</td></tr>
+<tr><td>Application Gateway v2</td><td>Regional</td><td>L7 HTTP(S)</td><td>WAF, TLS termination/end-to-end TLS, path/host routing, autoscale, zone-redundant, private frontend; v1 đã retire</td></tr>
+<tr><td>Application Gateway for Containers</td><td>Regional</td><td>L7</td><td>Ingress/Gateway API cho AKS</td></tr>
+<tr><td>Azure Load Balancer Standard</td><td>Regional (public/internal)</td><td>L4 TCP/UDP</td><td>Zone-redundant, HA ports (cho NVA), outbound rules, độ trễ cực thấp</td></tr>
+<tr><td>Cross-region (global) Load Balancer</td><td>Global</td><td>L4</td><td>Anycast IP tĩnh phía trước các Standard LB regional</td></tr>
+<tr><td>Gateway Load Balancer</td><td>Regional</td><td>L3/L4</td><td>Chèn NVA bên thứ ba trong suốt (bump-in-the-wire)</td></tr></tbody></table></div>
+<h3>Cây quyết định</h3>
+<div class="flow"><div class="node">Traffic HTTP(S)?</div><div class="arrow">↓ Có</div><div class="node">Global (nhiều region, user toàn cầu)? → Front Door (+ App Gateway regional nếu cần WAF/route nội bộ). Chỉ một region → Application Gateway</div><div class="arrow">↓ Không (TCP/UDP)</div><div class="node">Global? → Cross-region Load Balancer hoặc Traffic Manager (DNS). Regional → Standard Load Balancer</div><div class="arrow">↓ Chèn NVA trong suốt</div><div class="node">Gateway Load Balancer; NVA HA trong hub → Standard internal LB với HA ports</div></div>
+<p><strong>So với AWS/GCP</strong>: Front Door ≈ CloudFront + Global Accelerator + WAF ≈ global external Application LB + Cloud CDN + Cloud Armor; Application Gateway ≈ ALB; Load Balancer ≈ NLB ≈ passthrough Network LB; Traffic Manager ≈ Route 53 routing policies; Azure Firewall ≈ AWS Network Firewall ≈ Cloud NGFW.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Web app chạy ở hai region, user toàn cầu, cần WAF, caching, failover tức thời không phụ thuộc DNS TTL</td><td>Azure Front Door Premium/Standard + WAF policy</td><td>Traffic Manager phụ thuộc DNS TTL, không WAF/cache; App Gateway chỉ regional.</td></tr>
+<tr><td>Ứng dụng TCP không phải HTTP ở hai region, cần định tuyến user tới region gần nhất</td><td>Traffic Manager performance routing (hoặc cross-region Load Balancer)</td><td>Front Door/App Gateway chỉ HTTP(S).</td></tr>
+<tr><td>Web nội bộ một region, routing theo path /api và /images, end-to-end TLS, WAF</td><td>Application Gateway v2 WAF (private frontend)</td><td>Standard LB là L4; Front Door cho public global.</td></tr>
+<tr><td>Kiểm soát outbound từ tất cả spoke: chỉ cho phép FQDN được duyệt, kiểm tra TLS, IDPS</td><td>Azure Firewall Premium trong hub + UDR 0.0.0.0/0</td><td>NSG không lọc FQDN/TLS; NAT Gateway không kiểm tra traffic.</td></tr>
+<tr><td>Admin RDP vào VM mà không có public IP, không VPN</td><td>Azure Bastion (Standard/Premium cho native client, session recording ở Premium)</td><td>Mở port 3389 public vi phạm bảo mật; JIT vẫn cần public IP/port mở có thời hạn.</td></tr>
+<tr><td>Viết rule NSG cho tầng web/app/db mà không phụ thuộc IP khi VM scale</td><td>Application Security Groups</td><td>Rule theo IP vỡ khi IP đổi; service tag chỉ cho dịch vụ Azure.</td></tr>
+<tr><td>Public IP của ứng dụng tài chính cần bảo vệ DDoS có hỗ trợ rapid response và bảo hiểm chi phí scale-out</td><td>DDoS Network Protection</td><td>Infrastructure protection mặc định không có rapid response/cost protection; IP Protection không có DRR.</td></tr>
+<tr><td>Chèn NVA firewall bên thứ ba trong suốt trước Standard LB public, không sửa UDR</td><td>Gateway Load Balancer</td><td>UDR phức tạp, dễ asymmetric routing; Front Door không chèn NVA.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-security-lb" class="exam-tips"><h3 id="exam-tips-network-security-lb">Tóm tắt</h3><div class="body">
+<ul><li>NSG + ASG (L4, miễn phí) → Azure Firewall (tập trung, FQDN; Premium: TLS inspection, IDPS, URL) → WAF (L7 trên Front Door/App Gateway).</li>
+<li>DDoS Network Protection (VNet, DRR, cost protection) vs IP Protection; Bastion thay public RDP/SSH.</li>
+<li>Hiệu năng: Accelerated Networking, proximity placement group, Front Door edge, ExpressRoute FastPath/Global Reach.</li>
+<li>HTTP global → Front Door; HTTP regional → App Gateway v2; non-HTTP regional → Standard LB; non-HTTP global → Traffic Manager / cross-region LB; NVA trong suốt → Gateway LB.</li>
+<li>Đã/đang retire: Basic LB và Basic public IP (09/2025), App Gateway v1, Front Door classic.</li></ul>
+</div></aside>

@@ -1,0 +1,62 @@
+<details class="topic" data-track="AWS Well-Architected Framework &amp; Tool">
+<summary><span class="t-title">AWS Well-Architected Framework &amp; Tool</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Well-Architected Framework là bộ nguyên tắc giúp đánh giá và cải thiện kiến trúc hệ thống theo AWS Best Practices.</p>
+<h3>6 Pillars</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Pillar</th><th scope="col">Mục đích</th></tr></thead><tbody><tr><td>Operational Excellence</td><td>Tự động hóa và cải thiện quá trình vận hành.</td></tr>
+<tr><td>Security</td><td>Bảo vệ hệ thống, dữ liệu và quyền truy cập.</td></tr>
+<tr><td>Reliability</td><td>Đảm bảo khả năng chịu lỗi và khôi phục.</td></tr>
+<tr><td>Performance Efficiency</td><td>Sử dụng tài nguyên phù hợp để đạt hiệu năng tốt.</td></tr>
+<tr><td>Cost Optimization</td><td>Tối ưu chi phí, tránh lãng phí tài nguyên.</td></tr>
+<tr><td>Sustainability</td><td>Sử dụng tài nguyên hiệu quả, giảm tác động môi trường.</td></tr></tbody></table></div>
+<h3>AWS Well-Architected Tool</h3>
+<p>Công cụ miễn phí giúp đánh giá Workload dựa trên Framework, xác định rủi ro và theo dõi kế hoạch cải thiện.</p>
+<div class="flow"><div class="node">Define Workload</div>
+<div class="arrow">↓</div>
+<div class="node">Answer Review Questions</div>
+<div class="arrow">↓</div>
+<div class="node">Identify Risks</div>
+<div class="arrow">↓</div>
+<div class="node">Improvement Plan</div></div>
+<p>Tool không tự sửa kiến trúc hoặc cấu hình tài nguyên.</p>
+<p>Dùng khi: Review kiến trúc trước khi triển khai Production hoặc đánh giá hệ thống hiện có.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Trusted Advisor">
+<summary><span class="t-title">AWS Trusted Advisor</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Trusted Advisor tự động kiểm tra môi trường AWS và đưa ra khuyến nghị giúp tối ưu chi phí, bảo mật, hiệu năng và khả năng chịu lỗi.</p>
+<div class="flow"><div class="node">AWS Account / Resources</div>
+<div class="arrow">↓</div>
+<div class="node">Trusted Advisor Checks</div>
+<div class="arrow">↓</div>
+<div class="node">Recommendations</div>
+<div class="arrow">↓</div>
+<div class="node">Review / Remediation</div></div>
+<h3>6 nhóm kiểm tra</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Category</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Cost Optimization</td><td>Phát hiện EC2 nhàn rỗi, EIP không sử dụng.</td></tr>
+<tr><td>Performance</td><td>Phát hiện tài nguyên có thể được tối ưu hiệu năng.</td></tr>
+<tr><td>Security</td><td>Phát hiện cấu hình public hoặc quyền truy cập rủi ro.</td></tr>
+<tr><td>Fault Tolerance</td><td>Đề xuất Backup, Multi-AZ.</td></tr>
+<tr><td>Service Quotas</td><td>Cảnh báo hạn mức tài nguyên sắp đầy.</td></tr>
+<tr><td>Operational Excellence</td><td>Đề xuất cải thiện vận hành hệ thống.</td></tr></tbody></table></div>
+<h3>Support Plans</h3>
+<ul><li>Basic Support: Chỉ hỗ trợ một số nhóm kiểm tra.</li>
+<li>Business Support+, Enterprise Support, Unified Operations: Truy cập đầy đủ Checks và Trusted Advisor API. </li></ul>
+<h3>  AWS Support</h3>
+<p>Trusted Advisor không cần cài Agent và không tự động sửa tài nguyên theo mặc định.</p>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-whitepaperandarchitectur" class="exam-tips"><h3 id="exam-tips-whitepaperandarchitectur">Tóm tắt &amp; So sánh</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Well-Architected Framework</td><td>Bộ nguyên tắc thiết kế kiến trúc.</td></tr>
+<tr><td>Well-Architected Tool</td><td>Review kiến trúc theo 6 Pillars.</td></tr>
+<tr><td>Trusted Advisor</td><td>Tự động kiểm tra tài nguyên và đưa ra khuyến nghị.</td></tr>
+<tr><td>AWS Config</td><td>Kiểm tra cấu hình theo Compliance Rules.</td></tr>
+<tr><td>Compute Optimizer</td><td>Đề xuất cấu hình tài nguyên dựa trên mức sử dụng.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Review thiết kế kiến trúc → Well-Architected Tool
+Tìm vấn đề trên Account   → Trusted Advisor
+Kiểm tra Compliance      → AWS Config
+Right-sizing tài nguyên  → Compute Optimizer</code></pre>
+</div></aside>

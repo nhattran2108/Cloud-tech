@@ -1,0 +1,120 @@
+<details class="topic" data-track="AWS Organizations: OU &amp; các loại policy">
+<summary><span class="t-title">AWS Organizations: OU &amp; các loại policy</span></summary>
+<div class="body">
+<h3>Cấu trúc khuyến nghị</h3>
+<pre class="flow-diagram"><code class="language-text">Root
+├── Management account (billing, Organizations, ít workload nhất có thể)
+├── OU Security    → Log Archive, Audit/Security Tooling (delegated admin GuardDuty, Security Hub, Config)
+├── OU Infrastructure → Network (Transit Gateway, DNS), Shared Services, CI/CD Tooling
+├── OU Workloads
+│     ├── OU Prod
+│     └── OU NonProd
+├── OU Sandbox
+└── OU Suspended (SCP deny-all cho account chờ đóng)</code></pre>
+<h3>Các loại policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Tác dụng</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>SCP (service control policy)</td><td>Giới hạn quyền tối đa của principal (user/role) trong member account</td><td>Không cấp quyền; không ảnh hưởng management account và service-linked role; từ 09/2025 hỗ trợ đầy đủ ngôn ngữ IAM policy</td></tr>
+<tr><td>RCP (resource control policy)</td><td>Giới hạn quyền tối đa trên <em>resource</em> (S3, STS, KMS, SQS, Secrets Manager...) kể cả principal bên ngoài org</td><td>Dùng làm data perimeter: chặn truy cập từ ngoài tổ chức</td></tr>
+<tr><td>Declarative policy</td><td>Áp cấu hình bắt buộc cho dịch vụ ở control plane (ví dụ IMDSv2, chặn public AMI/snapshot sharing, VPC Block Public Access)</td><td>Hiệu lực cả với API mới của dịch vụ, không cần liệt kê action</td></tr>
+<tr><td>Tag policy</td><td>Chuẩn hóa key/value tag</td><td>Báo cáo non-compliant; có thể enforce cho một số resource type</td></tr>
+<tr><td>Backup policy</td><td>Áp backup plan AWS Backup cho account trong OU</td><td>Quản lý tập trung</td></tr>
+<tr><td>AI services opt-out, chat applications policy</td><td>Kiểm soát dùng dữ liệu cho AI service, quyền ứng dụng chat</td><td>Ít gặp trong đề</td></tr></tbody></table></div>
+<h3>Đánh giá quyền trong member account</h3>
+<div class="flow"><div class="node">Explicit Deny ở bất kỳ policy nào → Deny</div>
+<div class="arrow">↓</div>
+<div class="node">SCP của mọi cấp (root → OU → account) đều phải cho phép</div>
+<div class="arrow">↓</div>
+<div class="node">RCP (nếu resource thuộc service hỗ trợ) phải cho phép</div>
+<div class="arrow">↓</div>
+<div class="node">Identity policy / resource policy cấp Allow, permissions boundary và session policy cho phép</div>
+<div class="arrow">↓</div>
+<div class="node">Allow</div></div>
+<h3>Mẫu SCP hay gặp</h3>
+<pre><code class="language-text">{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "DenyOutsideApprovedRegions",
+    "Effect": "Deny",
+    "NotAction": ["iam:*", "organizations:*", "sts:*", "support:*", "cloudfront:*", "route53:*"],
+    "Resource": "*",
+    "Condition": {
+      "StringNotEquals": { "aws:RequestedRegion": ["ap-southeast-1", "us-east-1"] },
+      "ArnNotLike": { "aws:PrincipalARN": "arn:aws:iam::*:role/OrgAdminRole" }
+    }
+  }]
+}</code></pre>
+<ul><li>Các SCP khác: chặn tắt CloudTrail/GuardDuty/Config, chặn rời organization (<code>organizations:LeaveOrganization</code>), bắt buộc tag khi tạo resource, chặn dùng root user.</li>
+<li>Kiểm thử SCP ở OU sandbox trước; SCP sai có thể chặn cả pipeline deploy.</li></ul>
+<h3>Delegated administrator &amp; trusted access</h3>
+<p>Nhiều dịch vụ (Config, GuardDuty, Security Hub, StackSets, Firewall Manager, IAM Access Analyzer, Systems Manager, Backup...) cho phép chỉ định một member account làm delegated admin, để vận hành tập trung mà không dùng management account. Trusted access cho phép dịch vụ tạo resource/role trong mọi account.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Control Tower: landing zone &amp; controls">
+<summary><span class="t-title">AWS Control Tower: landing zone &amp; controls</span></summary>
+<div class="body">
+<h3>Landing zone</h3>
+<ul><li>Dựng trên Organizations: OU Security với account <strong>Log Archive</strong> (CloudTrail org trail, Config log) và <strong>Audit</strong> (truy cập cross-account cho security team, nhận thông báo).</li>
+<li>Tích hợp IAM Identity Center để đăng nhập tập trung.</li>
+<li>Phát hiện <strong>landing zone drift</strong> (ví dụ ai đó di chuyển account giữa OU bằng Organizations, sửa SCP do Control Tower quản lý) → sửa bằng <em>Re-register OU</em> / repair / update landing zone.</li></ul>
+<h3>Controls (guardrails)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Behavior</th><th scope="col">Cơ chế triển khai</th><th scope="col">Thời điểm tác dụng</th></tr></thead><tbody><tr><td>Preventive</td><td>SCP, RCP, declarative policy</td><td>Chặn API call vi phạm</td></tr>
+<tr><td>Detective</td><td>AWS Config rule</td><td>Phát hiện resource đã vi phạm</td></tr>
+<tr><td>Proactive</td><td>CloudFormation Hooks</td><td>Chặn resource không tuân thủ trước khi CloudFormation tạo</td></tr></tbody></table></div>
+<p>Phân loại guidance: <strong>mandatory</strong> (luôn bật, không tắt), <strong>strongly recommended</strong>, <strong>elective</strong>. Controls bật theo OU.</p>
+<h3>Cung cấp account</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Account Factory (console / Service Catalog product)</td><td>Tạo account vào OU với baseline Control Tower; gọi được qua API Service Catalog</td></tr>
+<tr><td>Account Factory Customization (AFC)</td><td>Gắn <em>blueprint</em> (Service Catalog product chứa CloudFormation/Terraform) để tùy biến khi tạo/cập nhật account</td></tr>
+<tr><td>Account Factory for Terraform (AFT)</td><td>GitOps bằng Terraform: request account trong repo, pipeline tạo account + customization</td></tr>
+<tr><td>Customizations for Control Tower (CfCT)</td><td>Solution: manifest + CloudFormation template/SCP trong repo → CodePipeline triển khai qua StackSets/Organizations, tự chạy khi có lifecycle event</td></tr></tbody></table></div>
+<h3>Lifecycle event</h3>
+<div class="flow"><div class="node">Account Factory tạo account xong</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge (management account): Control Tower lifecycle event <code>CreateManagedAccount</code></div>
+<div class="arrow">↓</div>
+<div class="node">Lambda / Step Functions / CfCT pipeline</div>
+<div class="arrow">↓</div>
+<div class="node">Baseline bổ sung: VPC chuẩn, IAM role, đăng ký vào hệ thống nội bộ</div></div>
+<p>Dùng lifecycle event thay vì sự kiện <code>CreateAccount</code> của Organizations, vì lifecycle event chỉ phát khi Control Tower đã hoàn tất baseline.</p>
+</div>
+</details>
+<details class="topic" data-track="Mẫu tự động hóa đa account">
+<summary><span class="t-title">Mẫu tự động hóa đa account</span></summary>
+<div class="body">
+<h3>Công cụ theo mục đích</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Triển khai baseline resource cho nhiều account/Region</td><td>CloudFormation StackSets (service-managed, auto-deployment)</td></tr>
+<tr><td>Cho team tự phục vụ sản phẩm đã chuẩn hóa</td><td>Service Catalog (portfolio chia sẻ cho OU, launch constraint dùng role riêng, TagOptions)</td></tr>
+<tr><td>Chia sẻ resource (subnet, Transit Gateway, Route 53 Resolver rule, License)</td><td>AWS RAM, chia sẻ trong organization</td></tr>
+<tr><td>Quyền truy cập người dùng</td><td>IAM Identity Center: permission set gán cho group theo account</td></tr>
+<tr><td>Chạy tác vụ vận hành nhiều account</td><td>Systems Manager Automation multi-account/Region, Quick Setup</td></tr>
+<tr><td>Gom event về một nơi</td><td>EventBridge: rule ở account nguồn gửi tới event bus trung tâm (resource policy cho phép org)</td></tr>
+<tr><td>Log/audit tập trung</td><td>CloudTrail organization trail, Config aggregator, CloudWatch cross-account observability</td></tr>
+<tr><td>Bảo mật tập trung</td><td>GuardDuty, Security Hub, Inspector, Macie, Firewall Manager với delegated admin + auto-enable account mới</td></tr></tbody></table></div>
+<h3>Event bus trung tâm</h3>
+<pre class="flow-diagram"><code class="language-text">Account A ── rule (detail-type: "GuardDuty Finding") ─┐
+Account B ── rule ────────────────────────────────────┼─► Event bus "central" (Security account)
+Account C ── rule ────────────────────────────────────┘     policy: aws:PrincipalOrgID = o-xxxx
+                                                              └─► rule → Lambda / SNS / Step Functions</code></pre>
+<p>Rule gửi cross-account cần IAM role cho EventBridge (target là event bus ở account khác) và resource policy của bus đích. Dùng điều kiện <code>aws:PrincipalOrgID</code> thay vì liệt kê từng account.</p>
+<h3>Service Catalog trong DevOps</h3>
+<ul><li>Product = CloudFormation template (hoặc Terraform) có version; portfolio chia sẻ cho account/OU.</li>
+<li><strong>Launch constraint</strong>: product được launch bằng IAM role chỉ định, user cuối không cần quyền tạo resource.</li>
+<li>Cập nhật version product → người dùng update provisioned product; có thể tự động bằng pipeline.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Không ai trong account member được tắt CloudTrail, kể cả admin</td><td>SCP Deny <code>cloudtrail:StopLogging</code>, <code>DeleteTrail</code></td><td>IAM policy có thể bị admin account sửa; SCP không bị sửa từ member account</td></tr>
+<tr><td>Chặn truy cập S3/KMS từ principal ngoài organization, kể cả khi bucket policy cho phép</td><td>RCP với điều kiện <code>aws:PrincipalOrgID</code></td><td>SCP chỉ giới hạn principal trong org, không chặn principal bên ngoài</td></tr>
+<tr><td>Bắt buộc IMDSv2 cho mọi EC2 mới toàn org, kể cả API mới</td><td>Declarative policy cho EC2</td><td>SCP với điều kiện cũng làm được nhưng declarative policy áp ở control plane, ít bảo trì</td></tr>
+<tr><td>Account mới tạo qua Account Factory phải tự có VPC chuẩn và role vận hành</td><td>CfCT hoặc AFC blueprint; hoặc EventBridge lifecycle event <code>CreateManagedAccount</code> → automation</td><td>Bắt event CreateAccount của Organizations có thể chạy trước khi baseline xong</td></tr>
+<tr><td>Chặn tạo resource không tuân thủ trước khi CloudFormation tạo trong mọi account</td><td>Control Tower proactive control (CloudFormation Hooks)</td><td>Detective control chỉ phát hiện sau khi tạo</td></tr>
+<tr><td>Team ứng dụng tự tạo môi trường chuẩn mà không có quyền IAM rộng</td><td>Service Catalog product + launch constraint</td><td>Cấp quyền admin cho team vi phạm least privilege</td></tr>
+<tr><td>Control Tower báo drift sau khi ai đó chuyển account sang OU khác trong Organizations console</td><td>Re-register OU / update landing zone trong Control Tower</td><td>Thay đổi phải thực hiện qua Control Tower</td></tr>
+<tr><td>Quản trị GuardDuty toàn org nhưng không dùng management account hằng ngày</td><td>Delegated administrator ở Security account + auto-enable</td><td>Dùng management account cho vận hành trái best practice</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-multi-account" class="exam-tips"><h3 id="exam-tips-multi-account">Tóm tắt</h3><div class="body">
+<ul><li>SCP giới hạn principal; RCP giới hạn resource; declarative policy ép cấu hình dịch vụ; không policy nào tự cấp quyền.</li>
+<li>Control Tower: landing zone (Log Archive, Audit), controls preventive/detective/proactive, Account Factory/AFC/AFT/CfCT, lifecycle event CreateManagedAccount.</li>
+<li>Tự động hóa đa account: StackSets, Service Catalog, RAM, Identity Center, central event bus với aws:PrincipalOrgID, delegated admin.</li></ul>
+</div></aside>

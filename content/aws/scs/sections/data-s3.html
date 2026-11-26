@@ -1,0 +1,145 @@
+<details class="topic" data-track="Kiểm soát truy cập S3 và data perimeter">
+<summary><span class="t-title">Kiểm soát truy cập S3 và data perimeter</span></summary>
+<div class="body">
+<h3>Các lớp kiểm soát</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Chức năng</th><th scope="col">Lưu ý thi</th></tr></thead><tbody>
+<tr><td>Block Public Access (account / bucket / access point)</td><td>Ghi đè mọi ACL/policy public</td><td>Bật mặc định cho bucket mới; bật ở cấp account để chặn toàn bộ; ép toàn org bằng SCP/S3 policy</td></tr>
+<tr><td>Object Ownership = BucketOwnerEnforced</td><td>Tắt ACL, bucket owner sở hữu mọi object</td><td>Mặc định cho bucket mới; giải quyết lỗi cross-account upload mà owner không đọc được</td></tr>
+<tr><td>Bucket policy</td><td>Resource-based policy chính</td><td>Deny theo aws:SecureTransport, aws:SourceVpce, aws:PrincipalOrgID, mã hóa</td></tr>
+<tr><td>Access point</td><td>Endpoint riêng với policy riêng cho từng ứng dụng; có thể giới hạn VPC-only</td><td>Ủy quyền từ bucket policy sang access point (điều kiện s3:DataAccessPointAccount)</td></tr>
+<tr><td>Multi-Region Access Point</td><td>Một endpoint toàn cầu tới bucket nhiều Region</td><td>Có policy riêng</td></tr>
+<tr><td>S3 Access Grants</td><td>Ánh xạ danh tính (IAM, user/group Identity Center) → prefix S3, cấp credential tạm</td><td>Hàng nghìn người dùng/prefix, không làm phình bucket policy</td></tr>
+<tr><td>Presigned URL</td><td>Truy cập tạm thời theo quyền người ký</td><td>Xem section federation</td></tr></tbody></table></div>
+<h3>Data perimeter cho S3</h3>
+<pre class="flow-diagram"><code class="language-text">Identity perimeter : chỉ principal của org → bucket policy aws:PrincipalOrgID (hoặc RCP)
+Resource perimeter : principal chỉ dùng bucket của org → SCP / VPC endpoint policy aws:ResourceOrgID
+Network perimeter  : chỉ truy cập từ mạng tin cậy → bucket policy aws:SourceVpce / aws:SourceIp
+Ngoại lệ           : aws:PrincipalIsAWSService, aws:ViaAWSService cho dịch vụ AWS truy cập thay bạn</code></pre>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "DenyOutsideVpce", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::confidential", "arn:aws:s3:::confidential/*"],
+      "Condition": {
+        "StringNotEquals": { "aws:SourceVpce": "vpce-0abc1234" },
+        "ArnNotLike": { "aws:PrincipalArn": "arn:aws:iam::111122223333:role/BreakGlass" } } },
+    { "Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::confidential", "arn:aws:s3:::confidential/*"],
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } } }
+  ]
+}</code></pre>
+<p>Bẫy: deny theo aws:SourceVpce chặn luôn truy cập từ console/ngoài VPC của admin — thêm ngoại lệ có kiểm soát. Nếu tự khóa mọi principal, dùng centralized root access (S3UnlockBucketPolicy) hoặc root của account.</p>
+<h3>VPC endpoint cho S3</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Gateway endpoint</th><th scope="col">Interface endpoint (PrivateLink)</th></tr></thead><tbody>
+<tr><td>Cơ chế</td><td>Route table prefix list</td><td>ENI với IP private</td></tr>
+<tr><td>Truy cập từ on-prem / VPC peering</td><td>Không</td><td>Có (qua DX/VPN)</td></tr>
+<tr><td>Phí</td><td>Không</td><td>Theo giờ + GB</td></tr>
+<tr><td>Endpoint policy</td><td>Có</td><td>Có</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Statement": [{
+    "Effect": "Allow", "Principal": "*", "Action": "s3:*", "Resource": "*",
+    "Condition": { "StringEquals": { "aws:ResourceOrgID": "o-exampleorgid" } }
+  }]
+}</code></pre>
+<p>Endpoint policy trên chỉ cho request qua endpoint tới bucket thuộc org → chặn exfiltrate sang bucket cá nhân. Lưu ý một số bucket do AWS sở hữu (ví dụ repository package của Amazon Linux) cần ngoại lệ theo ARN.</p>
+</div>
+</details>
+<details class="topic" data-track="Mã hóa S3 at rest">
+<summary><span class="t-title">Mã hóa S3 at rest</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu</th><th scope="col">Key</th><th scope="col">Audit / kiểm soát</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>SSE-S3</td><td>Do S3 quản lý</td><td>Không có key policy, không log sử dụng key</td><td>Mặc định cho mọi object mới (từ 01/2023)</td></tr>
+<tr><td>SSE-KMS</td><td>KMS key (AWS managed hoặc customer managed)</td><td>Key policy, CloudTrail Decrypt, tách quyền dữ liệu/key</td><td>Cần kiểm soát ai giải mã, cross-account, audit</td></tr>
+<tr><td>DSSE-KMS</td><td>Hai lớp mã hóa với KMS</td><td>Như SSE-KMS</td><td>Quy định yêu cầu mã hóa hai lớp</td></tr>
+<tr><td>SSE-C</td><td>Khách hàng gửi key trong mỗi request</td><td>S3 không lưu key</td><td>Bị chặn mặc định ở bucket mới từ 04/2026 (BlockedEncryptionTypes); muốn dùng phải đặt BlockedEncryptionTypes = NONE</td></tr>
+<tr><td>Client-side</td><td>Ứng dụng tự mã hóa (S3 Encryption Client, KMS hoặc key riêng)</td><td>AWS không thấy plaintext</td><td>Yêu cầu dữ liệu đã mã hóa trước khi rời ứng dụng</td></tr></tbody></table></div>
+<h3>Ép mã hóa</h3>
+<ul><li>Default encryption của bucket (SSE-KMS + key cụ thể) — áp tự động khi request không chỉ định.</li>
+<li>Bucket policy deny PutObject nếu header <code>s3:x-amz-server-side-encryption</code> khác "aws:kms" hoặc <code>s3:x-amz-server-side-encryption-aws-kms-key-id</code> khác ARN key quy định.</li>
+<li>S3 Bucket Keys: giảm số lần gọi KMS (và chi phí, throttling) — encryption context thành ARN bucket.</li>
+<li>Đổi default encryption không mã hóa lại object cũ: dùng S3 Batch Operations (copy) để re-encrypt.</li></ul>
+<h3>Lỗi thường gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân</th></tr></thead><tbody>
+<tr><td>Cross-account đọc object SSE-KMS bị 403</td><td>Thiếu kms:Decrypt trong key policy cho account đọc hoặc object dùng aws/s3 (không chia sẻ được)</td></tr>
+<tr><td>Upload multipart SSE-KMS lỗi</td><td>Thiếu kms:GenerateDataKey và kms:Decrypt (multipart cần cả Decrypt)</td></tr>
+<tr><td>Replication object SSE-KMS không chạy</td><td>Replication config chưa chỉ định replica KMS key; role replication thiếu quyền Decrypt (nguồn) / Encrypt (đích)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Toàn vẹn, retention và backup chống ransomware">
+<summary><span class="t-title">Toàn vẹn, retention và backup chống ransomware</span></summary>
+<div class="body">
+<h3>Toàn vẹn dữ liệu (Skill 5.2.2)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Đặc điểm</th></tr></thead><tbody>
+<tr><td>Versioning</td><td>Giữ mọi phiên bản; xóa tạo delete marker. Nền tảng của Object Lock và replication</td></tr>
+<tr><td>MFA Delete</td><td>Yêu cầu MFA khi xóa version/đổi trạng thái versioning; chỉ root bật qua CLI/API</td></tr>
+<tr><td>S3 Object Lock — governance</td><td>Chặn xóa/ghi đè trong retention; user có s3:BypassGovernanceRetention vượt được</td></tr>
+<tr><td>S3 Object Lock — compliance</td><td>Không ai (kể cả root) xóa hay rút ngắn retention</td></tr>
+<tr><td>Legal hold</td><td>Giữ không thời hạn tới khi gỡ, độc lập retention</td></tr>
+<tr><td>S3 Glacier Vault Lock</td><td>Vault lock policy (ví dụ deny xóa archive dưới 365 ngày): InitiateVaultLock → 24 giờ kiểm thử → CompleteVaultLock, sau đó bất biến</td></tr>
+<tr><td>Checksum</td><td>CRC/SHA khi upload, xác minh object không đổi</td></tr>
+<tr><td>Ký số</td><td>AWS Signer (code), KMS asymmetric Sign/Verify cho file/tài liệu</td></tr></tbody></table></div>
+<h3>Lifecycle và retention (Skill 5.2.3)</h3>
+<ul><li>S3 Lifecycle: transition theo tuổi object, expiration, xóa noncurrent version sau N ngày, dọn multipart dở.</li>
+<li>EFS lifecycle: chuyển file ít truy cập sang Infrequent Access/Archive, chuyển về Standard khi được truy cập lại.</li>
+<li>FSx for Lustre: backup tự động hằng ngày (file system persistent) với retention cấu hình, backup thủ công, hoặc qua AWS Backup.</li>
+<li>CloudWatch Logs retention, CloudTrail log trên S3 lifecycle sang Glacier.</li></ul>
+<h3>Backup và chống ransomware (Skill 5.2.4)</h3>
+<pre class="flow-diagram"><code class="language-text">Workload account                         Backup account (OU riêng, SCP bảo vệ)
+AWS Backup plan (tag-based)  ──copy──►   Backup vault + Vault Lock (compliance)
+  ├── EBS, RDS, DynamoDB, EFS, S3...        hoặc logically air-gapped vault
+  └── vault cục bộ                          ├── cross-Region copy
+Organizations backup policy ép plan          └── restore testing định kỳ</code></pre>
+<ul><li>AWS Backup Vault Lock: governance (gỡ được bởi người có quyền) hoặc compliance (sau thời gian cooling-off thì bất biến, kể cả root).</li>
+<li>Logically air-gapped vault: chia sẻ qua RAM để restore từ account khác; bản sao bị khóa mặc định.</li>
+<li>Backup Audit Manager: framework kiểm tra backup có tuân thủ (tần suất, retention, mã hóa, cross-Region).</li>
+<li>GuardDuty Malware Protection for AWS Backup: quét recovery point trước khi restore.</li>
+<li>Amazon Data Lifecycle Manager: tự tạo/xóa/copy (cross-Region, cross-account) EBS snapshot và EBS-backed AMI theo tag.</li>
+<li>EBS snapshot lock và Recycle Bin (rule giữ snapshot/AMI bị xóa trong khoảng thời gian, có rule lock) chống xóa có chủ đích.</li>
+<li>AWS DataSync: truyền dữ liệu on-prem ↔ S3/EFS/FSx bằng TLS, kiểm tra toàn vẹn sau truyền; dùng VPC endpoint cho đường private.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Amazon Macie">
+<summary><span class="t-title">Amazon Macie</span></summary>
+<div class="body">
+<h3>Chức năng</h3>
+<ul><li>Chỉ dành cho S3. Đánh giá bảo mật bucket (public, chia sẻ, mã hóa) và phát hiện dữ liệu nhạy cảm (PII, tài chính, credential).</li>
+<li><strong>Managed data identifiers</strong> (AWS định nghĩa theo quốc gia/loại) + <strong>custom data identifiers</strong> (regex + keyword + khoảng cách) + <strong>allow lists</strong> (giá trị bỏ qua, ví dụ số điện thoại công ty).</li>
+<li><strong>Automated sensitive data discovery</strong>: lấy mẫu liên tục toàn bộ bucket, tính sensitivity score theo bucket, chi phí thấp — cho cái nhìn tổng quát.</li>
+<li><strong>Sensitive data discovery job</strong>: một lần hoặc theo lịch, phạm vi/điều kiện cụ thể, quét sâu — cho bucket quan trọng hoặc yêu cầu kiểm toán.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại finding</th><th scope="col">Ví dụ</th></tr></thead><tbody>
+<tr><td>Policy finding</td><td>Policy:IAMUser/S3BlockPublicAccessDisabled, S3BucketPublic, S3BucketSharedExternally, S3BucketEncryptionDisabled</td></tr>
+<tr><td>Sensitive data finding</td><td>SensitiveData:S3Object/Personal, /Financial, /Credentials, /CustomIdentifier, /Multiple</td></tr></tbody></table></div>
+<h3>Vận hành</h3>
+<ul><li>Kết quả discovery chi tiết (sensitive data discovery results) lưu vào S3 bucket bạn cấu hình, bắt buộc mã hóa bằng KMS key (key policy cho Macie).</li>
+<li>Findings gửi EventBridge và Security Hub → tự động: gắn tag, chuyển object vào bucket cách ly, thông báo data owner.</li>
+<li>Không đọc được object mã hóa SSE-C, hoặc SSE-KMS mà key policy không cho Macie service-linked role → báo lỗi phân loại.</li>
+<li>Multi-account: delegated admin trong Organizations; Regional.</li>
+<li>Macie không tự sửa quyền hay mã hóa — kết hợp Config/EventBridge remediation.</li></ul>
+<div class="flow"><div class="node">Macie sensitive data finding (S3Object/Financial)</div>
+<div class="arrow">↓ EventBridge</div>
+<div class="node">Step Functions: tag object, copy sang quarantine bucket (Object Lock), chặn truy cập, tạo ticket</div></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Bucket chỉ được truy cập từ VPC của ứng dụng</td><td>Gateway endpoint + bucket policy deny khi aws:SourceVpce khác endpoint</td><td>aws:SourceIp không chứa IP private khi qua endpoint.</td></tr>
+<tr><td>Ngăn nhân viên copy dữ liệu sang bucket S3 cá nhân từ trong VPC</td><td>VPC endpoint policy với aws:ResourceOrgID</td><td>Bucket policy của bạn không kiểm soát được bucket của người khác.</td></tr>
+<tr><td>Phải biết ai giải mã object và tách quyền quản trị key với quyền đọc dữ liệu</td><td>SSE-KMS với customer managed key</td><td>SSE-S3 không có audit key/tách quyền.</td></tr>
+<tr><td>Log kiểm toán không được xóa trong 7 năm kể cả bởi root</td><td>Object Lock compliance mode</td><td>Governance mode có bypass; MFA Delete chỉ thêm bước.</td></tr>
+<tr><td>Bảo vệ backup khỏi ransomware có quyền admin ở workload account</td><td>AWS Backup copy cross-account sang vault có Vault Lock compliance (hoặc air-gapped vault)</td><td>Snapshot cùng account có thể bị xóa cùng lúc.</td></tr>
+<tr><td>Tìm số thẻ tín dụng trong hàng nghìn bucket với chi phí thấp, liên tục</td><td>Macie automated sensitive data discovery</td><td>Job quét toàn bộ tốn kém; GuardDuty không phân loại dữ liệu.</td></tr>
+<tr><td>Macie báo lỗi không phân loại được một số object</td><td>Object mã hóa SSE-KMS mà key policy không cho Macie; hoặc SSE-C</td><td>Không phải do thiếu quyền IAM của analyst.</td></tr>
+<tr><td>Đối tác upload object vào bucket của bạn nhưng bạn không đọc được</td><td>Object Ownership = BucketOwnerEnforced</td><td>Do ACL cũ: object thuộc account upload.</td></tr>
+<tr><td>Hàng nghìn người dùng Identity Center cần quyền theo prefix S3</td><td>S3 Access Grants</td><td>Bucket policy bị giới hạn kích thước, khó quản lý.</td></tr>
+<tr><td>Ứng dụng cũ upload bằng SSE-C vào bucket mới bị 403</td><td>Bucket mới chặn SSE-C mặc định; đặt BlockedEncryptionTypes = NONE hoặc chuyển sang SSE-KMS</td><td>Không phải lỗi bucket policy.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-data-s3" class="exam-tips"><h3 id="exam-tips-data-s3">Tóm tắt</h3><div class="body">
+<ul><li>Lớp S3: Block Public Access, BucketOwnerEnforced, bucket policy, access point, Access Grants. Data perimeter: PrincipalOrgID / ResourceOrgID / SourceVpce.</li>
+<li>Mã hóa: SSE-S3 mặc định, SSE-KMS khi cần audit/cross-account, DSSE-KMS hai lớp, SSE-C bị chặn mặc định từ 04/2026; Bucket Keys giảm gọi KMS.</li>
+<li>Toàn vẹn: versioning, Object Lock (governance vs compliance, legal hold), Glacier Vault Lock (24 giờ để xác nhận), checksum, ký số.</li>
+<li>Ransomware: AWS Backup cross-account + Vault Lock / air-gapped vault, DLM, snapshot lock, Recycle Bin, quét malware trước restore.</li>
+<li>Macie: chỉ S3; managed/custom identifiers, allow list; automated discovery vs job; kết quả lưu S3 mã hóa KMS.</li></ul>
+</div></aside>

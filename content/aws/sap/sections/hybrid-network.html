@@ -1,0 +1,180 @@
+<details class="topic" data-track="Kết nối nhiều VPC: Peering, Transit Gateway, Cloud WAN, PrivateLink, Lattice">
+<summary><span class="t-title">Kết nối nhiều VPC: Peering, Transit Gateway, Cloud WAN, PrivateLink, Lattice</span></summary>
+<div class="body">
+<h3>Bảng chọn nhanh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VPC Peering</th><th scope="col">Transit Gateway</th><th scope="col">Cloud WAN</th><th scope="col">PrivateLink</th><th scope="col">VPC Lattice</th></tr></thead><tbody><tr><td>Mô hình</td><td>Point-to-point</td><td>Hub-and-spoke trong Region, peering giữa Region</td><td>Mạng toàn cầu quản lý bằng policy</td><td>Consumer → một service</td><td>Service network cấp ứng dụng</td></tr>
+<tr><td>Transitive routing</td><td>Không</td><td>Có</td><td>Có</td><td>Không áp dụng</td><td>Không áp dụng</td></tr>
+<tr><td>CIDR trùng</td><td>Không</td><td>Không (trừ khi NAT)</td><td>Không (trừ khi NAT)</td><td>Có</td><td>Có</td></tr>
+<tr><td>Chi phí dữ liệu</td><td>Không phí xử lý (chỉ phí truyền cross-AZ/Region)</td><td>Phí attachment/giờ + phí xử lý mỗi GB</td><td>Phí core network edge, attachment, xử lý</td><td>Phí endpoint/giờ + GB</td><td>Phí service/giờ + request/GB</td></tr>
+<tr><td>Phù hợp</td><td>Ít VPC, lưu lượng lớn, cần rẻ và độ trễ thấp</td><td>Hàng chục đến hàng nghìn VPC, kết hợp VPN/DX</td><td>Nhiều Region, phân đoạn (segment) toàn cầu, quản lý tập trung</td><td>Cung cấp API cho account khác/đối tác</td><td>Microservice HTTP/gRPC/TCP xuyên VPC/account, auth bằng IAM</td></tr></tbody></table></div>
+<p>Có thể kết hợp: TGW làm backbone mạng, PrivateLink/Lattice cho service cần cô lập hoặc CIDR trùng, Peering bổ sung cho cặp VPC trao đổi khối lượng rất lớn để tránh phí xử lý của TGW.</p>
+<h3>Transit Gateway ở mức thiết kế</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Quota / đặc điểm</th><th scope="col">Giá trị mặc định</th></tr></thead><tbody><tr><td>Attachment mỗi TGW</td><td>5.000 (adjustable)</td></tr>
+<tr><td>TGW route table mỗi TGW</td><td>20 (adjustable)</td></tr>
+<tr><td>Băng thông VPC attachment</td><td>Đến 100 Gbps mỗi chiều mỗi AZ</td></tr>
+<tr><td>Peering attachment mỗi TGW</td><td>50; giữa hai TGW chỉ một peering</td></tr>
+<tr><td>MTU</td><td>8500 byte giữa VPC, DX, Connect, peering; 1500 qua VPN</td></tr>
+<tr><td>TGW mỗi VPC</td><td>Tối đa 5 (không adjustable)</td></tr>
+<tr><td>Connect peer (GRE + BGP)</td><td>Đến 5 Gbps mỗi peer, 4 peer mỗi Connect attachment</td></tr></tbody></table></div>
+<ul><li><strong>Segmentation</strong>: nhiều TGW route table (Prod, Non-prod, Shared). Association quyết định bảng tra cứu cho traffic vào từ attachment; propagation quyết định route của attachment xuất hiện ở bảng nào.</li>
+<li>TGW inter-Region peering dùng <strong>static route</strong>, không propagation động; Cloud WAN tự động hóa phần này bằng core network policy.</li>
+<li>VPC route table vẫn phải trỏ CIDR đích về TGW; TGW không tự thêm route vào VPC.</li>
+<li>Chuyển từ Peering sang TGW: chú ý chênh lệch MTU gây drop gói jumbo, cập nhật đồng thời cả hai phía.</li></ul>
+<pre class="flow-diagram"><code class="language-text">TGW route tables (cô lập Prod / Dev, cùng dùng Shared Services):
+RT-Prod   : association = Prod VPCs    ; propagation từ Prod VPCs + Shared + DX
+RT-Dev    : association = Dev VPCs     ; propagation từ Dev VPCs + Shared
+RT-Shared : association = Shared VPC   ; propagation từ Prod + Dev + DX
+→ Prod và Dev không có route tới nhau nhưng đều tới Shared.</code></pre>
+<h3>AWS Cloud WAN</h3>
+<p>Mạng WAN toàn cầu do AWS quản lý: khai báo <strong>core network policy</strong> (JSON) gồm edge location (Region), segment, quy tắc gắn attachment vào segment theo tag và chia sẻ giữa segment. Phù hợp khi tổ chức có nhiều Region, nhiều site và muốn routing toàn cầu tự động thay cho nhiều TGW + peering + static route. Có thể peering với TGW sẵn có để chuyển đổi dần.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Direct Connect nâng cao">
+<summary><span class="t-title">AWS Direct Connect nâng cao</span></summary>
+<div class="body">
+<h3>VIF, Direct Connect Gateway và quota quan trọng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Quota / ghi chú</th></tr></thead><tbody><tr><td>Private/Public VIF mỗi dedicated connection</td><td>50; Transit VIF: 4; tổng 51</td></tr>
+<tr><td>VIF mỗi hosted connection</td><td>1</td></tr>
+<tr><td>VGW mỗi Direct Connect gateway</td><td>20 (không tăng)</td></tr>
+<tr><td>Transit Gateway mỗi Direct Connect gateway</td><td>6 (không tăng)</td></tr>
+<tr><td>VIF (private/transit) mỗi DX gateway</td><td>30</td></tr>
+<tr><td>Prefix từ on-prem trên private/transit VIF</td><td>Mặc định 100 mỗi IPv4/IPv6, tăng đến 1.000 bằng prefix controls; vượt ngưỡng → BGP session down</td></tr>
+<tr><td>Prefix AWS quảng bá xuống on-prem qua transit VIF</td><td>200 mỗi TGW (IPv4 + IPv6)</td></tr>
+<tr><td>Prefix trên public VIF</td><td>1.000</td></tr>
+<tr><td>Tốc độ</td><td>Dedicated: 1, 10, 100, 400 Gbps. Hosted: qua partner, nhiều mức từ Mbps đến Gbps</td></tr></tbody></table></div>
+<p>Hệ quả thiết kế: với hàng trăm VPC qua transit VIF, phải <strong>summarize CIDR</strong> (IPAM cấp dải liên tục theo Region) để không vượt giới hạn prefix quảng bá.</p>
+<h3>Mô hình resilience</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Thiết kế</th><th scope="col">Chịu được</th></tr></thead><tbody><tr><td>Maximum resiliency</td><td>2 DX location, mỗi location 2 connection trên thiết bị riêng</td><td>Mất cả một location và thêm một thiết bị</td></tr>
+<tr><td>High resiliency</td><td>2 DX location, mỗi location 1 connection</td><td>Mất một location</td></tr>
+<tr><td>Development and test</td><td>1 location, 2 connection trên thiết bị riêng</td><td>Mất một thiết bị, không chịu được mất location</td></tr>
+<tr><td>Tiết kiệm</td><td>1 DX + Site-to-Site VPN backup</td><td>Mất DX nhưng băng thông dự phòng thấp</td></tr></tbody></table></div>
+<p>LAG (Link Aggregation Group) gộp nhiều connection cùng tốc độ, cùng location thành một logical link; không thay thế cho dự phòng khác location.</p>
+<h3>Điều khiển đường đi bằng BGP</h3>
+<ul><li>Chiều AWS → on-prem: AWS chọn prefix dài nhất trước; cùng prefix thì DX được ưu tiên hơn VPN. Giữa nhiều DX, on-prem gắn BGP community local preference vào prefix quảng bá: <code>7224:7100</code> (thấp), <code>7224:7200</code> (trung bình), <code>7224:7300</code> (cao). Local preference được xét trước AS_PATH.</li>
+<li>Chiều on-prem → AWS: do router on-prem tự quyết (local preference phía on-prem, hoặc AS_PATH/MED tùy thiết kế).</li>
+<li>Public VIF: community <code>7224:9100</code> (Region cục bộ), <code>7224:9200</code> (lục địa), <code>7224:9300</code> (toàn cầu) để giới hạn phạm vi prefix AWS quảng bá.</li>
+<li>Bật BFD để phát hiện lỗi link nhanh hơn BGP hold timer.</li></ul>
+<h3>Mã hóa trên Direct Connect</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>MACsec</td><td>Mã hóa lớp 2, line-rate, trên dedicated connection tốc độ cao tại location hỗ trợ; cần thiết bị on-prem hỗ trợ.</td></tr>
+<tr><td>Site-to-Site VPN qua public VIF</td><td>IPsec tới endpoint public của VPN; bị giới hạn băng thông mỗi tunnel.</td></tr>
+<tr><td>Private IP VPN qua transit VIF</td><td>IPsec dùng IP private, không cần public VIF, kết thúc trên TGW.</td></tr>
+<tr><td>TLS ở tầng ứng dụng</td><td>Thường đủ cho nhiều yêu cầu tuân thủ, không phụ thuộc hạ tầng.</td></tr></tbody></table></div>
+<h3>Direct Connect SiteLink</h3>
+<p>Kết nối các site on-prem với nhau qua backbone AWS giữa các DX location, không đi qua Region. Bật trên từng VIF; tính phí theo giờ và dữ liệu.</p>
+</div>
+</details>
+<details class="topic" data-track="Site-to-Site VPN &amp; tối ưu băng thông">
+<summary><span class="t-title">Site-to-Site VPN &amp; tối ưu băng thông</span></summary>
+<div class="body">
+<h3>Thông số then chốt</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hạng mục</th><th scope="col">Giá trị</th></tr></thead><tbody><tr><td>Standard tunnel</td><td>Đến 1,25 Gbps, đến 140.000 PPS</td></tr>
+<tr><td>Large bandwidth tunnel</td><td>Đến 5 Gbps, đến 400.000 PPS; chỉ trên Transit Gateway hoặc Cloud WAN</td></tr>
+<tr><td>MTU / MSS</td><td>1446 / 1406 byte; không hỗ trợ jumbo frame, không hỗ trợ Path MTU Discovery</td></tr>
+<tr><td>Route từ CGW vào VGW</td><td>100 (dynamic hoặc static), không tăng</td></tr>
+<tr><td>Route từ CGW vào TGW</td><td>1.000</td></tr>
+<tr><td>VPN connection mỗi VGW</td><td>10 (adjustable)</td></tr></tbody></table></div>
+<h3>Tăng băng thông VPN</h3>
+<div class="flow"><div class="node">Nhiều VPN connection (mỗi connection 2 tunnel)</div>
+<div class="arrow">↓ BGP dynamic routing</div>
+<div class="node">Transit Gateway bật VPN ECMP</div>
+<div class="arrow">↓</div>
+<div class="node">Tổng throughput cộng dồn theo số flow</div></div>
+<ul><li>ECMP chỉ có trên TGW với dynamic routing; VGW và static routing không có ECMP.</li>
+<li>Một TCP flow đơn lẻ vẫn bị giới hạn bởi một tunnel.</li>
+<li><strong>Accelerated Site-to-Site VPN</strong>: đi vào AWS tại edge gần nhất qua Global Accelerator, giảm jitter khi site ở xa Region; chỉ dùng với TGW.</li></ul>
+<h3>VGW vs TGW làm đầu cuối VPN</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Virtual Private Gateway</th><th scope="col">Transit Gateway</th></tr></thead><tbody><tr><td>Số VPC</td><td>Một VPC</td><td>Nhiều VPC, nhiều account</td></tr>
+<tr><td>ECMP</td><td>Không</td><td>Có</td></tr>
+<tr><td>Large bandwidth tunnel</td><td>Không</td><td>Có</td></tr>
+<tr><td>Chi phí</td><td>Không phí xử lý dữ liệu của gateway</td><td>Phí attachment + xử lý</td></tr>
+<tr><td>CloudHub (site-to-site qua AWS)</td><td>Có, với nhiều CGW và BGP</td><td>Có, qua TGW route table</td></tr></tbody></table></div>
+<h3>Client VPN vs Verified Access</h3>
+<p>Client VPN cấp kết nối mạng cho người dùng vào VPC. <strong>AWS Verified Access</strong> theo mô hình zero trust: không cần VPN, mỗi request tới ứng dụng nội bộ được đánh giá theo danh tính (Identity Center/OIDC) và trạng thái thiết bị. Đề nói "không muốn cấp quyền truy cập cả mạng, chỉ ứng dụng cụ thể" → Verified Access.</p>
+</div>
+</details>
+<details class="topic" data-track="DNS hybrid &amp; endpoint tập trung">
+<summary><span class="t-title">DNS hybrid &amp; endpoint tập trung</span></summary>
+<div class="body">
+<h3>Route 53 Resolver endpoints</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chiều</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Inbound endpoint</td><td>On-prem → AWS</td><td>DNS on-prem forward zone AWS (PHZ, VPC endpoint) tới IP của inbound endpoint.</td></tr>
+<tr><td>Outbound endpoint + forwarding rule</td><td>AWS → On-prem</td><td>VPC phân giải <code>corp.example.com</code> bằng DNS server on-prem.</td></tr>
+<tr><td>System rule</td><td>Nội bộ</td><td>Ghi đè forwarding rule cho subdomain cần Resolver tự phân giải.</td></tr></tbody></table></div>
+<p>Endpoint đặt ở ít nhất 2 AZ; lưu lượng đi qua DX/VPN. Rule được chia sẻ bằng RAM để mọi account dùng chung outbound endpoint ở Network account.</p>
+<h3>Kiến trúc DNS tập trung</h3>
+<pre class="flow-diagram"><code class="language-text">On-prem DNS ── forward *.aws.example.com ──→ Inbound endpoint (Network VPC)
+                                                │
+Network account: Outbound endpoint + Resolver rules ── RAM ──→ Spoke accounts
+                 Route 53 Profile (PHZ + rules + DNS Firewall) ── RAM ──→ Spoke VPCs
+Spoke VPC query corp.example.com ──→ rule ──→ outbound endpoint ──→ on-prem DNS</code></pre>
+<ul><li><strong>Route 53 Profiles</strong> gom PHZ association, Resolver rule, DNS Firewall rule group, query logging config vào một cấu hình, chia sẻ bằng RAM và gắn vào VPC. Giảm thao tác so với association từng PHZ cross-account (vốn cần authorize ở account sở hữu PHZ rồi associate từ account kia).</li>
+<li>Route 53 Resolver DNS Firewall: chặn domain độc hại/exfiltration qua DNS ở mức VPC; quản lý tập trung qua Firewall Manager.</li></ul>
+<h3>Centralized interface endpoint</h3>
+<p>Thay vì tạo interface endpoint ở mỗi VPC (tốn phí theo giờ × số VPC × số AZ), đặt endpoint trong Shared Services VPC, tắt private DNS, tạo PHZ cho tên service (ví dụ <code>ssm.ap-southeast-1.amazonaws.com</code>) trỏ tới endpoint và chia sẻ PHZ cho các spoke VPC; traffic đi qua TGW. Đánh đổi: phí xử lý TGW và một điểm phụ thuộc chung. Gateway endpoint (S3/DynamoDB) không dùng xuyên TGW/peering được; truy cập S3 từ on-prem qua DX dùng <strong>S3 interface endpoint</strong>.</p>
+</div>
+</details>
+<details class="topic" data-track="Egress tập trung, kiểm tra traffic &amp; xử lý sự cố">
+<summary><span class="t-title">Egress tập trung, kiểm tra traffic &amp; xử lý sự cố</span></summary>
+<div class="body">
+<h3>Centralized egress và inspection</h3>
+<pre class="flow-diagram"><code class="language-text">Spoke VPC (0.0.0.0/0 → TGW)
+   → TGW (RT spoke: 0.0.0.0/0 → Inspection VPC)
+      → Inspection VPC: Network Firewall endpoint hoặc GWLB endpoint → appliance
+         → Egress VPC: NAT Gateway → IGW → Internet
+Chiều về đi ngược lại; bật appliance mode trên attachment inspection VPC
+để giữ đối xứng flow qua cùng AZ (stateful firewall).</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Đặc điểm</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>AWS Network Firewall</td><td>Managed, stateless + stateful (Suricata), lọc domain/TLS SNI, TLS inspection</td><td>Muốn managed, ít vận hành.</td></tr>
+<tr><td>Gateway Load Balancer + appliance bên thứ ba</td><td>GENEVE (port 6081), scale appliance phía sau, endpoint GWLBE trong VPC</td><td>Yêu cầu dùng firewall của vendor hiện có.</td></tr>
+<tr><td>NAT Gateway phân tán mỗi VPC</td><td>Không phí TGW, cô lập tốt</td><td>Ít VPC hoặc lưu lượng egress lớn khiến phí TGW xử lý cao hơn phí NAT.</td></tr></tbody></table></div>
+<p>Đánh đổi chi phí: egress tập trung giảm số NAT Gateway nhưng mọi byte đi qua TGW bị tính phí xử lý. Lưu lượng tới S3/DynamoDB nên đi gateway endpoint tại chỗ thay vì vòng qua egress VPC.</p>
+<h3>Quản lý địa chỉ IP</h3>
+<ul><li><strong>Amazon VPC IPAM</strong>: pool phân cấp theo Region/môi trường, chia sẻ bằng RAM, cấp CIDR không trùng và có thể summarize; giám sát sử dụng IP.</li>
+<li>CIDR trùng với on-prem/đối tác: PrivateLink, VPC Lattice, hoặc Private NAT Gateway (dịch sang dải routable); TGW không tự giải quyết CIDR trùng.</li>
+<li>IPv6: dải toàn cục không trùng, loại bỏ bài toán overlap; egress-only IGW cho outbound; DNS64/NAT64 khi workload IPv6-only cần gọi dịch vụ IPv4.</li></ul>
+<h3>IPv6 và chiến lược dual-stack</h3>
+<p>Động lực: IPv4 public bị tính phí theo giờ cho mỗi địa chỉ (từ 02/2024), dải private dễ trùng khi sáp nhập, IPv4 cạn dần. Không thể tắt IPv4 của VPC, nên lộ trình là <strong>dual-stack trước, IPv6-only cho workload mới</strong>.</p>
+<ol><li>Cấp IPv6: VPC nhận khối /56 (Amazon-provided, BYOIPv6 hoặc từ IPAM pool), mỗi subnet một khối /64.</li>
+<li>Route table: <code>::/0</code> → Internet gateway cho subnet public; <code>::/0</code> → <strong>egress-only Internet gateway</strong> cho subnet private (chỉ chiều ra, thay vai trò NAT với IPv6).</li>
+<li>Security group và NACL: thêm rule IPv6 riêng (rule IPv4 không tự áp cho IPv6); kiểm tra lại vì địa chỉ IPv6 public định tuyến được toàn cầu.</li>
+<li>Lớp truy cập: ALB/NLB dual-stack (ALB có chế độ dual-stack không cần IPv4 public), CloudFront hỗ trợ IPv6, thêm record AAAA trong Route 53.</li>
+<li>Hybrid: Transit Gateway, Direct Connect (BGP IPv6 trên VIF) hỗ trợ IPv6; cập nhật firewall on-prem.</li>
+<li>Ứng dụng: lắng nghe trên IPv6, kiểm tra thư viện, log, allow-list có xử lý địa chỉ IPv6.</li>
+<li>Workload mới: subnet <strong>IPv6-only</strong> (không có đường chuyển subnet IPv4-only thành IPv6-only, phải tạo subnet mới); bật <strong>DNS64</strong> trên subnet và route <code>64:ff9b::/96</code> tới NAT gateway để dùng <strong>NAT64</strong> (có sẵn trên mọi NAT gateway) khi cần gọi dịch vụ chỉ có IPv4.</li></ol>
+<h3>Công cụ xử lý sự cố</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Vì sao A không tới được B (cấu hình)?</td><td>VPC Reachability Analyzer (phân tích tĩnh, chỉ ra thành phần chặn)</td></tr>
+<tr><td>Có đường truy cập nào ngoài ý muốn (ví dụ Internet tới DB)?</td><td>Network Access Analyzer</td></tr>
+<tr><td>Traffic thực tế bị ACCEPT/REJECT?</td><td>VPC Flow Logs, Transit Gateway Flow Logs</td></tr>
+<tr><td>Route trong mạng toàn cầu/TGW đi đâu?</td><td>Network Manager (Route Analyzer) cho TGW/Cloud WAN</td></tr>
+<tr><td>Độ trễ, packet loss tới on-prem</td><td>CloudWatch Network Synthetic Monitor</td></tr>
+<tr><td>Ảnh hưởng Internet tới người dùng cuối</td><td>CloudWatch Internet Monitor</td></tr>
+<tr><td>Cần payload gói tin để IDS phân tích</td><td>Traffic Mirroring</td></tr></tbody></table></div>
+<h3>Chọn Region và AZ theo độ trễ</h3>
+<p>Dùng AZ ID (không dùng tên AZ) khi phối hợp nhiều account để chắc chắn cùng AZ vật lý, ví dụ đặt workload cùng AZ với endpoint của đối tác để tránh phí cross-AZ và giảm độ trễ. Workload cực nhạy độ trễ với người dùng địa phương: Local Zones; với thiết bị 5G: Wavelength; cần dữ liệu ở on-prem: Outposts.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>200 VPC ở 3 Region, nhiều account, cần routing transitive và tách Prod/Dev</td><td>TGW mỗi Region (chia sẻ qua RAM) + inter-Region peering, nhiều TGW route table; hoặc Cloud WAN với segment</td><td>Peering mesh không transitive và bùng nổ số kết nối. Cloud WAN phù hợp nếu đề nhấn "quản lý tập trung bằng policy toàn cầu".</td></tr>
+<tr><td>Cung cấp API cho 50 khách hàng, CIDR có thể trùng, không mở mạng</td><td>PrivateLink (NLB + endpoint service)</td><td>Một chiều consumer → service, hỗ trợ CIDR trùng. Bẫy: TGW/peering cần CIDR không trùng và mở cả mạng.</td></tr>
+<tr><td>On-prem cần truy cập 30 VPC ở 2 Region qua DX, ít VIF nhất</td><td>Transit VIF → Direct Connect gateway → TGW mỗi Region</td><td>Một VIF phục vụ nhiều TGW (tối đa 6 mỗi DXGW). Bẫy: Private VIF + VGW cho từng VPC, hoặc nghĩ DXGW cho VPC nói chuyện với nhau.</td></tr>
+<tr><td>BGP session DX liên tục down sau khi thêm nhiều VPC</td><td>Vượt giới hạn prefix; summarize CIDR (IPAM), hoặc tăng prefix controls cho chiều on-prem → AWS</td><td>Vượt quota prefix làm session chuyển idle. Bẫy: nghĩ do băng thông.</td></tr>
+<tr><td>Hai DX ở hai location, muốn traffic từ AWS về on-prem chỉ đi DX chính, DX phụ để dự phòng</td><td>Gắn community 7224:7300 cho prefix quảng bá trên DX chính, 7224:7100 trên DX phụ</td><td>Local preference community quyết định đường AWS gửi traffic về on-prem và được xét trước AS_PATH. Bẫy: nghĩ community điều khiển chiều on-prem → AWS (chiều đó do router on-prem quyết định).</td></tr>
+<tr><td>Yêu cầu mã hóa traffic trên DX 100 Gbps, không giảm throughput</td><td>MACsec trên dedicated connection hỗ trợ</td><td>VPN tunnel bị giới hạn tối đa 5 Gbps (large bandwidth). Bẫy: chọn VPN over DX cho băng thông cao.</td></tr>
+<tr><td>Cần 8 Gbps qua VPN trong khi chờ DX</td><td>Nhiều VPN trên TGW, dynamic BGP, bật ECMP (hoặc large bandwidth tunnel)</td><td>VGW không có ECMP. Bẫy: một flow vẫn bị giới hạn một tunnel.</td></tr>
+<tr><td>VPC phải phân giải tên on-prem và on-prem phân giải PHZ, cho 100 account</td><td>Inbound + outbound Resolver endpoint ở Network account, chia sẻ rule/Route 53 Profile qua RAM</td><td>Không cần DNS server tự quản trên EC2. Bẫy: tạo endpoint ở từng VPC (tốn phí, khó quản lý).</td></tr>
+<tr><td>Bắt buộc kiểm tra mọi traffic ra Internet bằng firewall của vendor đang dùng</td><td>Inspection VPC với Gateway Load Balancer + appliance, TGW appliance mode</td><td>GWLB scale và giữ đối xứng flow. Bẫy: quên appliance mode → asymmetric routing làm stateful firewall drop.</td></tr>
+<tr><td>Dev không thể SSH tới DB, cần biết thành phần nào chặn mà không gửi traffic</td><td>Reachability Analyzer</td><td>Phân tích cấu hình SG/NACL/route. Bẫy: Flow Logs chỉ cho biết bị REJECT, không chỉ ra rule cụ thể.</td></tr>
+<tr><td>Nhân viên từ xa chỉ cần vào 3 ứng dụng web nội bộ, yêu cầu zero trust</td><td>AWS Verified Access</td><td>Đánh giá từng request theo danh tính và thiết bị. Bẫy: Client VPN cấp quyền mạng rộng.</td></tr>
+<tr><td>Workload mới chạy trong subnet IPv6-only phải gọi API đối tác chỉ có IPv4</td><td>Bật DNS64 trên subnet + route <code>64:ff9b::/96</code> tới NAT gateway (NAT64)</td><td>Resolver tổng hợp địa chỉ IPv6, NAT gateway dịch sang IPv4. Bẫy: thêm IPv4 public cho từng instance, hoặc nghĩ egress-only IGW dịch được sang IPv4.</td></tr>
+<tr><td>Giảm phí IPv4 public của hàng trăm endpoint Internet-facing, không gián đoạn người dùng IPv4</td><td>Chuyển dần sang dual-stack (ALB/NLB, CloudFront, AAAA record), subnet private ra Internet IPv6 qua egress-only IGW</td><td>Dual-stack giữ tương thích IPv4 trong lúc chuyển. Bẫy: chuyển thẳng sang IPv6-only làm mất người dùng IPv4.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-hybrid-network" class="exam-tips"><h3 id="exam-tips-hybrid-network">Tóm tắt</h3><div class="body">
+<ul><li>Peering: rẻ, không transitive. TGW: hub trong Region, 5.000 attachment, 100 Gbps/AZ mỗi VPC attachment, MTU 8500 (VPN 1500). Cloud WAN: mạng toàn cầu bằng policy.</li>
+<li>CIDR trùng → PrivateLink, VPC Lattice hoặc Private NAT; TGW/peering không xử lý được.</li>
+<li>DX: transit VIF → DXGW → TGW (6 TGW/DXGW); prefix on-prem mặc định 100, tối đa 1.000; summarize bằng IPAM. Mã hóa tốc độ cao: MACsec.</li>
+<li>VPN: 1,25 Gbps/tunnel (5 Gbps large bandwidth chỉ TGW/Cloud WAN); ECMP chỉ với TGW + BGP.</li>
+<li>DNS hybrid: inbound/outbound Resolver endpoint tập trung, chia sẻ rule hoặc Route 53 Profile qua RAM.</li>
+<li>Inspection tập trung: Network Firewall hoặc GWLB, bật TGW appliance mode; cân nhắc phí xử lý TGW.</li>
+<li>IPv6: VPC /56, subnet /64; egress-only IGW cho outbound; SG/NACL cần rule IPv6 riêng; dual-stack trước, IPv6-only cho workload mới với DNS64 + NAT64.</li></ul>
+</div></aside>

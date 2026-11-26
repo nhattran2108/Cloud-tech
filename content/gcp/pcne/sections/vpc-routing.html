@@ -1,0 +1,127 @@
+<details class="topic" data-track="Các loại route trong VPC">
+<summary><span class="t-title">Các loại route trong VPC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Nguồn gốc</th><th scope="col">Next hop</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>System default route</td><td>Tự tạo khi tạo VPC</td><td>Default internet gateway (0.0.0.0/0, ::/0)</td><td>Xóa/thay được (ví dụ ép mọi egress qua NVA).</td></tr>
+<tr><td>Subnet route</td><td>Tự tạo cho mỗi range của subnet (local, peering, NCC)</td><td>VPC / VPC peer / NCC hub</td><td>Áp toàn VPC; không tạo được static route trùng/hẹp hơn subnet route.</td></tr>
+<tr><td>Custom static</td><td>Bạn tạo</td><td>Instance, IP, internal passthrough NLB, Classic VPN tunnel, default internet gateway</td><td>Có thể giới hạn theo network tag.</td></tr>
+<tr><td>Custom dynamic</td><td>Cloud Router học qua BGP</td><td>VLAN attachment, Cloud VPN tunnel, Router appliance</td><td>Phạm vi theo dynamic routing mode; không dùng tag.</td></tr>
+<tr><td>Policy-based route</td><td>Bạn tạo</td><td>Internal passthrough NLB hoặc “skip”</td><td>Match theo nguồn, đích, protocol; đánh giá trước mọi route khác; không trao đổi qua peering.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Route priority: số nhỏ hơn được ưu tiên; static route mặc định 1000 (dải 0–65535).</li>
+<li>Network tag trên static route: route chỉ áp cho VM mang tag → dùng để tách đường đi theo nhóm VM (ví dụ VM tag <code>no-ip</code> ra Internet qua NAT appliance).</li>
+<li><strong>So với AWS:</strong> không có route table theo subnet; route ở cấp VPC, nhắm tới VM bằng tag. Hiệu ứng “subnet private” đạt bằng không cấp external IP + Cloud NAT, không phải route table riêng.</li>
+</ul>
+<pre><code class="language-bash"># Route mặc định qua NAT appliance cho VM có tag "egress-nva"
+gcloud compute routes create default-via-nva \
+    --network=prod-vpc --destination-range=0.0.0.0/0 \
+    --next-hop-instance=nva-1 --next-hop-instance-zone=us-central1-a \
+    --tags=egress-nva --priority=800</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Thứ tự chọn route">
+<summary><span class="t-title">Thứ tự chọn route</span></summary>
+<div class="body">
+<div class="flow"><div class="node">1. Đường đặc biệt (special routing path, ví dụ tới metadata server, health check) — bỏ qua mọi route</div>
+<div class="arrow">↓</div>
+<div class="node">2. Policy-based route (theo priority; “skip” → bỏ qua các PBR còn lại)</div>
+<div class="arrow">↓ không khớp / skip</div>
+<div class="node">3. Subnet route khớp → dùng ngay</div>
+<div class="arrow">↓</div>
+<div class="node">4. PSC endpoint cho Google APIs global</div>
+<div class="arrow">↓</div>
+<div class="node">5. Longest prefix match giữa static và dynamic route</div>
+<div class="arrow">↓ cùng prefix</div>
+<div class="node">6. Loại route: local &gt; NCC dynamic &gt; peering; bỏ next hop không dùng được</div>
+<div class="arrow">↓</div>
+<div class="node">7. Priority (số nhỏ nhất)</div>
+<div class="arrow">↓ vẫn hòa</div>
+<div class="node">8. Nhóm ưu tiên: static (instance / Classic VPN) &gt; dynamic &gt; ILB next hop &gt; default internet gateway</div>
+<div class="arrow">↓</div>
+<div class="node">9. Một route → gửi; nhiều route cùng nhóm → ECMP (hash 5-tuple); không có → drop</div></div>
+<ul>
+<li>Chỉ <strong>policy-based route</strong> mới tác động được traffic khớp subnet route (ví dụ ép east-west giữa hai subnet qua firewall appliance).</li>
+<li>ECMP không trộn giữa các nhóm; không ECMP giữa nhiều ILB next hop (chọn một theo thuật toán nội bộ).</li>
+<li>Route tới VM đã stop/xóa hoặc VPN tunnel down bị loại khỏi lựa chọn.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Internal passthrough NLB làm next hop">
+<summary><span class="t-title">Internal passthrough NLB làm next hop</span></summary>
+<div class="body">
+<p>Dùng để chèn nhiều NVA (firewall, NAT, proxy) phía sau một internal passthrough NLB → HA và scale ngang thay vì route tới một VM.</p>
+<pre class="flow-diagram"><code class="language-text">          spoke VPC A (peering, import custom routes)
+                     │ 0.0.0.0/0 → ILB-trust (exported từ hub)
+hub trust VPC ── ILB-trust (nic0) ─┐
+                                   ├─ MIG NVA (can-ip-forward, nic0 trust / nic1 untrust)
+hub untrust VPC ─ ILB-untrust (nic1)┘
+                     │ default route → Internet / on-prem</code></pre>
+<ul>
+<li>Backend VM phải bật <code>--can-ip-forward</code>; backend không được là GKE node.</li>
+<li>Global access tắt → chỉ VM cùng region dùng được next hop; bật global access để dùng từ region khác.</li>
+<li>Symmetric hashing: hai ILB (trust/untrust) dùng chung backend, cùng session affinity (không phải <code>CLIENT_IP_NO_DESTINATION</code>), cùng connection tracking → hai chiều của flow tới cùng NVA.</li>
+<li>Route tới ILB export được qua peering (khác route tới default internet gateway).</li>
+<li>Nếu mọi backend unhealthy, route vẫn còn hiệu lực (không tự rút) → cần route dự phòng hoặc giám sát.</li>
+<li>Không route traffic Google APIs (Private Google Access) qua ILB/VM next hop.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute routes create default-via-fw \
+    --network=hub-trust --destination-range=0.0.0.0/0 \
+    --next-hop-ilb=fw-ilb-fr --next-hop-ilb-region=us-central1 \
+    --priority=900</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Policy-based routes &amp; dynamic routing mode">
+<summary><span class="t-title">Policy-based routes &amp; dynamic routing mode</span></summary>
+<div class="body">
+<h3>Policy-based routes (PBR)</h3>
+<ul>
+<li>Match: source range, destination range, protocol (hoặc kết hợp).</li>
+<li>Áp cho: mọi VM, VM theo network tag, hoặc traffic đi vào qua VLAN attachment Interconnect (một region hoặc mọi region).</li>
+<li>Next hop: internal passthrough NLB (<code>--next-hop-ilb-ip</code>, cùng VPC hoặc VPC peer, backend bật IP forwarding) hoặc <strong>skip</strong> (<code>--next-hop-other-routes</code>, dùng route thường).</li>
+<li>Priority 1–65535 (mặc định 1000); <code>--tags</code> và <code>--interconnect-attachment-region</code> loại trừ nhau.</li>
+<li>Nhiều PBR cùng priority → chọn không xác định; đặt priority khác nhau. Dùng PBR “skip” priority cao hơn để miễn trừ một số traffic (ví dụ traffic chính NVA).</li>
+<li>Use case: chèn firewall cho traffic từ on-prem vào VPC; ép east-west giữa subnet qua NVA; tránh vòng lặp khi NVA gửi lại traffic.</li>
+</ul>
+<pre><code class="language-bash">gcloud network-connectivity policy-based-routes create onprem-to-fw \
+    --network=projects/net-prj/global/networks/prod-vpc \
+    --source-range=10.0.0.0/12 --destination-range=10.16.0.0/16 \
+    --ip-protocol=ALL --protocol-version=IPV4 \
+    --next-hop-ilb-ip=10.16.255.10 \
+    --interconnect-attachment-region=us-central1 \
+    --priority=100</code></pre>
+<h3>Dynamic routing mode &amp; priority</h3>
+<ul>
+<li>Regional (mặc định) vs global: quyết định route BGP học được áp cho region nào và subnet nào được quảng bá (xem Cloud Router).</li>
+<li>Global mode: route học từ region khác có priority = MED + inter-region cost → VM ưu tiên Cloud Router cùng region.</li>
+<li>Best path selection <strong>legacy</strong> (mặc định, chủ yếu theo MED) vs <strong>standard</strong> (gần RFC 4271: AS path → origin → MED) đặt ở cấp VPC.</li>
+<li>Kết hợp: PBR (trước) → subnet → longest prefix của static/dynamic → priority. Muốn static thắng dynamic cùng prefix: đặt priority static nhỏ hơn priority dynamic.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Muốn traffic giữa subnet A và subnet B trong cùng VPC đi qua firewall appliance</td><td>Policy-based route với next hop ILB của appliance</td><td>Static route không thể hẹp hơn/ghi đè subnet route. Bẫy: tạo static route 10.1.2.0/24 → appliance.</td></tr>
+<tr><td>Hai NAT VM cho HA, cần failover tự động và chia tải</td><td>Internal passthrough NLB làm next hop (MIG NVA + health check)</td><td>Hai static route cùng priority tới instance cho ECMP nhưng không có health check thật; ILB tốt hơn.</td></tr>
+<tr><td>Chỉ VM có nhãn “legacy” phải ra Internet qua proxy VM</td><td>Static route 0.0.0.0/0 next hop proxy, gắn tag <code>legacy</code>, priority nhỏ hơn default route</td><td>Route tag chỉ áp cho VM mang tag.</td></tr>
+<tr><td>VM ở europe-west1 không dùng được route 0.0.0.0/0 tới ILB ở us-central1</td><td>Bật global access trên forwarding rule ILB</td><td>Không global access thì packet từ region khác bị drop.</td></tr>
+<tr><td>Traffic từ on-prem vào qua Interconnect phải được inspect trước khi tới subnet</td><td>PBR áp cho VLAN attachment (interconnect-attachment-region) → ILB firewall</td><td>Route tag không áp cho traffic đến từ attachment.</td></tr>
+<tr><td>Spoke peer với hub, cần dùng default route qua firewall ở hub</td><td>Static route next hop ILB ở hub + export custom routes, spoke import</td><td>Route default internet gateway không export qua peering, nhưng route ILB thì có.</td></tr>
+<tr><td>Xóa default route để chặn Internet nhưng VM vẫn cần gọi Cloud Storage qua Private Google Access</td><td>Tạo route 199.36.153.8/30 (hoặc .4/30) next hop default internet gateway + DNS</td><td>PGA cần route tới VIP/dải Google qua default internet gateway.</td></tr>
+<tr><td>Cùng prefix học từ BGP và có static route, muốn static thắng</td><td>Đặt priority static nhỏ hơn priority route BGP</td><td>Nếu priority bằng nhau thì static (instance) thắng theo nhóm, nhưng đề thường yêu cầu điều khiển tường minh.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-routing" class="exam-tips"><h3 id="exam-tips-vpc-routing">Tóm tắt</h3><div class="body">
+<ul>
+<li>Route ở cấp VPC, nhắm VM bằng network tag; priority 0–65535, mặc định 1000, số nhỏ thắng.</li>
+<li>Thứ tự: special path → PBR → subnet route → PSC Google APIs → longest prefix → loại route → priority → nhóm (static &gt; dynamic &gt; ILB &gt; IGW) → ECMP.</li>
+<li>Không thể static route hẹp hơn subnet route; chỉ PBR ghi đè được subnet route.</li>
+<li>ILB next hop: can-ip-forward, global access cho region khác, symmetric hashing cho multi-NIC, export qua peering.</li>
+<li>PBR: match source/dest/protocol; áp cho VM, tag, VLAN attachment; next hop ILB hoặc skip; không qua peering.</li>
+<li>Route có tag và route tới default internet gateway không trao đổi qua peering.</li>
+<li>Global dynamic routing: cộng inter-region cost; best path legacy (MED) vs standard (AS path, origin, MED).</li>
+</ul>
+</div></aside>

@@ -1,0 +1,178 @@
+<details class="topic" data-track="Recovery Services vault và Backup vault">
+<summary><span class="t-title">Recovery Services vault và Backup vault</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Vault</th><th scope="col">Datasource</th></tr></thead><tbody><tr><td><strong>Recovery Services vault</strong></td><td>Azure VM, SQL Server / SAP HANA / SAP ASE trong Azure VM, <strong>Azure Files</strong>, MARS agent (file/folder/system state on-prem), MABS/DPM; đồng thời là vault cho <strong>Azure Site Recovery</strong></td></tr>
+<tr><td><strong>Backup vault</strong></td><td>Workload "mới": <strong>Azure Disks</strong>, <strong>Azure Blobs</strong> (operational/vaulted), Azure Database for PostgreSQL Flexible Server, <strong>AKS</strong>, Azure Data Lake Storage và các workload mới khác</td></tr></tbody></table></div>
+<ul><li>Vault phải ở <strong>cùng region</strong> với datasource cần backup (VM ở 3 region → 3 vault). Không cần tạo storage account — Azure Backup tự quản lý storage.</li>
+<li>Một VM chỉ được bảo vệ bởi <strong>một vault</strong> tại một thời điểm.</li>
+<li>Portal: quản lý tập trung qua <strong>Resiliency</strong> (trước đây là Backup center / Azure Business Continuity Center).</li></ul>
+<h3>Cài đặt vault quan trọng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cài đặt</th><th scope="col">Lưu ý thi</th></tr></thead><tbody><tr><td>Storage redundancy</td><td>LRS, <strong>GRS (mặc định RSV)</strong>, ZRS. <strong>Phải đổi trước khi bảo vệ item đầu tiên</strong> — sau đó bị khóa</td></tr>
+<tr><td>Cross Region Restore (CRR)</td><td>Chỉ khi vault GRS; restore từ region paired bất cứ lúc nào (diễn tập); không tắt được sau khi bảo vệ bắt đầu; tốn thêm phí</td></tr>
+<tr><td>Cross Subscription Restore</td><td>Restore sang subscription khác cùng tenant</td></tr>
+<tr><td><strong>Soft delete</strong></td><td>Bật mặc định; backup bị xóa được giữ thêm <strong>14 ngày</strong> miễn phí (enhanced soft delete cho chỉnh thời gian dài hơn và <em>always-on</em> không tắt được)</td></tr>
+<tr><td>Immutable vault</td><td>Không xóa recovery point trước hạn; có thể khóa vĩnh viễn (chống ransomware)</td></tr>
+<tr><td>Multi-user authorization</td><td>Thao tác nhạy cảm (tắt soft delete, giảm retention) cần phê duyệt qua <strong>Resource Guard</strong> ở subscription/tenant khác</td></tr>
+<tr><td>Encryption</td><td>Platform-managed key mặc định; customer-managed key phải cấu hình <strong>trước khi</strong> có item, không đảo ngược</td></tr></tbody></table></div>
+<pre><code class="language-bash">az backup vault create -g rg-bcdr -n rsv-sea -l southeastasia
+az backup vault backup-properties set -g rg-bcdr -n rsv-sea --backup-storage-redundancy LocallyRedundant
+az backup vault backup-properties set -g rg-bcdr -n rsv-sea --cross-region-restore-flag true   # vault GRS
+az backup vault backup-properties set -g rg-bcdr -n rsv-sea --soft-delete-feature-state Enable
+az dataprotection backup-vault create -g rg-bcdr --vault-name bv-sea -l southeastasia \
+  --storage-settings datastore-type="VaultStore" type="LocallyRedundant" --type SystemAssigned</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Azure Backup (Recovery Services / Backup vault)</td><td>AWS Backup (backup vault)</td><td>Backup and DR Service / backup vault</td></tr>
+<tr><td>Azure Site Recovery</td><td>AWS Elastic Disaster Recovery</td><td>Backup and DR (DR) / giải pháp đối tác</td></tr>
+<tr><td>Immutable vault, soft delete</td><td>Vault Lock</td><td>Backup vault enforced retention</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Backup policy">
+<summary><span class="t-title">Backup policy</span></summary>
+<div class="body">
+<h3>Azure VM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy</th><th scope="col">Tần suất</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td><strong>Standard</strong></td><td>Một lần/ngày (daily) hoặc hằng tuần</td><td>Instant restore snapshot giữ ngắn (vài ngày) cạnh disk</td></tr>
+<tr><td><strong>Enhanced</strong></td><td>Nhiều lần/ngày (theo giờ)</td><td>Instant restore giữ lâu hơn; cần cho một số loại VM/disk (vd. Ultra Disk, Premium SSD v2, Trusted Launch tùy cấu hình); RPO tốt hơn</td></tr></tbody></table></div>
+<ul><li>Retention theo tầng: <strong>daily</strong>, <strong>weekly</strong>, <strong>monthly</strong>, <strong>yearly</strong> (GFS) — tối đa nhiều năm.</li>
+<li>Backup gồm hai pha: <strong>snapshot</strong> (instant restore, restore nhanh) → <strong>transfer to vault</strong> (vault-standard tier); có thể chuyển recovery point cũ sang <em>vault-archive</em> tier.</li>
+<li>Backup ứng dụng: Windows dùng VSS (application-consistent); Linux cần pre/post script để app-consistent, mặc định file-system consistent.</li>
+<li>Đổi policy áp dụng cho mọi item dùng policy; giảm retention thì recovery point cũ bị cắt theo.</li>
+<li>Có thể loại trừ disk (selective disk backup).</li></ul>
+<h3>Datasource khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Datasource</th><th scope="col">Đặc điểm policy</th></tr></thead><tbody><tr><td>Azure Files</td><td>Snapshot backup (snapshot nằm trong storage account, tối đa 200 snapshot/share) hoặc vaulted backup; nhiều lần/ngày</td></tr>
+<tr><td>SQL/SAP HANA trong VM</td><td>Full, differential, <strong>log backup</strong> mỗi 15 phút trở lên → point-in-time restore</td></tr>
+<tr><td>Azure Disks (Backup vault)</td><td>Incremental snapshot theo giờ/ngày, lưu trong RG snapshot bạn chỉ định; vault MI cần role trên disk và RG snapshot</td></tr>
+<tr><td>Azure Blobs (Backup vault)</td><td>Operational backup (dựa trên PITR/soft delete trong chính account) hoặc vaulted backup (copy ra vault)</td></tr>
+<tr><td>MARS agent</td><td>Tối đa 3 lần/ngày, file/folder/system state on-prem</td></tr></tbody></table></div>
+<pre><code class="language-bash">az backup policy list -g rg-bcdr --vault-name rsv-sea -o table
+az backup policy show -g rg-bcdr --vault-name rsv-sea -n DefaultPolicy &gt; policy.json   # sửa rồi:
+az backup policy create -g rg-bcdr --vault-name rsv-sea -n vm-daily-30d --policy @policy.json --backup-management-type AzureIaasVM
+az backup protection enable-for-vm -g rg-bcdr --vault-name rsv-sea --vm vm-web01 --policy-name vm-daily-30d
+az backup protection enable-for-azurefileshare -g rg-bcdr --vault-name rsv-sea \
+  --storage-account stcontoso01 --azure-file-share finance --policy-name files-daily</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Backup và restore bằng Azure Backup">
+<summary><span class="t-title">Backup và restore bằng Azure Backup</span></summary>
+<div class="body">
+<h3>Restore Azure VM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn</th><th scope="col">Kết quả</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Create new VM</strong></td><td>VM mới từ recovery point (cần VNet/subnet, tên mới)</td><td>Khôi phục nhanh VM hoàn chỉnh</td></tr>
+<tr><td><strong>Restore disks</strong></td><td>Managed disk (và template) vào RG/staging storage</td><td>Tùy chỉnh cấu hình VM trước khi tạo, gắn disk vào VM khác</td></tr>
+<tr><td><strong>Replace existing</strong></td><td>Thay disk của VM hiện có (giữ cấu hình), snapshot disk cũ trước</td><td>Quay VM về trạng thái cũ</td></tr>
+<tr><td><strong>File recovery</strong></td><td>Tải script, mount recovery point như ổ đĩa (iSCSI) trên máy, copy file cần</td><td>Khôi phục vài file, không cần restore cả VM</td></tr>
+<tr><td>Cross Region Restore</td><td>Restore ở region paired (vault GRS + CRR)</td><td>Diễn tập DR, sự cố region</td></tr></tbody></table></div>
+<ul><li>Restore từ snapshot tier (instant restore) nhanh hơn từ vault.</li>
+<li>File recovery: máy chạy script phải có OS tương thích để đọc file system; dọn mount sau 12 giờ hoặc bấm Unmount.</li>
+<li>VM đã bị xóa vẫn restore được nếu recovery point còn (kể cả trong soft delete — undelete trước).</li>
+<li>Stop protection: <em>Retain backup data</em> (giữ recovery point, vẫn tính phí lưu trữ) hoặc <em>Delete backup data</em> (vào soft delete 14 ngày).</li></ul>
+<pre><code class="language-bash">az backup protection backup-now -g rg-bcdr --vault-name rsv-sea --container-name vm-web01 \
+  --item-name vm-web01 --backup-management-type AzureIaasVM --retain-until 31-12-2026
+az backup recoverypoint list -g rg-bcdr --vault-name rsv-sea --container-name vm-web01 --item-name vm-web01 -o table
+az backup restore restore-disks -g rg-bcdr --vault-name rsv-sea --container-name vm-web01 --item-name vm-web01 \
+  --rp-name &lt;rp-name&gt; --storage-account stbcdrstaging --target-resource-group rg-restore
+az backup restore files mount-rp -g rg-bcdr --vault-name rsv-sea --container-name vm-web01 --item-name vm-web01 --rp-name &lt;rp&gt;
+az backup job list -g rg-bcdr --vault-name rsv-sea --status Failed -o table
+az backup protection disable -g rg-bcdr --vault-name rsv-sea --container-name vm-web01 --item-name vm-web01 --delete-backup-data false</code></pre>
+<h3>Azure Files restore</h3>
+<ul><li>Full share hoặc item-level (file/folder); về vị trí gốc (overwrite/skip) hoặc vị trí khác (share khác).</li></ul>
+<h3>Lỗi thường gặp</h3>
+<ul><li>VM agent không chạy/cũ, extension VMSnapshot lỗi; VM không ra được Azure Backup (NSG/UDR chặn — cho phép service tag AzureBackup/Storage hoặc private endpoint cho vault).</li>
+<li>Lock CanNotDelete trên RG chứa restore point collection → backup không dọn snapshot được.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Azure Site Recovery: cấu hình replication">
+<summary><span class="t-title">Azure Site Recovery: cấu hình replication</span></summary>
+<div class="body">
+<p>Azure Site Recovery (ASR) <strong>replicate liên tục</strong> VM sang region (hoặc zone) khác để chuyển đổi dự phòng với RPO thấp (giây–phút) — khác Backup (bản sao theo thời điểm để khôi phục dữ liệu).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Azure Backup</th><th scope="col">Azure Site Recovery</th></tr></thead><tbody><tr><td>Mục tiêu</td><td>Khôi phục dữ liệu (xóa nhầm, ransomware, hỏng)</td><td>Business continuity: chạy workload ở region khác khi sự cố</td></tr>
+<tr><td>RPO</td><td>Giờ–ngày (theo policy)</td><td>Giây–phút (replication liên tục)</td></tr>
+<tr><td>Retention</td><td>Ngày–năm</td><td>Recovery point ngắn hạn (giờ–vài ngày)</td></tr>
+<tr><td>Vault</td><td>RSV/Backup vault cùng region với nguồn</td><td>RSV ở <strong>region đích</strong> (khác region nguồn)</td></tr></tbody></table></div>
+<h3>Bật replication Azure-to-Azure</h3>
+<ol><li>Tạo (hoặc chọn) <strong>Recovery Services vault ở region đích</strong>.</li>
+<li>Từ VM: <em>Disaster recovery</em> (hoặc vault &gt; Site Recovery &gt; Enable replication) → chọn target region (hoặc zone-to-zone).</li>
+<li>Cấu hình đích: target subscription, RG, <strong>VNet/subnet</strong> (network mapping), availability (set/zone), VM size, disk type, <strong>cache storage account</strong> ở region nguồn (ghi tạm thay đổi).</li>
+<li><strong>Replication policy</strong>: thời gian giữ recovery point, tần suất <strong>app-consistent snapshot</strong>; multi-VM consistency cho nhóm VM cần đồng nhất.</li>
+<li>ASR tự cài <strong>Mobility service</strong> extension trên VM; theo dõi trạng thái <em>Protected</em>, RPO hiện tại.</li></ol>
+<pre class="flow-diagram"><code class="language-text">Southeast Asia (nguồn)                         East Asia (đích)
+vm-web01 ──(Mobility service)──► cache storage ──► RSV rsv-ea + replica disks
+VNet 10.10.0.0/16  ──── network mapping ────►  VNet 10.30.0.0/16 (DR)
+Recovery plan: Group1 (DB) → script → Group2 (app/web) → runbook đổi DNS</code></pre>
+<ul><li><strong>Recovery plan</strong>: nhóm VM theo thứ tự khởi động, thêm thao tác thủ công và Azure Automation runbook (vd. gán public IP, đổi DNS) trước/sau mỗi nhóm.</li>
+<li>Đích nên giữ <strong>địa chỉ IP</strong> tương tự (cùng dải) nếu ứng dụng phụ thuộc IP; NSG, LB ở region đích cần chuẩn bị (hoặc dùng recovery plan tạo).</li>
+<li>Quyền: Site Recovery Contributor/Operator/Reader.</li></ul>
+<pre><code class="language-bash">az backup vault create -g rg-dr-ea -n rsv-ea -l eastasia
+# Bật replication thường làm trên portal (VM &gt; Disaster recovery); PowerShell có New-AzRecoveryServicesAsrReplicationProtectedItem
+Get-AzRecoveryServicesVault -Name rsv-ea | Set-AzRecoveryServicesAsrVaultContext
+Get-AzRecoveryServicesAsrFabric</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Failover sang region phụ bằng Site Recovery">
+<summary><span class="t-title">Failover sang region phụ bằng Site Recovery</span></summary>
+<div class="body">
+<div class="flow"><div class="node">Test failover (VNet cô lập) → kiểm tra → Cleanup test failover</div><div class="arrow">↓</div><div class="node">Failover (chọn recovery point) → VM chạy ở region đích</div><div class="arrow">↓</div><div class="node">Commit (xác nhận, xóa các recovery point khác)</div><div class="arrow">↓</div><div class="node">Re-protect (replicate ngược: đích → nguồn)</div><div class="arrow">↓</div><div class="node">Failback (failover lại về region gốc) → Re-protect lần nữa</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Recovery point khi failover</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td><strong>Latest (lowest RPO)</strong></td><td>Xử lý mọi dữ liệu đã gửi lên ASR trước → mất ít dữ liệu nhất, RTO dài hơn</td></tr>
+<tr><td><strong>Latest processed (low RTO)</strong></td><td>Recovery point đã xử lý gần nhất → failover nhanh nhất</td></tr>
+<tr><td><strong>Latest app-consistent</strong></td><td>Điểm nhất quán ứng dụng gần nhất (VSS)</td></tr>
+<tr><td>Latest multi-VM processed / app-consistent</td><td>Nhất quán giữa các VM trong nhóm multi-VM consistency</td></tr>
+<tr><td>Custom</td><td>Chọn điểm cụ thể</td></tr></tbody></table></div>
+<ul><li><strong>Test failover</strong> không ảnh hưởng replication và production — luôn dùng VNet cô lập (không peering với production) để tránh trùng IP; dọn bằng <em>Cleanup test failover</em>.</li>
+<li>Failover thật: có tùy chọn <em>Shut down machines before beginning failover</em> (khi nguồn còn chạy) để giảm mất dữ liệu.</li>
+<li>Sau failover và commit, VM ở đích <strong>không được bảo vệ</strong> cho tới khi <strong>re-protect</strong>.</li>
+<li>Failover có thể cho từng VM hoặc cả <strong>recovery plan</strong>.</li></ul>
+<pre><code class="language-bash"># PowerShell (Az.RecoveryServices)
+$rpi = Get-AzRecoveryServicesAsrReplicationProtectedItem -ProtectionContainer $pc -FriendlyName vm-web01
+Start-AzRecoveryServicesAsrTestFailoverJob -ReplicationProtectedItem $rpi -Direction PrimaryToRecovery -AzureVMNetworkId $isolatedVnetId
+Start-AzRecoveryServicesAsrTestFailoverCleanupJob -ReplicationProtectedItem $rpi
+Start-AzRecoveryServicesAsrUnplannedFailoverJob -ReplicationProtectedItem $rpi -Direction PrimaryToRecovery
+Start-AzRecoveryServicesAsrCommitFailoverJob -ReplicationProtectedItem $rpi
+Update-AzRecoveryServicesAsrProtectionDirection -ReplicationProtectedItem $rpi -AzureToAzure -ProtectionContainerMapping $mapping ...</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Báo cáo và cảnh báo backup">
+<summary><span class="t-title">Báo cáo và cảnh báo backup</span></summary>
+<div class="body">
+<h3>Backup reports</h3>
+<ol><li>Tạo (hoặc chọn) Log Analytics workspace.</li>
+<li>Bật <strong>diagnostic setting</strong> trên mỗi vault (RSV và Backup vault) gửi log về workspace ở chế độ <strong>resource-specific</strong> (bảng như <code>AddonAzureBackupJobs</code>, <code>CoreAzureBackup</code>, <code>AddonAzureBackupPolicy</code>) — có thể dùng Azure Policy để bật hàng loạt.</li>
+<li>Mở <strong>Backup reports</strong> trong Resiliency: chọn workspace, xem Summary, Backup items, Usage (dung lượng tính phí), Jobs, Policies, Optimize (item không hoạt động, retention dư), Policy adherence.</li></ol>
+<p>Dữ liệu cần thời gian (có thể tới vài giờ đến một ngày) để xuất hiện sau khi bật diagnostic setting.</p>
+<h3>Alert và giám sát</h3>
+<ul><li><strong>Azure Monitor–based alerts</strong> cho Azure Backup: built-in alert cho <em>job failure</em> và <strong>security alert</strong> (vd. xóa backup data, tắt soft delete, giảm retention); cấu hình định tuyến qua <strong>alert processing rule</strong> + action group (email, ITSM, webhook). Classic alert của Backup đã ngừng — chuyển sang Azure Monitor alert.</li>
+<li>Có thể tạo <strong>log search alert</strong> tùy chỉnh từ bảng backup trong workspace (vd. job lỗi liên tiếp, backup không chạy 48 giờ).</li>
+<li><strong>Backup jobs</strong> và <strong>Backup instances</strong> trong Resiliency để xem trạng thái theo vault/subscription/region.</li>
+<li>Metric của vault (Backup Health Events, Restore Health Events) dùng cho metric alert.</li>
+<li>ASR: alert/email cho sự kiện replication (RPO vượt ngưỡng, replication health critical) và Azure Monitor log khi bật diagnostic setting.</li></ul>
+<pre><code class="language-bash">az monitor diagnostic-settings create --name diag-rsv --resource &lt;rsv-id&gt; --workspace &lt;law-id&gt; \
+  --export-to-resource-specific true \
+  --logs '[{"category":"CoreAzureBackup","enabled":true},{"category":"AddonAzureBackupJobs","enabled":true},{"category":"AddonAzureBackupPolicy","enabled":true},{"category":"AddonAzureBackupStorage","enabled":true},{"category":"AddonAzureBackupProtectedInstance","enabled":true}]'</code></pre>
+<pre><code class="language-text">// Job backup thất bại 24 giờ qua
+AddonAzureBackupJobs
+| where TimeGenerated &gt; ago(24h) and JobOperation == "Backup" and JobStatus == "Failed"
+| project TimeGenerated, BackupItemUniqueId, JobFailureCode, VaultUniqueId</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Backup VM ở East US và West Europe</td><td>Tạo Recovery Services vault ở mỗi region</td><td>Vault phải cùng region với VM</td></tr>
+<tr><td>Backup Azure Disks và Azure Blobs</td><td>Backup vault</td><td>Recovery Services vault không dùng cho các workload này</td></tr>
+<tr><td>Muốn đổi vault sang LRS sau khi đã bảo vệ VM</td><td>Không đổi được — tạo vault LRS mới, stop protection (retain data) và bảo vệ lại</td><td>Redundancy khóa sau khi có item</td></tr>
+<tr><td>Diễn tập restore VM ở region paired không chờ Microsoft tuyên bố sự cố</td><td>Vault GRS + bật Cross Region Restore</td><td>GRS thường chỉ cho đọc secondary khi có outage</td></tr>
+<tr><td>Khôi phục vài file từ VM đã backup</td><td>File recovery (mount recovery point bằng script)</td><td>Restore cả VM/disk tốn thời gian</td></tr>
+<tr><td>Backup bị xóa nhầm 5 ngày trước</td><td>Undelete trong soft delete (14 ngày), rồi resume</td><td>Không cần support ticket</td></tr>
+<tr><td>VM cần RPO vài phút khi mất region</td><td>Azure Site Recovery (Azure-to-Azure)</td><td>Backup hằng ngày có RPO tới 24 giờ</td></tr>
+<tr><td>Kiểm tra DR mà không ảnh hưởng production</td><td>Test failover vào VNet cô lập, sau đó cleanup</td><td>Failover thật làm gián đoạn và cần commit/re-protect</td></tr>
+<tr><td>Failover nhanh nhất có thể</td><td>Recovery point Latest processed (low RTO)</td><td>Latest (lowest RPO) phải xử lý dữ liệu tồn trước</td></tr>
+<tr><td>Sau failover sang East Asia, muốn bảo vệ VM để sau này failback</td><td>Commit rồi Re-protect</td><td>VM không được replicate ngược tự động</td></tr>
+<tr><td>Cần báo cáo dung lượng backup và job theo tháng cho mọi vault</td><td>Diagnostic setting vault → Log Analytics + Backup reports</td><td>Backup jobs view không tổng hợp dài hạn</td></tr>
+<tr><td>Nhận email khi job backup thất bại</td><td>Azure Monitor alert (built-in) + alert processing rule/action group</td><td>Classic backup alert đã ngừng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-backup-recovery" class="exam-tips"><h3 id="exam-tips-backup-recovery">Tóm tắt</h3><div class="body">
+<ul><li>Recovery Services vault: VM, SQL/SAP trong VM, Azure Files, MARS, ASR; Backup vault: Disks, Blobs, PostgreSQL Flexible, AKS...; vault cùng region với nguồn.</li>
+<li>Redundancy (mặc định GRS) khóa sau item đầu tiên; CRR cần GRS; soft delete 14 ngày; immutable vault; MUA với Resource Guard.</li>
+<li>VM policy Standard (daily) vs Enhanced (nhiều lần/ngày); retention daily/weekly/monthly/yearly; instant restore snapshot.</li>
+<li>Restore: new VM, restore disks, replace existing, file recovery, cross region restore.</li>
+<li>ASR: vault ở region đích, cache storage ở nguồn, replication policy, recovery plan; test failover → failover → commit → re-protect → failback.</li>
+<li>Reports: diagnostic setting resource-specific → Log Analytics → Backup reports; alert dựa trên Azure Monitor.</li></ul>
+</div></aside>

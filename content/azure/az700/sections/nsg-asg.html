@@ -1,0 +1,158 @@
+<details class="topic">
+<summary><span class="t-title">NSG: rule, default rule &amp; thứ tự đánh giá</span></summary>
+<div class="body">
+<ul>
+<li>NSG là bộ lọc <strong>stateful</strong> L3/L4 (5-tuple), cùng region với tài nguyên; gắn vào <strong>subnet</strong> và/hoặc <strong>NIC</strong> (mỗi subnet/NIC tối đa một NSG; một NSG gắn được nhiều nơi).</li>
+<li>Rule: priority <strong>100–4096</strong> (số nhỏ xử lý trước, dừng ở rule khớp đầu tiên), source/destination (IP/CIDR, <strong>service tag</strong>, <strong>ASG</strong>), port (đơn, dải, danh sách – augmented rule), protocol (TCP, UDP, ICMP, ESP, AH, Any), Allow/Deny.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Default rule</th><th scope="col">Priority</th><th scope="col">Hướng</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>AllowVNetInBound</td><td>65000</td><td>In</td><td>VirtualNetwork → VirtualNetwork (gồm VNet peer, on-prem qua gateway)</td></tr>
+<tr><td>AllowAzureLoadBalancerInBound</td><td>65001</td><td>In</td><td>Health probe từ AzureLoadBalancer</td></tr>
+<tr><td>DenyAllInBound</td><td>65500</td><td>In</td><td>Chặn mọi thứ còn lại (kể cả Internet)</td></tr>
+<tr><td>AllowVnetOutBound</td><td>65000</td><td>Out</td><td>Tới VirtualNetwork</td></tr>
+<tr><td>AllowInternetOutBound</td><td>65001</td><td>Out</td><td>Ra Internet</td></tr>
+<tr><td>DenyAllOutBound</td><td>65500</td><td>Out</td><td>Chặn còn lại</td></tr>
+</tbody></table></div>
+<div class="flow flow-h"><div class="node">Inbound: AVNM security admin</div><div class="arrow">→</div><div class="node">NSG subnet</div><div class="arrow">→</div><div class="node">NSG NIC</div><div class="arrow">→</div><div class="node">VM</div></div>
+<div class="flow flow-h"><div class="node">Outbound: VM</div><div class="arrow">→</div><div class="node">NSG NIC</div><div class="arrow">→</div><div class="node">NSG subnet</div><div class="arrow">→</div><div class="node">AVNM security admin / mạng</div></div>
+<ul>
+<li>Có NSG ở cả subnet và NIC: traffic phải được <strong>cả hai</strong> cho phép. Traffic giữa VM trong cùng subnet cũng bị NSG đánh giá.</li>
+<li>Default rule không xóa được, chỉ ghi đè bằng rule priority nhỏ hơn.</li>
+<li>Service tag hay dùng: <code>Internet</code>, <code>VirtualNetwork</code>, <code>AzureLoadBalancer</code>, <code>Storage</code>/<code>Storage.EastUS</code>, <code>Sql</code>, <code>AzureCloud</code>, <code>GatewayManager</code>, <code>AzureMonitor</code>, <code>AzureFrontDoor.Backend</code>.</li>
+<li>Thay đổi rule áp dụng cho kết nối mới; kết nối đang có có thể không bị cắt ngay.</li>
+</ul>
+<pre><code class="language-bash">az network nsg create -g rg-app -n nsg-web
+az network nsg rule create -g rg-app --nsg-name nsg-web -n allow-https \
+  --priority 100 --direction Inbound --access Allow --protocol Tcp \
+  --source-address-prefixes Internet --destination-port-ranges 443
+az network vnet subnet update -g rg-app --vnet-name vnet-spoke1 -n snet-web \
+  --network-security-group nsg-web
+az network nic update -g rg-app -n vm1-nic --network-security-group nsg-vm1</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Application security group (ASG)</span></summary>
+<div class="body">
+<ul>
+<li>ASG nhóm NIC theo vai trò ứng dụng (web, app, db) và dùng làm source/destination trong NSG rule – không cần quản lý IP khi scale.</li>
+<li>Gắn ASG vào <strong>IP configuration của NIC</strong>; một NIC có thể thuộc nhiều ASG.</li>
+<li>Giới hạn: mọi NIC trong một ASG phải cùng <strong>VNet</strong>; ASG cùng region; nếu rule dùng ASG ở cả source và destination thì các NIC phải cùng VNet. ASG không dùng được cho traffic từ VNet peer theo cách tham chiếu chéo VNet.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">NSG (gắn subnet snet-app)
+ 100 Allow  Internet        → asg-web : 443
+ 110 Allow  asg-web         → asg-app : 8080
+ 120 Allow  asg-app         → asg-db  : 1433
+ 130 Deny   VirtualNetwork  → asg-db  : *      (chặn mọi nguồn khác tới DB)</code></pre>
+<pre><code class="language-bash">az network asg create -g rg-app -n asg-web
+az network nic ip-config update -g rg-app --nic-name vm-web1-nic -n ipconfig1 \
+  --application-security-groups asg-web
+az network nsg rule create -g rg-app --nsg-name nsg-app -n web-to-app --priority 110 \
+  --source-asgs asg-web --destination-asgs asg-app --destination-port-ranges 8080 \
+  --protocol Tcp --access Allow --direction Inbound</code></pre>
+<p><strong>So với AWS:</strong> NSG ≈ security group (stateful) nhưng có Deny và priority như NACL; ASG ≈ tham chiếu security group làm source.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Virtual network flow logs &amp; IP flow verify</span></summary>
+<div class="body">
+<h3>Triển khai</h3>
+<ul>
+<li>NSG flow logs <strong>không tạo mới được</strong> và retire <strong>30/9/2027</strong> → dùng <strong>VNet flow logs</strong> (bật ở VNet, subnet hoặc NIC; ghi cả traffic được AVNM security admin rule xử lý, trạng thái mã hóa VNet encryption).</li>
+<li>Yêu cầu: Network Watcher trong region, resource provider <code>Microsoft.Insights</code>, Storage account Standard <strong>cùng region</strong>; tùy chọn retention và Traffic analytics (Log Analytics workspace).</li>
+<li>Tắt NSG flow logs trước khi bật VNet flow logs trên cùng workload để tránh trùng dữ liệu/chi phí.</li>
+</ul>
+<pre><code class="language-bash">az network watcher flow-log create -g NetworkWatcherRG -l eastus -n fl-spoke1 \
+  --vnet vnet-spoke1-id --storage-account stflowlogs-id \
+  --traffic-analytics true --workspace law-net-id --interval 10 --retention 30</code></pre>
+<h3>Đọc flow tuple (VNet flow logs)</h3>
+<pre class="flow-diagram"><code class="language-text">1663146003599,10.0.0.6,192.0.2.180,23956,443,6,O,B,NX,0,0,0,0
+ time(ms)   | src IP  | dst IP     |sport|dport|proto(6=TCP)|dir O/I|state|encryption|pkts→,bytes→,pkts←,bytes←
+state: B = Begin, C = Continuing, E = End, D = Deny   |  encryption: X = mã hóa, NX = không mã hóa
+Bộ đếm byte/packet ở C và E là cộng dồn kể từ bản ghi trước của flow đó</code></pre>
+<ul>
+<li>Mỗi record có <code>aclID</code> (NSG hoặc AVNM) và <code>rule</code> đã allow/deny (ví dụ <code>DefaultRule_DenyAllInBound</code>).</li>
+<li>Khác NSG flow logs: protocol là số IANA (6/17), có trạng thái D thay cho cờ A/D riêng, có trường encryption.</li>
+</ul>
+<h3>Verify IP flow</h3>
+<ul>
+<li>Nhập VM/NIC, hướng, protocol, IP:port local và remote → trả về Allow/Deny và <strong>tên rule</strong> quyết định (NSG hoặc security admin).</li>
+<li>Dùng khi một kết nối cụ thể bị chặn; kết hợp <em>Effective security rules</em> để xem rule tổng hợp.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">NSG cho quản trị từ xa &amp; Azure Bastion</span></summary>
+<div class="body">
+<ul>
+<li>Không mở RDP 3389/SSH 22 ra <code>Internet</code>. Lựa chọn: Azure Bastion, Just-in-time VM access (Defender for Servers), VPN P2S, hoặc giới hạn source IP quản trị.</li>
+<li>Bastion: RDP/SSH qua TLS 443 từ trình duyệt hoặc native client; VM không cần public IP. SKU: Developer (miễn phí, dùng chung, không cần subnet), Basic, Standard (native client, kết nối theo IP, shareable link, host scaling), Premium (session recording, private-only Bastion).</li>
+</ul>
+<h3>NSG bắt buộc trên AzureBastionSubnet</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hướng</th><th scope="col">Nguồn → Đích</th><th scope="col">Port</th><th scope="col">Mục đích</th></tr></thead><tbody>
+<tr><td>In</td><td>Internet (hoặc dải người dùng) → any</td><td>443</td><td>Phiên người dùng</td></tr>
+<tr><td>In</td><td>GatewayManager → any</td><td>443</td><td>Control plane</td></tr>
+<tr><td>In</td><td>AzureLoadBalancer → any</td><td>443</td><td>Health probe</td></tr>
+<tr><td>In</td><td>VirtualNetwork → VirtualNetwork</td><td>8080, 5701</td><td>Data plane giữa instance Bastion</td></tr>
+<tr><td>Out</td><td>any → VirtualNetwork</td><td>3389, 22</td><td>Tới VM đích</td></tr>
+<tr><td>Out</td><td>VirtualNetwork → VirtualNetwork</td><td>8080, 5701</td><td>Data plane</td></tr>
+<tr><td>Out</td><td>any → AzureCloud</td><td>443</td><td>Diagnostics, endpoint quản lý</td></tr>
+<tr><td>Out</td><td>any → Internet</td><td>80</td><td>Session/certificate validation</td></tr>
+</tbody></table></div>
+<ul>
+<li>NSG ở subnet VM đích: cho phép 3389/22 <strong>từ dải AzureBastionSubnet</strong> (không cần từ Internet).</li>
+<li>Bastion kết nối VM ở VNet peer được (SKU Basic trở lên); hub đặt Bastion, spoke dùng chung.</li>
+</ul>
+<pre><code class="language-bash">az network bastion create -g rg-net -n bas-hub --vnet-name vnet-hub \
+  --public-ip-address pip-bastion --sku Standard --enable-tunneling true -l eastus
+az network bastion ssh -g rg-net -n bas-hub --target-resource-id vm1-id \
+  --auth-type AAD   # native client, cần SKU Standard+</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">AVNM security admin rules</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Hành vi</th><th scope="col">Ví dụ</th></tr></thead><tbody>
+<tr><td>Allow</td><td>Cho phép, sau đó <strong>NSG vẫn đánh giá</strong> (NSG có thể deny)</td><td>Cho phép dải giám sát, để team ứng dụng tự quyết NSG</td></tr>
+<tr><td>Deny</td><td>Chặn ngay, NSG không thể mở lại</td><td>Cấm RDP/SSH từ Internet ở mọi VNet production</td></tr>
+<tr><td>Always Allow</td><td>Cho phép và <strong>bỏ qua NSG</strong></td><td>Đảm bảo công cụ bảo mật/quét luôn tới được VM dù NSG cấu hình sai</td></tr>
+</tbody></table></div>
+<ul>
+<li>Security admin configuration → rule collection (áp cho network group) → rule (priority, protocol, source/destination IP/service tag, port, direction).</li>
+<li>Được đánh giá <strong>trước NSG</strong>; áp lên mọi VNet trong network group, kể cả VNet mới thêm qua dynamic membership; phải <strong>deploy</strong> tới region.</li>
+<li>Dùng cho guardrail toàn tổ chức do team mạng/bảo mật quản lý; NSG vẫn cho team ứng dụng quản lý chi tiết.</li>
+</ul>
+<pre><code class="language-bash">az network manager security-admin-config create -g rg-avnm --network-manager-name avnm-corp -n sac-baseline
+az network manager security-admin-config rule-collection create -g rg-avnm \
+  --network-manager-name avnm-corp --configuration-name sac-baseline -n rc-deny-mgmt \
+  --applies-to-groups network-group-id=ng-prod-id
+az network manager security-admin-config rule-collection rule create -g rg-avnm \
+  --network-manager-name avnm-corp --configuration-name sac-baseline --rule-collection-name rc-deny-mgmt \
+  -n deny-rdp-ssh --kind Custom --protocol Tcp --access Deny --priority 10 --direction Inbound \
+  --sources address-prefix-type=ServiceTag address-prefix=Internet --dest-port-ranges 22 3389</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>NSG subnet cho phép 443 nhưng NSG NIC không có rule, web không vào được</td><td>Thêm rule allow 443 ở NSG NIC (hoặc bỏ NSG NIC)</td><td>Cả hai NSG phải cho phép; default DenyAllInBound ở NIC chặn.</td></tr>
+<tr><td>Rule 200 Allow 3389 từ Internet và 100 Deny 3389 từ Internet</td><td>Bị chặn (100 xử lý trước)</td><td>Priority nhỏ thắng, không phải rule cụ thể hơn.</td></tr>
+<tr><td>Web tier tới DB tier, VM tự scale, không muốn quản lý IP</td><td>ASG web/db + NSG rule dùng ASG</td><td>Service tag không biểu diễn VM của bạn; CIDR phải sửa khi scale.</td></tr>
+<tr><td>Đội bảo mật cấm SSH từ Internet ở mọi VNet, team app không được ghi đè</td><td>AVNM security admin rule Deny</td><td>Azure Policy audit không chặn traffic; NSG do team app sửa được.</td></tr>
+<tr><td>Scanner bảo mật phải luôn tới VM bất kể NSG</td><td>Security admin rule Always Allow</td><td>Allow vẫn để NSG đánh giá.</td></tr>
+<tr><td>Bastion không kết nối được sau khi gắn NSG vào AzureBastionSubnet</td><td>Bổ sung inbound GatewayManager 443, AzureLoadBalancer 443, 8080/5701 và outbound 3389/22, AzureCloud 443</td><td>Chỉ mở 443 từ Internet là chưa đủ.</td></tr>
+<tr><td>Cần ghi log traffic toàn VNet kể cả gateway, có trạng thái mã hóa</td><td>VNet flow logs</td><td>NSG flow logs không tạo mới được và sắp retire.</td></tr>
+<tr><td>Xác định rule nào chặn kết nối 10.1.1.4 → 10.2.1.5:1433</td><td>IP flow verify</td><td>Next hop chỉ cho route.</td></tr>
+<tr><td>Thêm NIC từ VNet khác vào ASG có sẵn</td><td>Không được – ASG chỉ chứa NIC cùng VNet</td><td>Phải tạo ASG/NSG riêng cho VNet kia.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-nsg-asg" class="exam-tips"><h3 id="exam-tips-nsg-asg">Tóm tắt</h3><div class="body">
+<ul>
+<li>NSG stateful, priority 100–4096, khớp đầu tiên dừng; default 65000/65001/65500.</li>
+<li>Inbound: subnet → NIC; outbound: NIC → subnet; phải được cả hai cho phép.</li>
+<li>ASG gắn IP config của NIC, cùng VNet; dùng làm source/destination.</li>
+<li>VNet flow logs thay NSG flow logs (retire 30/9/2027); tuple B/C/E/D + X/NX; IP flow verify chỉ ra rule.</li>
+<li>Bastion: AzureBastionSubnet /26 + NSG đúng chuẩn; VM cho phép 3389/22 từ subnet Bastion. AVNM: Allow / Deny / Always Allow, trước NSG.</li>
+</ul>
+</div></aside>

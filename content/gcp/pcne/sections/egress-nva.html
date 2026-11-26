@@ -1,0 +1,132 @@
+<details class="topic" data-track="Public Cloud NAT: IP &amp; port">
+<summary><span class="t-title">Public Cloud NAT: IP &amp; port</span></summary>
+<div class="body">
+<ul>
+<li>Dịch vụ NAT phân tán, software-defined (không có VM/proxy trong data path); cấu hình trên <strong>Cloud Router</strong> (control plane) theo region.</li>
+<li>Cho VM không external IP, GKE (node, Pod range), Cloud Run, Cloud Run functions, App Engine standard, regional internet NEG ra Internet IPv4.</li>
+<li>Chỉ cho phép kết nối do bên trong khởi tạo (không inbound chủ động). Traffic tới Google APIs đi Private Google Access, không qua NAT.</li>
+<li>Áp cho: mọi subnet trong region, hoặc danh sách subnet/secondary range chọn lọc.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cấu hình</th><th scope="col">Hành vi</th><th scope="col">Khi chọn</th></tr></thead><tbody>
+<tr><td>Auto-allocate NAT IP</td><td>Google thêm/bớt IP theo nhu cầu; IP không dự đoán được</td><td>Không cần allowlist</td></tr>
+<tr><td>Manual NAT IP</td><td>Bạn reserve và gán IP tĩnh; hết port → drop gói</td><td>Đối tác cần allowlist IP; có thể <strong>drain</strong> IP (giữ kết nối cũ, không nhận mới)</td></tr>
+<tr><td>Static port allocation (mặc định Public NAT)</td><td>Mỗi VM nhận cố định min ports (mặc định 64)</td><td>Tải đều, cần endpoint-independent mapping</td></tr>
+<tr><td>Dynamic port allocation</td><td>Min/max ports mỗi VM, tăng giảm theo nhu cầu</td><td>Tải không đều (vài VM mở rất nhiều kết nối); không dùng cùng EIM</td></tr>
+<tr><td>NAT rules</td><td>Chọn NAT IP theo đích</td><td>Đối tác khác nhau allowlist IP khác nhau</td></tr>
+</tbody></table></div>
+<ul>
+<li>Mỗi NAT IP có 64.512 port TCP và 64.512 port UDP (bỏ 0–1023). Số VM tối đa ≈ (số NAT IP × 64.512) / min ports per VM.</li>
+<li>Chuyển auto → manual gây gián đoạn kết nối đang có.</li>
+<li>Lỗi hết port: metric/log <code>OUT_OF_RESOURCES</code> → tăng min ports, thêm IP, hoặc bật dynamic port allocation.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute addresses create nat-ip-1 nat-ip-2 --region=us-central1
+gcloud compute routers create cr-nat-usc1 --network=prod-vpc --region=us-central1
+gcloud compute routers nats create nat-usc1 --router=cr-nat-usc1 --region=us-central1 \
+    --nat-custom-subnet-ip-ranges=app-usc1,gke-usc1,gke-usc1:pods \
+    --nat-external-ip-pool=nat-ip-1,nat-ip-2 \
+    --enable-dynamic-port-allocation --min-ports-per-vm=64 --max-ports-per-vm=4096 \
+    --enable-logging --log-filter=ERRORS_ONLY</code></pre>
+<p><strong>So với AWS:</strong> không cần đặt NAT Gateway vào subnet public và route table riêng; một Cloud NAT regional phục vụ nhiều subnet, HA sẵn.</p>
+</div>
+</details>
+<details class="topic" data-track="Secure Web Proxy">
+<summary><span class="t-title">Secure Web Proxy</span></summary>
+<div class="body">
+<ul>
+<li>Proxy quản lý (Envoy-based, regional) để kiểm soát egress HTTP/HTTPS: cho phép/chặn theo nguồn (service account, secure tag, IP), host đích, URL, method, header; ghi log tập trung vào Cloud Logging.</li>
+<li>Cần <strong>proxy-only subnet</strong> trong region; ra Internet thường qua Cloud NAT.</li>
+<li>Chế độ triển khai: <strong>explicit proxy</strong> (client cấu hình proxy), <strong>next hop</strong> (route/policy-based route đưa traffic tới proxy, client không cần cấu hình), hoặc qua PSC service attachment để dùng chung cho nhiều VPC.</li>
+<li>Gateway security policy + rule (biểu thức CEL: session matcher theo host/nguồn, application matcher theo URL/path cần TLS inspection); URL list cho danh sách domain.</li>
+<li>TLS inspection tùy chọn (dùng CA từ Certificate Authority Service) để kiểm tra URL/path trong HTTPS.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu egress</th><th scope="col">Công cụ</th></tr></thead><tbody>
+<tr><td>Chỉ cần ra Internet, IP tĩnh</td><td>Cloud NAT</td></tr>
+<tr><td>Lọc theo IP/port, FQDN, geo, threat intel (L3/L4)</td><td>Cloud NGFW (Essentials/Standard) egress rule</td></tr>
+<tr><td>Lọc theo URL/path, method, header, identity workload; log HTTP</td><td>Secure Web Proxy</td></tr>
+<tr><td>IPS/TLS inspection theo signature</td><td>Cloud NGFW Enterprise</td></tr>
+</tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">VM (no external IP) ─ explicit proxy 10.16.9.10:443 ─► Secure Web Proxy (proxy-only subnet)
+    policy: allow host() == "api.partner.com" &amp;&amp; source SA = batch-sa ; deny còn lại
+                                              └─► Cloud NAT ─► Internet</code></pre>
+</div>
+</details>
+<details class="topic" data-track="NVA multi-NIC, ILB next hop &amp; PBR">
+<summary><span class="t-title">NVA multi-NIC, ILB next hop &amp; PBR</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">         untrust VPC (default route → Internet/on-prem)
+                │ nic1
+   ┌────────────┴────────────┐
+   │ MIG NVA (can-ip-forward)│  zone a, zone b
+   └────────────┬────────────┘
+                │ nic0
+         trust VPC  ── ILB-trust (next hop 0.0.0.0/0, exported qua peering)
+           ▲ peering (import custom routes)
+     spoke VPC A, spoke VPC B  → traffic inter-VPC và Internet đều qua NVA</code></pre>
+<ul>
+<li>Mỗi NIC của VM nằm ở một VPC khác nhau; số NIC tối đa phụ thuộc số vCPU của máy. Chỉ nic0 nhận default gateway qua DHCP → cấu hình policy routing trong guest OS cho NIC khác.</li>
+<li>Bật <code>--can-ip-forward</code> khi tạo VM để chuyển gói không phải của mình.</li>
+<li>HA: hai internal passthrough NLB (trust và untrust) dùng chung backend, symmetric hashing, cùng session affinity → luồng hai chiều đi cùng appliance (quan trọng cho stateful firewall).</li>
+<li>Route: static route next hop ILB (có thể theo tag), hoặc <strong>policy-based route</strong> khi cần chặn traffic khớp subnet route hoặc traffic vào từ VLAN attachment.</li>
+<li>Inspect east-west giữa spoke: spoke peer với trust VPC; trust VPC export route next hop ILB; spoke import.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute instance-templates create nva-tpl --can-ip-forward \
+    --network-interface=subnet=trust-usc1,no-address \
+    --network-interface=subnet=untrust-usc1,no-address \
+    --machine-type=n2-standard-4 --region=us-central1
+gcloud compute forwarding-rules create ilb-trust-fr --region=us-central1 \
+    --load-balancing-scheme=INTERNAL --ip-protocol=L3_DEFAULT --ports=ALL \
+    --backend-service=nva-trust-bs --network=trust-vpc --subnet=trust-usc1 \
+    --allow-global-access</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Network Security Integration &amp; Packet Mirroring">
+<summary><span class="t-title">Network Security Integration &amp; Packet Mirroring</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Out-of-band (mirroring)</th><th scope="col">In-band (intercept)</th></tr></thead><tbody>
+<tr><td>Hoạt động</td><td>Gửi <strong>bản sao</strong> traffic tới appliance</td><td>Traffic <strong>đi qua</strong> appliance, appliance allow/deny</td></tr>
+<tr><td>Ảnh hưởng luồng gốc</td><td>Không</td><td>Có</td></tr>
+<tr><td>Chặn được tấn công</td><td>Không (chỉ phát hiện, phân tích)</td><td>Có</td></tr>
+<tr><td>Chọn traffic</td><td>Rule global network firewall policy, action <code>apply_security_profile_group</code></td><td>Global hoặc hierarchical firewall policy</td></tr>
+</tbody></table></div>
+<ul>
+<li>Mô hình producer/consumer: producer đặt appliance sau internal passthrough NLB theo zone, gom thành <em>deployment group</em>; consumer tạo <em>endpoint group</em> tham chiếu và associate với VPC của mình.</li>
+<li>Traffic gửi tới appliance được bọc GENEVE; không cần đổi route hay chèn NVA vào đường đi như mô hình multi-NIC.</li>
+<li>Chiến lược out-of-band: dùng cho IDS/NDR/forensic bên thứ ba quy mô lớn, nhiều VPC; Google khuyến nghị thay cho Packet Mirroring kiểu cũ ở triển khai mới.</li>
+</ul>
+<h3>Packet Mirroring (VPC) tới collector tự quản</h3>
+<ul>
+<li>Policy chọn nguồn theo subnet/tag/instance (cùng project, VPC, region), filter protocol/CIDR/direction; collector là internal passthrough NLB (bật <code>--is-mirroring-collector</code>) cùng region, có thể ở VPC peer.</li>
+<li>Tiêu tốn băng thông VM nguồn và phí xử lý dữ liệu mirror → dùng filter.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute packet-mirrorings create pm-web --region=us-central1 \
+    --network=prod-vpc --collector-ilb=ids-collector-fr \
+    --mirrored-tags=web --filter-protocols=tcp \
+    --filter-cidr-ranges=0.0.0.0/0 --filter-direction=both</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Đối tác yêu cầu allowlist IP nguồn cố định cho VM không external IP</td><td>Cloud NAT với manual NAT IP</td><td>Auto-allocate có thể đổi IP. Bẫy: gán external IP cho từng VM.</td></tr>
+<tr><td>Vài VM batch mở hàng chục nghìn kết nối, log báo OUT_OF_RESOURCES</td><td>Dynamic port allocation (tăng max ports) hoặc thêm NAT IP</td><td>Tăng min ports tĩnh cho mọi VM lãng phí port.</td></tr>
+<tr><td>Ứng dụng cần endpoint-independent mapping (P2P/UDP)</td><td>Static port allocation + EIM</td><td>EIM không dùng cùng dynamic port allocation.</td></tr>
+<tr><td>Chỉ cho workload gọi tới vài URL cụ thể của SaaS, cần log HTTP</td><td>Secure Web Proxy</td><td>Cloud NAT không lọc; NGFW lọc FQDN nhưng không theo URL path.</td></tr>
+<tr><td>Không muốn cấu hình proxy trên client nhưng vẫn ép qua SWP</td><td>SWP chế độ next hop (route/PBR tới proxy)</td><td>Explicit proxy cần cấu hình client.</td></tr>
+<tr><td>Firewall appliance bên thứ ba cần HA cho traffic giữa các VPC</td><td>Multi-NIC NVA trong MIG + hai ILB next hop với symmetric hashing</td><td>Route tới một VM là single point of failure.</td></tr>
+<tr><td>IDS bên thứ ba cần bản sao traffic từ nhiều VPC, không ảnh hưởng latency</td><td>Network Security Integration out-of-band</td><td>In-band chèn vào đường đi; Packet Mirroring kiểu cũ giới hạn cùng VPC/region.</td></tr>
+<tr><td>Phải chặn traffic độc hại bằng firewall vendor trước khi tới workload, không đổi route</td><td>NSI in-band (intercept) qua firewall policy</td><td>Out-of-band không chặn được.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-egress-nva" class="exam-tips"><h3 id="exam-tips-egress-nva">Tóm tắt</h3><div class="body">
+<ul>
+<li>Cloud NAT: regional, cấu hình trên Cloud Router, không inbound; Public NAT cho Internet, Private NAT cho mạng riêng trùng dải.</li>
+<li>NAT IP auto vs manual (allowlist, drain); 64.512 port/IP; static 64 port/VM mặc định; dynamic min/max; EIM chỉ với static.</li>
+<li>OUT_OF_RESOURCES → thêm IP/port hoặc dynamic allocation.</li>
+<li>Secure Web Proxy: lọc egress L7 (host/URL/identity), proxy-only subnet, explicit / next hop / PSC.</li>
+<li>NVA multi-NIC: can-ip-forward, ILB next hop symmetric hashing, PBR khi cần ghi đè subnet route.</li>
+<li>NSI: out-of-band (bản sao) vs in-band (chặn), GENEVE, apply_security_profile_group.</li>
+<li>Packet Mirroring: collector ILB cùng region, filter để giảm chi phí.</li>
+</ul>
+</div></aside>

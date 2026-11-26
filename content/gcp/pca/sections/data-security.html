@@ -1,0 +1,92 @@
+<details class="topic" data-track="Mã hóa &amp; quản lý key: Cloud KMS, CMEK, HSM, EKM">
+<summary><span class="t-title">Mã hóa &amp; quản lý key: Cloud KMS, CMEK, HSM, EKM</span></summary>
+<div class="body">
+<p>Mọi dữ liệu at rest trên Google Cloud mặc định được mã hóa bằng key do Google quản lý. Câu hỏi thi xoay quanh <em>ai kiểm soát key</em>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Key nằm ở đâu / ai quản</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Google default encryption</td><td>Google quản hoàn toàn</td><td>Không có yêu cầu đặc biệt</td></tr>
+<tr><td>CMEK (Cloud KMS, software key)</td><td>Key trong Cloud KMS ở project của khách hàng; khách hàng kiểm soát quyền, rotation, disable/destroy</td><td>Quy định yêu cầu khách hàng kiểm soát vòng đời key, có thể "crypto-shred"</td></tr>
+<tr><td>CMEK với Cloud HSM</td><td>Key trong HSM được chứng nhận FIPS 140-2 Level 3, do Google vận hành</td><td>Yêu cầu key trong phần cứng HSM</td></tr>
+<tr><td>Cloud EKM</td><td>Key ở hệ thống quản lý key bên ngoài Google (đối tác EKM); Google gọi ra mỗi lần dùng</td><td>Chủ quyền: key không bao giờ nằm trong Google; kết hợp Key Access Justifications để duyệt từng lý do truy cập</td></tr>
+<tr><td>CSEK</td><td>Khách hàng cung cấp key thô theo từng request</td><td>Chỉ Cloud Storage và Compute Engine disk; khách tự quản và mất key là mất dữ liệu; ít dùng</td></tr></tbody></table></div>
+<ul><li>Cấu trúc Cloud KMS: key ring (theo location) → key → key version; location của key phải khớp/tương thích với location của dữ liệu.</li>
+<li>Rotation tự động theo lịch cho key đối xứng; version cũ vẫn giải mã dữ liệu cũ.</li>
+<li><strong>Cloud KMS Autokey</strong>: tự tạo key ring/key và gán CMEK khi tạo resource, giảm thao tác thủ công trên quy mô lớn.</li>
+<li>Separation of duties: key ở project riêng do team bảo mật quản; service agent của dịch vụ (ví dụ Cloud Storage) được role Encrypter/Decrypter trên key.</li>
+<li>Envelope encryption: data key mã hóa dữ liệu, KEK trong KMS mã hóa data key.</li></ul>
+<p><strong>So với AWS</strong>: CMEK ≈ KMS customer managed key; Cloud HSM ≈ CloudHSM/KMS custom key store; Cloud EKM ≈ KMS External Key Store (XKS).</p>
+</div>
+</details>
+<details class="topic" data-track="Secret Manager &amp; Sensitive Data Protection">
+<summary><span class="t-title">Secret Manager &amp; Sensitive Data Protection</span></summary>
+<div class="body">
+<h3>Secret Manager</h3>
+<ul><li>Lưu password, API key, certificate dạng secret có version; quyền truy cập theo IAM ở mức từng secret; audit log mọi lần truy cập.</li>
+<li>Replication policy tự động hoặc chỉ định region (data residency); regional secret khi cần dữ liệu ở một region.</li>
+<li>Rotation: lịch rotation gửi thông báo Pub/Sub → Cloud Run function tạo version mới.</li>
+<li>Cloud Run/GKE mount secret thành biến môi trường hoặc file; không ghi secret vào image, code hay biến build.</li></ul>
+<h3>Sensitive Data Protection (trước đây Cloud DLP)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Năng lực</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Discovery</td><td>Quét định kỳ BigQuery, Cloud SQL, Cloud Storage để lập bản đồ dữ liệu nhạy cảm và mức rủi ro</td></tr>
+<tr><td>Inspection</td><td>Phát hiện infoType (số thẻ, email, số định danh, dữ liệu y tế) trong text, ảnh, bảng</td></tr>
+<tr><td>De-identification</td><td>Masking, redaction, bucketing, tokenization bằng mã hóa (deterministic, format-preserving) để vẫn join/phân tích được; re-identify khi có quyền key</td></tr>
+<tr><td>Risk analysis</td><td>Đo k-anonymity, l-diversity trước khi chia sẻ dataset</td></tr></tbody></table></div>
+<p>Mẫu thường gặp: dữ liệu vào bucket "raw" → Dataflow/Cloud Run gọi SDP de-identify → ghi vào dataset BigQuery cho phân tích; bucket raw khóa chặt quyền.</p>
+</div>
+</details>
+<details class="topic" data-track="VPC Service Controls: chống rò rỉ dữ liệu">
+<summary><span class="t-title">VPC Service Controls: chống rò rỉ dữ liệu</span></summary>
+<div class="body">
+<ul><li><strong>Service perimeter</strong> bao quanh các project; API của dịch vụ được bảo vệ (BigQuery, Cloud Storage, Agent Platform...) chỉ gọi được từ bên trong perimeter hoặc theo rule cho phép.</li>
+<li>Chống exfiltration ngay cả khi credential bị lộ: kẻ tấn công có token hợp lệ nhưng gọi từ ngoài perimeter bị chặn; copy dữ liệu sang bucket ở project ngoài perimeter bị chặn.</li>
+<li><strong>Access level</strong> (Access Context Manager) cho phép truy cập từ IP/thiết bị cụ thể; <strong>ingress/egress rule</strong> cho luồng giữa perimeter có kiểm soát; perimeter bridge (cách cũ) nối hai perimeter.</li>
+<li><strong>Dry-run mode</strong> ghi log vi phạm mà không chặn → bật trước khi enforce để tránh làm hỏng ứng dụng.</li>
+<li>On-prem truy cập qua Interconnect: dùng <code>restricted.googleapis.com</code> + access level theo dải IP on-prem.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Trả lời câu hỏi</th></tr></thead><tbody><tr><td>IAM</td><td>Ai được gọi API này?</td></tr>
+<tr><td>VPC Service Controls</td><td>Gọi từ đâu, dữ liệu được đi tới đâu?</td></tr>
+<tr><td>Firewall / Cloud NGFW</td><td>Gói tin mạng nào được đi giữa các VM?</td></tr>
+<tr><td>Org policy</td><td>Cấu hình resource nào được phép?</td></tr></tbody></table></div>
+<p><strong>So với AWS</strong>: gần với data perimeter dựng từ VPC endpoint policy + SCP/RCP với điều kiện <code>aws:SourceVpce</code>, nhưng VPC SC là một dịch vụ quản tập trung.</p>
+</div>
+</details>
+<details class="topic" data-track="Software supply chain &amp; bảo mật AI">
+<summary><span class="t-title">Software supply chain &amp; bảo mật AI</span></summary>
+<div class="body">
+<h3>Software supply chain</h3>
+<pre class="flow-diagram"><code class="language-text">Source (repo, review bắt buộc) ─→ Cloud Build (build trong môi trường managed, sinh provenance SLSA)
+ ─→ Artifact Registry (image) ─→ Artifact Analysis (quét lỗ hổng OS/package, SBOM)
+ ─→ attestation (đã build bởi pipeline tin cậy, đã qua scan, đã QA)
+ ─→ Binary Authorization (policy: chỉ deploy image có đủ attestation) ─→ GKE / Cloud Run</code></pre>
+<ul><li>Dùng digest image thay vì tag có thể ghi đè.</li>
+<li>Base image tối giản, dependency từ nguồn tin cậy (remote/virtual repository trong Artifact Registry để cache và kiểm soát package bên ngoài).</li>
+<li>Không đưa secret vào build; build service account quyền tối thiểu.</li></ul>
+<h3>Bảo mật AI</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rủi ro</th><th scope="col">Biện pháp</th></tr></thead><tbody><tr><td>Prompt injection, jailbreak</td><td><strong>Model Armor</strong>: sàng lọc prompt và response (prompt injection/jailbreak, URL độc hại, nội dung không an toàn theo bộ lọc Responsible AI, tài liệu đính kèm); chế độ inspect-only để tinh chỉnh rồi inspect-and-block</td></tr>
+<tr><td>Rò rỉ dữ liệu nhạy cảm qua prompt/response</td><td>Model Armor tích hợp Sensitive Data Protection; de-identify dữ liệu trước khi đưa vào RAG/training</td></tr>
+<tr><td>Agent làm hành động vượt quyền</td><td>Agent Identity + quyền tối thiểu, Agent Gateway áp policy cho tool call, HITL cho hành động rủi ro</td></tr>
+<tr><td>Rò rỉ dữ liệu từ dịch vụ AI</td><td>VPC Service Controls quanh project AI, CMEK, Private Service Connect</td></tr>
+<tr><td>Triển khai model không an toàn</td><td>Model Registry, quét model/container, endpoint private, đánh giá trước khi deploy, logging để audit</td></tr></tbody></table></div>
+<ul><li>Model Armor: template định nghĩa bộ lọc và ngưỡng; floor settings đặt mức bảo vệ tối thiểu cho mọi template của project; dùng được cho model chạy ngoài Google Cloud.</li>
+<li>Model Armor xét từng prompt/response độc lập (không theo dõi lịch sử hội thoại) và không giải mã nội dung đã encode (Base64...).</li></ul>
+<h3>Security Command Center</h3>
+<p>Nền tảng quản lý tư thế bảo mật và phát hiện mối đe dọa: phát hiện cấu hình sai (Security Health Analytics), mối đe dọa (Event Threat Detection, Container Threat Detection), lỗ hổng, đánh giá tuân thủ theo chuẩn. Tier Standard miễn phí; Premium thêm threat detection và compliance monitoring.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Quy định: khách hàng phải có thể vô hiệu hóa key để dữ liệu không đọc được ngay</td><td>CMEK (Cloud KMS) và disable/destroy key version</td><td>Kiểm soát vòng đời key. Bẫy: Google default encryption.</td></tr>
+<tr><td>Key không được lưu trong hạ tầng Google, phải duyệt mỗi lần truy cập</td><td>Cloud EKM + Key Access Justifications</td><td>Key ở ngoài. Bẫy: Cloud HSM (key vẫn trong Google).</td></tr>
+<tr><td>Ngăn nhân viên có quyền copy dữ liệu BigQuery ra project cá nhân</td><td>VPC Service Controls perimeter</td><td>Chặn exfiltration theo ngữ cảnh. Bẫy: chỉ siết IAM (người có quyền đọc vẫn copy được).</td></tr>
+<tr><td>Chỉ image đã qua scan và build từ pipeline chính thức được chạy trên GKE</td><td>Binary Authorization với attestation từ Cloud Build/Artifact Analysis</td><td>Thực thi lúc deploy. Bẫy: chỉ quét lỗ hổng mà không chặn deploy.</td></tr>
+<tr><td>Phân tích dữ liệu khách hàng nhưng analyst không được thấy PII, vẫn cần join theo khách hàng</td><td>Sensitive Data Protection tokenization deterministic</td><td>Giữ khả năng join. Bẫy: redaction (mất khóa join).</td></tr>
+<tr><td>Chatbot gen AI cần chặn prompt injection và lọc số thẻ trong câu trả lời</td><td>Model Armor (filter prompt injection + SDP)</td><td>Sàng lọc input/output. Bẫy: chỉ dựa vào system prompt.</td></tr>
+<tr><td>Ứng dụng đang đọc mật khẩu database từ biến môi trường hard-code trong image</td><td>Secret Manager + IAM per secret + rotation</td><td>Tách secret khỏi artifact. Bẫy: mã hóa file config và commit vào repo.</td></tr>
+<tr><td>Bật VPC SC cho project đang chạy, sợ làm gián đoạn pipeline</td><td>Dry-run mode, phân tích log vi phạm, thêm ingress/egress rule, rồi enforce</td><td>Thay đổi an toàn. Bẫy: enforce ngay.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-data-security" class="exam-tips"><h3 id="exam-tips-data-security">Tóm tắt</h3><div class="body">
+<ul><li>Mã hóa mặc định → CMEK (Cloud KMS) → Cloud HSM (FIPS 140-2 L3) → Cloud EKM (key ngoài Google, Key Access Justifications); CSEK hạn chế; Autokey cho CMEK quy mô lớn.</li>
+<li>Secret Manager: IAM per secret, version, rotation qua Pub/Sub, replication theo region.</li>
+<li>Sensitive Data Protection: discovery, inspection, de-identification (tokenization giữ join), risk analysis.</li>
+<li>VPC Service Controls: perimeter chống exfiltration, access level, ingress/egress rule, dry-run.</li>
+<li>Supply chain: Cloud Build → Artifact Registry → Artifact Analysis → attestation → Binary Authorization.</li>
+<li>AI: Model Armor (prompt injection, SDP, URL, RAI filter, floor settings), Agent Identity/Gateway, VPC SC; SCC cho posture và threat detection.</li></ul>
+</div></aside>

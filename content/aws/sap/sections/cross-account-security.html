@@ -1,0 +1,172 @@
+<details class="topic" data-track="Workforce identity: IAM Identity Center &amp; federation">
+<summary><span class="t-title">Workforce identity: IAM Identity Center &amp; federation</span></summary>
+<div class="body">
+<h3>Mô hình truy cập khuyến nghị</h3>
+<div class="flow"><div class="node">IdP doanh nghiệp (Entra ID, Okta, AD...)</div>
+<div class="arrow">↓ SAML 2.0 (đăng nhập) + SCIM (đồng bộ user/group)</div>
+<div class="node">IAM Identity Center (organization instance, delegated admin)</div>
+<div class="arrow">↓ Permission set gán cho group × account</div>
+<div class="node">Role AWSReservedSSO_* trong từng member account</div>
+<div class="arrow">↓ credential tạm thời</div>
+<div class="node">Console / CLI (aws configure sso)</div></div>
+<ul><li><strong>Permission set</strong> là template; Identity Center tự tạo/cập nhật IAM role tương ứng trong mỗi account được gán. Có thể gắn AWS managed policy, customer managed policy (tham chiếu theo tên, phải tồn tại ở account đích), inline policy và permissions boundary.</li>
+<li><strong>ABAC</strong>: truyền attribute (department, cost center) từ IdP thành session tag, policy dùng <code>aws:PrincipalTag</code> so với <code>aws:ResourceTag</code>, giảm số permission set.</li>
+<li>Organization instance vs account instance: organization instance quản lý truy cập vào mọi account; account instance chỉ dùng cho ứng dụng AWS trong một account đứng riêng.</li>
+<li>Identity Center hỗ trợ multi-Region replication (từ 2026) với KMS multi-Region key do khách hàng quản lý; vẫn nên duy trì quy trình break-glass bằng IAM user/role riêng trong trường hợp IdP hoặc Region chính gặp sự cố.</li></ul>
+<h3>Nguồn danh tính</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Khi chọn</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Identity Center directory</td><td>Tổ chức nhỏ, chưa có IdP</td><td>Quản lý user trực tiếp trong AWS.</td></tr>
+<tr><td>External IdP (SAML + SCIM)</td><td>Đã có Entra ID/Okta/Ping</td><td>SCIM tự provisioning; MFA thực hiện ở IdP.</td></tr>
+<tr><td>Active Directory (AWS Managed Microsoft AD hoặc AD Connector)</td><td>Danh tính nằm trong AD on-prem</td><td>AD Connector proxy tới AD on-prem, không lưu bản sao; Managed AD có thể tạo trust với AD on-prem.</td></tr></tbody></table></div>
+<h3>Directory Service: chọn loại nào</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Bản chất</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>AWS Managed Microsoft AD</td><td>AD thật do AWS vận hành, multi-AZ, hỗ trợ trust</td><td>Workload cần AD trên AWS (FSx for Windows, RDS SQL Server Windows auth, WorkSpaces), cần chạy tiếp khi mất kết nối on-prem.</td></tr>
+<tr><td>AD Connector</td><td>Proxy chuyển request xác thực về AD on-prem</td><td>Muốn dùng AD on-prem hiện có, không đồng bộ dữ liệu lên AWS; phụ thuộc kết nối VPN/DX.</td></tr>
+<tr><td>Simple AD</td><td>Samba-based, tính năng hạn chế</td><td>Không còn nhận khách hàng mới (maintenance); không chọn cho thiết kế mới.</td></tr></tbody></table></div>
+<h3>Workforce vs customer identity</h3>
+<p>Identity Center dành cho nhân viên truy cập AWS account và ứng dụng. Người dùng cuối của ứng dụng dùng <strong>Amazon Cognito</strong> (user pool cho đăng nhập/OIDC, identity pool đổi token lấy credential AWS tạm thời). Ủy quyền chi tiết trong ứng dụng có thể dùng Amazon Verified Permissions (Cedar).</p>
+<h3>IAM SAML federation trực tiếp</h3>
+<p>Vẫn hợp lệ khi chỉ có vài account hoặc cần tích hợp đặc thù, nhưng phải cấu hình IdP và role ở từng account. Với Organization nhiều account, đáp án thường ưu tiên Identity Center.</p>
+</div>
+</details>
+<details class="topic" data-track="Truy cập cross-account: role, resource policy, KMS">
+<summary><span class="t-title">Truy cập cross-account: role, resource policy, KMS</span></summary>
+<div class="body">
+<h3>Hai cách cấp quyền cross-account</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">AssumeRole vào account đích</th><th scope="col">Resource-based policy</th></tr></thead><tbody><tr><td>Cấu hình</td><td>Trust policy ở role đích + quyền <code>sts:AssumeRole</code> ở nguồn</td><td>Policy trên resource (S3, SQS, SNS, KMS, Lambda, Secrets Manager...) + identity policy ở nguồn</td></tr>
+<tr><td>Quyền của caller</td><td>Tạm thời bỏ quyền gốc, chỉ có quyền của role đích</td><td>Giữ nguyên quyền gốc, làm việc đồng thời với resource ở hai account</td></tr>
+<tr><td>Phù hợp</td><td>Thao tác quản trị nhiều resource ở account đích</td><td>Copy dữ liệu giữa hai account trong cùng một lần gọi</td></tr>
+<tr><td>Service không có resource policy</td><td>Bắt buộc dùng cách này</td><td>Không áp dụng</td></tr></tbody></table></div>
+<h3>Trust policy cho bên thứ ba (confused deputy)</h3>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "AWS": "arn:aws:iam::111122223333:root" },
+    "Action": "sts:AssumeRole",
+    "Condition": { "StringEquals": { "sts:ExternalId": "unique-id-per-customer" } }
+  }]
+}</code></pre>
+<p>ExternalId do vendor sinh riêng cho từng khách hàng, ngăn khách hàng khác lừa vendor assume role của bạn. Với service AWS gọi thay bạn, dùng <code>aws:SourceArn</code>/<code>aws:SourceAccount</code> trong resource policy.</p>
+<h3>Các điểm hay bị hỏi</h3>
+<ul><li><strong>S3 Object Ownership = Bucket owner enforced</strong>: tắt ACL, bucket owner sở hữu mọi object do account khác upload; tránh lỗi bucket owner không đọc được object.</li>
+<li><strong>SSE-KMS cross-account</strong>: cần cả key policy (cho phép account/role kia dùng key) và IAM policy phía caller. Không dùng được AWS managed key (<code>aws/s3</code>) cho cross-account vì không sửa được key policy; phải dùng customer managed key.</li>
+<li><code>aws:PrincipalOrgID</code> trong resource policy thay cho liệt kê hàng trăm account ID.</li>
+<li><strong>Session tags, source identity</strong>: truyền danh tính người dùng thật qua chuỗi role để audit trong CloudTrail.</li>
+<li>Role chaining giới hạn thời lượng session tối đa 1 giờ.</li>
+<li><strong>IAM Roles Anywhere</strong>: workload ngoài AWS (on-prem, cloud khác) lấy credential tạm thời bằng X.509 certificate thay vì access key dài hạn.</li></ul>
+<h3>IAM Access Analyzer ở cấp tổ chức</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Analyzer</th><th scope="col">Phát hiện</th></tr></thead><tbody><tr><td>External access (zone of trust = Organization)</td><td>Resource được chia sẻ ra ngoài tổ chức: S3, KMS, IAM role, Lambda, SQS, Secrets Manager, snapshot...</td></tr>
+<tr><td>Internal access</td><td>Principal nội bộ nào truy cập được resource quan trọng</td></tr>
+<tr><td>Unused access</td><td>Role, access key, password, permission không dùng</td></tr>
+<tr><td>Policy validation / custom policy checks</td><td>Kiểm tra policy trước khi deploy (tích hợp CI/CD)</td></tr>
+<tr><td>Policy generation</td><td>Sinh policy least-privilege từ hoạt động trong CloudTrail</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Log &amp; audit tập trung">
+<summary><span class="t-title">Log &amp; audit tập trung</span></summary>
+<div class="body">
+<h3>Kiến trúc log tập trung</h3>
+<pre class="flow-diagram"><code class="language-text">Mọi member account
+ ├── Organization trail (CloudTrail) ─────────────→ S3 Log Archive (SSE-KMS, Object Lock, versioning)
+ ├── AWS Config recorder ──→ delivery channel ────→ S3 Log Archive
+ │                       └─→ Config aggregator ───→ Security Tooling / Audit account
+ ├── CloudWatch Logs ── subscription filter ──→ Firehose (cross-account destination) ──→ S3 / OpenSearch
+ ├── VPC Flow Logs / Route 53 Resolver query logs ─→ S3 Log Archive (hoặc Security Lake)
+ └── CloudWatch metrics/logs/traces ── OAM link ──→ Monitoring account (cross-account observability)</code></pre>
+<h3>Thành phần và lưu ý</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Điểm cần nhớ</th></tr></thead><tbody><tr><td>Organization trail</td><td>Tạo từ management account hoặc delegated admin; member account thấy nhưng không sửa/xóa được. Bật log file validation để phát hiện sửa log. Data event (S3 object, Lambda invoke) phải bật riêng và tốn phí.</td></tr>
+<tr><td>S3 Log Archive</td><td>Bucket policy chỉ cho CloudTrail/Config ghi; SCP chặn xóa; Object Lock (compliance mode) cho yêu cầu bất biến; lifecycle sang Glacier để giảm chi phí.</td></tr>
+<tr><td>AWS Config</td><td>Aggregator gom cấu hình và compliance đa account/Region; organization config rule và conformance pack triển khai đồng loạt.</td></tr>
+<tr><td>CloudWatch cross-account observability</td><td>Monitoring account xem metric, log, trace của source account mà không cần copy dữ liệu.</td></tr>
+<tr><td>CloudWatch Logs centralization rule</td><td>Quản lý từ management account/delegated admin, chép log mới của tổ chức/OU về account và Region trung tâm (có Region backup). Chi tiết: nhóm Observability.</td></tr>
+<tr><td>Log gọi model AI</td><td>Bedrock model invocation logging (nội dung prompt/response) chỉ ghi vào CloudWatch Logs/S3 cùng account và Region → bật bằng IaC ở mọi account rồi tập trung về Log Archive; CloudTrail chỉ ghi lời gọi API.</td></tr>
+<tr><td>Amazon Security Lake</td><td>Data lake bảo mật chuẩn OCSF trên S3 trong account của bạn; thu CloudTrail, VPC Flow Logs, Route 53, Security Hub findings, nguồn bên thứ ba; subscriber (SIEM) truy vấn qua Athena hoặc nhận dữ liệu.</td></tr>
+<tr><td>CloudTrail Lake</td><td>Đã chuyển sang maintenance (không nhận khách hàng mới từ 2026); thiết kế mới dùng trail → S3 + Athena hoặc Security Lake.</td></tr></tbody></table></div>
+<h3>Khi nào chọn gì để truy vấn log</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>Truy vấn ad-hoc log CloudTrail nhiều năm, chi phí thấp</td><td>S3 + Athena (partition projection)</td></tr>
+<tr><td>Chuẩn hóa log bảo mật cho SIEM, nhiều nguồn</td><td>Security Lake</td></tr>
+<tr><td>Tìm kiếm full-text, dashboard gần real-time</td><td>OpenSearch Service</td></tr>
+<tr><td>Phân tích log ứng dụng nhanh, ngắn hạn</td><td>CloudWatch Logs Insights</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Dịch vụ bảo mật tập trung &amp; delegated admin">
+<summary><span class="t-title">Dịch vụ bảo mật tập trung &amp; delegated admin</span></summary>
+<div class="body">
+<h3>Mô hình chuẩn</h3>
+<p>Management account bật trusted access và đăng ký <strong>Security Tooling account</strong> làm delegated administrator. Từ đó bật tự động (auto-enable) cho mọi account hiện có và account mới, ở mọi Region đang dùng.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Vai trò</th><th scope="col">Ghi chú đa account</th></tr></thead><tbody><tr><td>Amazon GuardDuty</td><td>Phát hiện mối đe dọa từ CloudTrail, VPC Flow Logs, DNS logs và các protection plan (S3, EKS, Runtime, Malware, RDS, Lambda)</td><td>Admin quản lý member, auto-enable theo Organization; là dịch vụ theo Region.</td></tr>
+<tr><td>AWS Security Hub CSPM</td><td>Đánh giá posture theo standard (AWS Foundational Security Best Practices, CIS...), gom finding</td><td>Cross-Region aggregation về một Region; central configuration theo OU.</td></tr>
+<tr><td>AWS Security Hub (bản hợp nhất, GA 12/2025)</td><td>Tương quan finding từ GuardDuty, Inspector, Security Hub CSPM, Macie; ưu tiên rủi ro</td><td>Bản trước đổi tên thành Security Hub CSPM và vẫn tồn tại.</td></tr>
+<tr><td>Amazon Inspector</td><td>Quét lỗ hổng EC2, image ECR, Lambda</td><td>Delegated admin, auto-activate.</td></tr>
+<tr><td>Amazon Macie</td><td>Phát hiện dữ liệu nhạy cảm trong S3</td><td>Delegated admin, automated sensitive data discovery.</td></tr>
+<tr><td>Amazon Detective</td><td>Điều tra, đồ thị quan hệ hành vi</td><td>Thường cùng admin account với GuardDuty.</td></tr>
+<tr><td>AWS Firewall Manager</td><td>Áp WAF, Shield Advanced, Security Group, Network Firewall, DNS Firewall theo policy</td><td>Yêu cầu Organizations all features, admin account, AWS Config bật ở account đích.</td></tr>
+<tr><td>IAM Access Analyzer</td><td>Truy cập ngoài tổ chức, quyền không dùng</td><td>Zone of trust = Organization.</td></tr></tbody></table></div>
+<h3>Thông báo và phản ứng tập trung</h3>
+<div class="flow"><div class="node">Finding (GuardDuty / Security Hub / Config) ở member account</div>
+<div class="arrow">↓ gom về admin account</div>
+<div class="node">EventBridge rule tại admin account (lọc theo severity)</div>
+<div class="arrow">↓</div>
+<div class="node">SNS / chat / ticket + Step Functions hoặc SSM Automation khắc phục</div></div>
+<p>Phản ứng tự động chi tiết (cô lập instance, xoay credential): xem nhóm Mã hóa &amp; bảo vệ workload.</p>
+<h3>Bảo vệ chính cấu hình bảo mật</h3>
+<ul><li>SCP chặn tắt/xóa GuardDuty detector, Security Hub, Config recorder, CloudTrail trail, sửa role của security team.</li>
+<li>Chỉ Security Tooling account có quyền đọc finding toàn tổ chức; workload account không thể ẩn finding của mình.</li>
+<li>Log Archive account tách biệt với Security Tooling: người điều tra đọc log nhưng không xóa được.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Xác thực ứng dụng, workload identity &amp; multi-tenant">
+<summary><span class="t-title">Xác thực ứng dụng, workload identity &amp; multi-tenant</span></summary>
+<div class="body">
+<h3>Amazon Cognito: user pool vs identity pool</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">User pool</th><th scope="col">Identity pool</th></tr></thead><tbody><tr><td>Vai trò</td><td>Thư mục người dùng + IdP OIDC/OAuth 2.0: đăng ký, đăng nhập, MFA, federation SAML/OIDC/social</td><td>Đổi token (user pool, social, SAML, OIDC) lấy credential AWS tạm thời</td></tr>
+<tr><td>Đầu ra</td><td>ID token, access token (JWT), refresh token</td><td>Credential STS gắn IAM role (theo rule trên claim hoặc role mặc định; có thể cho guest)</td></tr>
+<tr><td>Dùng khi</td><td>Bảo vệ API của mình (API Gateway Cognito/JWT authorizer, ALB authenticate)</td><td>Client gọi trực tiếp service AWS (upload S3 theo prefix của user, đọc DynamoDB)</td></tr></tbody></table></div>
+<ul><li>Luồng OAuth 2.0: authorization code + PKCE cho web/mobile; <strong>client credentials</strong> cho machine-to-machine (resource server + custom scope); tránh implicit flow.</li>
+<li>Access token mang scope để API kiểm tra quyền; ID token mang thông tin người dùng, không dùng để gọi API.</li>
+<li>Ủy quyền chi tiết trong ứng dụng (ai được sửa tài liệu nào): Amazon Verified Permissions với policy Cedar, nhận token Cognito làm danh tính.</li></ul>
+<h3>Danh tính cho workload</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Workload</th><th scope="col">Cơ chế</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>EC2</td><td>Instance profile (IMDSv2)</td><td>Ép IMDSv2 bằng declarative policy.</td></tr>
+<tr><td>Lambda / ECS task</td><td>Execution role / task role</td><td>Mỗi function/task một role riêng.</td></tr>
+<tr><td>EKS pod</td><td><strong>EKS Pod Identity</strong>: agent add-on, association (cluster, namespace, service account → IAM role)</td><td>Không cần OIDC provider cho từng cluster, role dùng lại được giữa cluster, có session tag (cluster, namespace...) cho ABAC. IRSA vẫn dùng được nhưng phải sửa trust policy theo từng cluster.</td></tr>
+<tr><td>Server on-prem, cloud khác</td><td><strong>IAM Roles Anywhere</strong>: X.509 certificate từ CA tin cậy (AWS Private CA hoặc CA của bạn) đổi lấy credential tạm thời</td><td>Thay access key dài hạn; trust anchor + profile + role.</td></tr>
+<tr><td>Workload ở cloud khác có OIDC token</td><td>AssumeRoleWithWebIdentity với IAM OIDC identity provider</td><td>Federation không cần secret dài hạn.</td></tr></tbody></table></div>
+<h3>Mô hình cách ly tenant</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Cách làm</th><th scope="col">Đánh đổi</th></tr></thead><tbody><tr><td>Silo</td><td>Tài nguyên riêng mỗi tenant (account, VPC, stack, database riêng)</td><td>Cách ly mạnh, dễ tuân thủ và tính chi phí; tốn kém, vận hành nhiều bản.</td></tr>
+<tr><td>Pool</td><td>Dùng chung tài nguyên, cách ly bằng tenant context trong mọi lớp</td><td>Hiệu quả chi phí, onboarding nhanh; rủi ro noisy neighbor, cần kiểm soát truy cập chặt.</td></tr>
+<tr><td>Bridge / theo tier</td><td>Kết hợp: tier cao cấp silo, tier cơ bản pool; hoặc compute pool, database silo</td><td>Linh hoạt theo yêu cầu khách hàng.</td></tr></tbody></table></div>
+<h3>Cơ chế cách ly trong mô hình pool</h3>
+<ul><li><strong>Tenant context trong token</strong>: Cognito custom attribute (ví dụ <code>custom:tenant_id</code>) hoặc pre token generation trigger thêm claim/scope; mọi service đọc tenant từ token đã xác thực, không tin tham số client gửi.</li>
+<li><strong>Quyền động theo tenant</strong>: assume role kèm session tag tenant; policy dùng <code>${aws:PrincipalTag/tenant}</code> giới hạn prefix S3, <code>dynamodb:LeadingKeys</code> giới hạn partition key của DynamoDB.</li>
+<li><strong>Row-level security</strong>: RLS của PostgreSQL trên Aurora theo cột tenant_id; data filter của Lake Formation; RLS của Redshift; metadata filter cho RAG.</li>
+<li><strong>Mã hóa riêng tenant</strong>: KMS key riêng cho tenant (kiểm soát và thu hồi độc lập, xóa key để hủy dữ liệu tenant) hoặc key chung với encryption context chứa tenant_id (audit trong CloudTrail).</li>
+<li><strong>Noisy neighbor</strong>: API Gateway usage plan theo tier, queue riêng theo tier, reserved concurrency; metric và chi phí gắn dimension/tag tenant.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>5.000 nhân viên dùng Entra ID, cần SSO vào 300 account, tự động thu hồi khi nghỉ việc</td><td>IAM Identity Center + SAML với Entra ID + SCIM, permission set theo group</td><td>SCIM đồng bộ deprovisioning. Bẫy: IAM user từng account hoặc SAML federation riêng từng account.</td></tr>
+<tr><td>Nhân viên phải dùng AD on-prem, không được đồng bộ mật khẩu lên cloud</td><td>AD Connector làm identity source</td><td>Proxy xác thực về AD on-prem. Bẫy: Managed AD nếu không cần trust/không cần chạy khi mất kết nối.</td></tr>
+<tr><td>Vendor SaaS cần đọc tài nguyên trong account của khách hàng</td><td>Cross-account role với <code>sts:ExternalId</code></td><td>Chống confused deputy. Bẫy: tạo IAM user và đưa access key cho vendor.</td></tr>
+<tr><td>Account B upload vào bucket của account A, A không đọc được object</td><td>Bật S3 Object Ownership = Bucket owner enforced</td><td>Tắt ACL, A sở hữu mọi object. Bẫy: yêu cầu B thêm ACL bucket-owner-full-control cho từng object (cách cũ).</td></tr>
+<tr><td>Copy object mã hóa SSE-KMS sang account khác thất bại</td><td>Customer managed key, key policy cho phép role của account đích + IAM policy phía đích</td><td>AWS managed key không chia sẻ cross-account. Bẫy: chỉ sửa bucket policy.</td></tr>
+<tr><td>Audit yêu cầu log API toàn tổ chức, không ai trong member account xóa được, lưu 7 năm</td><td>Organization trail → S3 ở Log Archive account, Object Lock compliance, SCP chặn thay đổi trail, lifecycle sang Glacier</td><td>Tách account + bất biến. Bẫy: trail riêng từng account, member có thể tắt.</td></tr>
+<tr><td>Đội SOC cần một nơi xem finding của mọi account và Region</td><td>Delegated admin cho GuardDuty/Security Hub tại Security Tooling account, cross-Region aggregation</td><td>Không dùng management account để vận hành. Bẫy: viết Lambda gom finding thủ công.</td></tr>
+<tr><td>Đội SRE muốn xem dashboard metric và trace của 50 account mà không copy log</td><td>CloudWatch cross-account observability (monitoring account + OAM link)</td><td>Truy vấn trực tiếp dữ liệu nguồn. Bẫy: subscription filter copy toàn bộ log (tốn phí, không gồm metric/trace).</td></tr>
+<tr><td>Chuẩn hóa log bảo mật nhiều nguồn cho SIEM bên thứ ba</td><td>Amazon Security Lake (OCSF) với subscriber</td><td>Chuẩn hóa schema, lưu trong account của bạn. Bẫy: CloudTrail Lake (maintenance, không nhận khách hàng mới).</td></tr>
+<tr><td>Phát hiện mọi resource đang chia sẻ ra ngoài tổ chức</td><td>IAM Access Analyzer với zone of trust là Organization</td><td>Phân tích resource policy tự động. Bẫy: Trusted Advisor hay Config chỉ bao phủ một phần.</td></tr>
+<tr><td>App mobile cần đăng nhập người dùng và upload ảnh thẳng lên S3 vào prefix riêng của từng người</td><td>Cognito user pool (đăng nhập) + identity pool (credential tạm thời), policy dùng biến danh tính để giới hạn prefix</td><td>Không cần backend proxy upload. Bẫy: nhúng access key IAM trong app.</td></tr>
+<tr><td>Pod trên 20 cluster EKS cần cùng một quyền DynamoDB, giảm công cấu hình trust policy</td><td>EKS Pod Identity</td><td>Association theo cluster/namespace/service account, role dùng chung. Bẫy: IRSA phải thêm OIDC provider và sửa trust policy cho từng cluster; instance profile của node cấp quyền cho mọi pod.</td></tr>
+<tr><td>SaaS pool: tenant chỉ được đọc item DynamoDB của mình</td><td>Session tag tenant từ token + điều kiện <code>dynamodb:LeadingKeys</code></td><td>IAM ép cách ly dù code lỗi. Bẫy: chỉ lọc trong code ứng dụng.</td></tr>
+<tr><td>Khách hàng doanh nghiệp yêu cầu tự kiểm soát và thu hồi khóa mã hóa dữ liệu của họ</td><td>KMS key riêng mỗi tenant (silo cho tier này)</td><td>Thu hồi/xóa key độc lập. Bẫy: một key chung cho mọi tenant.</td></tr>
+<tr><td>Server on-prem cần gọi S3, cấm access key dài hạn</td><td>IAM Roles Anywhere với certificate từ CA tin cậy</td><td>Credential tạm thời. Bẫy: IAM user + key xoay định kỳ.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cross-account-security" class="exam-tips"><h3 id="exam-tips-cross-account-security">Tóm tắt</h3><div class="body">
+<ul><li>Workforce: Identity Center + external IdP (SAML + SCIM), permission set, ABAC qua session tag. Customer identity: Cognito.</li>
+<li>AD on-prem không đồng bộ lên cloud → AD Connector; cần AD chạy trên AWS hoặc trust → Managed Microsoft AD; Simple AD không dùng cho thiết kế mới.</li>
+<li>Cross-account: AssumeRole (bỏ quyền gốc) vs resource policy (giữ quyền gốc). Bên thứ ba → ExternalId. KMS cross-account → customer managed key.</li>
+<li>Log tập trung: organization trail → Log Archive (Object Lock), Config aggregator, CloudWatch cross-account observability, Security Lake.</li>
+<li>Security service đa account: delegated admin ở Security Tooling account, auto-enable, EventBridge → phản ứng tự động.</li>
+<li>Ứng dụng: Cognito user pool (JWT, OAuth 2.0) vs identity pool (credential AWS); Verified Permissions cho ủy quyền chi tiết. Workload: Pod Identity (EKS), Roles Anywhere (ngoài AWS). Multi-tenant: silo/pool/bridge, tenant context trong token, session tag + LeadingKeys, RLS, KMS key theo tenant.</li></ul>
+</div></aside>

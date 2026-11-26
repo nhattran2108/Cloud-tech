@@ -1,0 +1,195 @@
+<details class="topic" data-track="Cloud Monitoring: metrics scope, alerting, dashboard">
+<summary><span class="t-title">Cloud Monitoring: metrics scope, alerting, dashboard</span></summary>
+<div class="body">
+<h3>Google Cloud Observability</h3>
+<p>Bộ gồm Cloud Monitoring, Cloud Logging, Error Reporting, Cloud Trace, Cloud Profiler, Managed Service for Prometheus. Metric hệ thống của dịch vụ managed (CPU VM, request Cloud Run, Cloud SQL...) có sẵn không cần cài gì.</p>
+<h3>Giám sát nhiều project</h3>
+<ul><li><strong>Metrics scope</strong>: project "scoping" có thể xem metric của nhiều project được thêm vào (tối đa 375) → một nơi dashboard/alert cho cả hệ thống.</li>
+<li>Thường tạo project monitoring riêng làm scoping project; người vận hành chỉ cần role Monitoring trên project đó.</li></ul>
+<h3>Alerting policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Condition</td><td>Metric threshold (CPU &gt; 80% trong 5 phút), metric absence (không có dữ liệu), PromQL, log-based alert (khớp log)</td></tr>
+<tr><td>Notification channel</td><td>Email, SMS, mobile app, Slack, PagerDuty, webhook, Pub/Sub</td></tr>
+<tr><td>Documentation</td><td>Runbook hiển thị kèm incident</td></tr>
+<tr><td>Uptime check</td><td>Kiểm tra HTTP/HTTPS/TCP từ nhiều vị trí, kèm alert khi fail</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "displayName": "VM CPU cao",
+  "combiner": "OR",
+  "conditions": [{
+    "displayName": "CPU &gt; 80% trong 5 phút",
+    "conditionThreshold": {
+      "filter": "resource.type = \"gce_instance\" AND metric.type = \"compute.googleapis.com/instance/cpu/utilization\"",
+      "comparison": "COMPARISON_GT",
+      "thresholdValue": 0.8,
+      "duration": "300s",
+      "aggregations": [{ "alignmentPeriod": "60s", "perSeriesAligner": "ALIGN_MEAN" }]
+    }
+  }],
+  "notificationChannels": ["projects/ops-mon-4821/notificationChannels/1234567890"]
+}</code></pre>
+<pre><code class="language-bash">gcloud alpha monitoring policies create --policy-from-file=cpu-policy.json --project=ops-mon-4821
+gcloud alpha monitoring channels list --project=ops-mon-4821</code></pre>
+<p>Thực tế thường tạo alert bằng console hoặc Terraform. <strong>Gemini Cloud Assist</strong> hỗ trợ hỏi đáp bằng ngôn ngữ tự nhiên trên metric/log/alert, tạo truy vấn và chạy investigation khi alert bắn.</p>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Cloud Monitoring alerting policy</td><td>CloudWatch alarm</td></tr>
+<tr><td>Cloud Logging Log Router + sink</td><td>CloudWatch Logs subscription filter / Firehose</td></tr>
+<tr><td>Cloud Audit Logs</td><td>CloudTrail (management/data events)</td></tr>
+<tr><td>Ops Agent</td><td>CloudWatch agent</td></tr>
+<tr><td>Cloud Trace</td><td>X-Ray</td></tr>
+<tr><td>Personalized Service Health</td><td>AWS Health Dashboard</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Custom metric, Ops Agent, Managed Service for Prometheus">
+<summary><span class="t-title">Custom metric, Ops Agent, Managed Service for Prometheus</span></summary>
+<div class="body">
+<h3>Nguồn metric tùy chỉnh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Log-based metric (counter, distribution)</td><td>Đếm/đo từ log có sẵn (số dòng ERROR, latency trong log) — không sửa code</td></tr>
+<tr><td>Custom metric qua Monitoring API / OpenTelemetry (<code>custom.googleapis.com/...</code>, <code>workload.googleapis.com/...</code>)</td><td>App tự đẩy metric nghiệp vụ (đơn hàng/phút, độ dài queue)</td></tr>
+<tr><td>Ops Agent</td><td>Metric bên trong VM (RAM, disk usage, process) và metric ứng dụng phổ biến (nginx, MySQL...)</td></tr>
+<tr><td>Managed Service for Prometheus</td><td>Workload đã expose metric Prometheus, nhất là trên GKE</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud logging metrics create run_errors \
+    --description="Lỗi Cloud Run" \
+    --log-filter='resource.type="cloud_run_revision" AND severity&gt;=ERROR'
+gcloud logging metrics list</code></pre>
+<h3>Ops Agent trên Compute Engine</h3>
+<ul><li>Một agent cho cả <strong>log</strong> (Fluent Bit) và <strong>metric/trace</strong> (OpenTelemetry Collector); thay thế các agent Logging/Monitoring đời cũ.</li>
+<li>Không có agent, Monitoring chỉ thấy metric từ hypervisor (CPU, network, disk I/O) — <strong>không có memory utilization, disk space</strong>.</li>
+<li>Cấu hình YAML tại <code>/etc/google-cloud-ops-agent/config.yaml</code>; cài cho cả fleet bằng VM Manager OS policy hoặc agent policy.</li>
+<li>VM cần service account có quyền ghi log/metric (Logs Writer, Monitoring Metric Writer) và access scope phù hợp.</li></ul>
+<pre><code class="language-bash">curl -sSO https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh
+sudo bash add-google-cloud-ops-agent-repo.sh --also-install
+sudo systemctl status google-cloud-ops-agent"*"</code></pre>
+<h3>Google Cloud Managed Service for Prometheus</h3>
+<ul><li>Prometheus được Google lưu trữ (Monarch); truy vấn bằng <strong>PromQL</strong> trong Cloud Monitoring/Grafana; dữ liệu giữ 24 tháng không thêm phí.</li>
+<li><strong>Managed collection</strong> (khuyến nghị): bật mặc định trên GKE Autopilot (1.25+) và Standard (1.27+); khai báo target bằng <code>PodMonitoring</code> (một namespace) hoặc <code>ClusterPodMonitoring</code>.</li>
+<li>Self-deployed collection: thay binary Prometheus có sẵn, tự scale/shard.</li></ul>
+<pre><code class="language-yaml">apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata: { name: web, namespace: prod }
+spec:
+  selector:
+    matchLabels: { app: web }
+  endpoints:
+  - port: metrics
+    interval: 30s</code></pre>
+<pre><code class="language-bash">gcloud container clusters update web-std --location=asia-southeast1 --enable-managed-prometheus</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cloud Logging: Log Router, sink, log bucket, Log Analytics">
+<summary><span class="t-title">Cloud Logging: Log Router, sink, log bucket, Log Analytics</span></summary>
+<div class="body">
+<h3>Luồng log</h3>
+<pre class="flow-diagram"><code class="language-text">Log entry (project/folder/org)
+        │
+   Log Router ── kiểm tra từng sink (inclusion filter + exclusion filter)
+        ├── _Required sink → _Required bucket : Admin Activity, System Event, Access Transparency
+        │                     giữ 400 ngày, không sửa/xóa sink, không đổi retention, miễn phí
+        ├── _Default sink  → _Default bucket  : mọi log còn lại; mặc định 30 ngày (project: 1–3650 ngày)
+        │                     sửa filter, thêm exclusion, tắt được
+        └── Sink do bạn tạo → log bucket khác | BigQuery dataset | Cloud Storage bucket | Pub/Sub topic | project khác</code></pre>
+<ul><li><strong>Aggregated sink</strong> ở organization/folder (<code>--include-children</code>) gom log mọi project con về một nơi (ví dụ project bảo mật).</li>
+<li>Sink ghi vào đích bằng <strong>writer identity</strong> (service account) — phải cấp quyền ghi trên đích (BigQuery Data Editor, Storage Object Creator, Pub/Sub Publisher...).</li>
+<li><strong>Exclusion filter</strong> bớt log lưu trữ (giảm chi phí) — log bị loại khỏi mọi sink không lưu lại được.</li>
+<li>Đưa log ra hệ thống ngoài/on-prem (Splunk, SIEM): sink → <strong>Pub/Sub</strong>. Lưu trữ lâu, rẻ: Cloud Storage. Phân tích SQL: BigQuery hoặc Log Analytics.</li>
+<li><strong>Log Analytics</strong> (Observability Analytics): nâng cấp log bucket để truy vấn SQL, có thể tạo linked BigQuery dataset (read-only); nâng cấp <strong>không hoàn tác</strong>.</li>
+<li>Log bucket do người dùng tạo chỉ ở project (tối đa 100/project); location chọn lúc tạo, không đổi được; có thể dùng CMEK.</li></ul>
+<pre><code class="language-bash"># Aggregated sink: audit log toàn org → BigQuery ở project bảo mật
+gcloud logging sinks create org-audit-bq \
+    bigquery.googleapis.com/projects/sec-4821/datasets/org_audit \
+    --organization=123456789012 --include-children \
+    --log-filter='logName:"cloudaudit.googleapis.com"' --use-partitioned-tables
+gcloud logging sinks describe org-audit-bq --organization=123456789012 --format="value(writerIdentity)"
+# → cấp roles/bigquery.dataEditor cho writerIdentity trên dataset org_audit
+
+# Log bucket giữ 1 năm, bật Log Analytics, link BigQuery
+gcloud logging buckets create app-logs --location=asia-southeast1 --retention-days=365 --enable-analytics
+gcloud logging links create app-link --bucket=app-logs --location=asia-southeast1
+gcloud logging sinks create app-to-bucket \
+    logging.googleapis.com/projects/a-prod-4821/locations/asia-southeast1/buckets/app-logs \
+    --log-filter='resource.type="cloud_run_revision"'
+
+# Loại bỏ log debug của load balancer khỏi _Default
+gcloud logging sinks update _Default \
+    --add-exclusion=name=drop-lb-debug,filter='resource.type="http_load_balancer" AND severity&lt;WARNING'</code></pre>
+<h3>Xem và lọc log</h3>
+<pre><code class="language-bash">gcloud logging read 'resource.type="gce_instance" AND severity&gt;=ERROR' --limit=20 --freshness=1d
+gcloud logging read 'protoPayload.methodName="v1.compute.instances.delete"' --limit=5 --format=json</code></pre>
+<ul><li>Logs Explorer: query theo <code>resource.type</code>, <code>logName</code>, <code>severity</code>, <code>labels</code>, <code>jsonPayload.x</code>, <code>protoPayload.authenticationInfo.principalEmail</code>; mở rộng một entry để xem chi tiết đầy đủ (payload, trace, resource labels).</li>
+<li>Histogram, "show matching entries", và liên kết sang Trace khi log có trace ID.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Audit log, VPC Flow Logs, firewall log">
+<summary><span class="t-title">Audit log, VPC Flow Logs, firewall log</span></summary>
+<div class="body">
+<h3>Cloud Audit Logs</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ghi gì</th><th scope="col">Mặc định</th></tr></thead><tbody><tr><td>Admin Activity</td><td>Thao tác thay đổi cấu hình/metadata (tạo VM, sửa IAM)</td><td>Luôn bật, không tắt được</td></tr>
+<tr><td>System Event</td><td>Hành động do Google thực hiện (live migration, preempt)</td><td>Luôn bật, không tắt được</td></tr>
+<tr><td>Data Access</td><td>Đọc metadata/cấu hình (ADMIN_READ), đọc/ghi dữ liệu người dùng (DATA_READ/DATA_WRITE)</td><td><strong>Tắt</strong> (trừ BigQuery); bật theo dịch vụ; tính phí lưu trữ log</td></tr>
+<tr><td>Policy Denied</td><td>Truy cập bị từ chối do vi phạm security policy (ví dụ VPC Service Controls)</td><td>Ghi mặc định; loại bằng exclusion được</td></tr></tbody></table></div>
+<ul><li>Xem Admin Activity: <strong>Logs Viewer</strong> (<code>roles/logging.viewer</code>). Xem Data Access trong <code>_Default</code>: <strong>Private Logs Viewer</strong> (<code>roles/logging.privateLogViewer</code>).</li>
+<li>Bật Data Access bằng console (IAM &amp; Admin → Audit Logs) hoặc <code>auditConfigs</code> trong IAM policy của project/folder/org.</li></ul>
+<pre><code class="language-yaml"># Phần auditConfigs trong IAM policy (gcloud projects get-iam-policy → sửa → set-iam-policy)
+auditConfigs:
+- service: storage.googleapis.com
+  auditLogConfigs:
+  - logType: DATA_READ
+  - logType: DATA_WRITE
+- service: allServices
+  auditLogConfigs:
+  - logType: ADMIN_READ</code></pre>
+<pre><code class="language-bash">gcloud projects get-iam-policy a-prod-4821 --format=yaml &gt; policy.yaml
+# thêm auditConfigs như trên rồi:
+gcloud projects set-iam-policy a-prod-4821 policy.yaml</code></pre>
+<h3>Log mạng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Log</th><th scope="col">Bật ở đâu</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>VPC Flow Logs</td><td>Subnet (sampling rate, aggregation interval, metadata)</td><td>Phân tích traffic, điều tra bảo mật, chi phí mạng</td></tr>
+<tr><td>Firewall Rules Logging</td><td>Từng firewall rule / policy rule</td><td>Kiểm tra rule nào allow/deny một kết nối</td></tr>
+<tr><td>Cloud NAT logging</td><td>NAT gateway</td><td>Lỗi cạn port, kết nối ra</td></tr>
+<tr><td>Load balancer logging</td><td>Backend service</td><td>Request log, latency, status code</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud compute networks subnets update web-sg --region=asia-southeast1 \
+    --enable-flow-logs --logging-flow-sampling=0.5 --logging-aggregation-interval=interval-5-sec
+gcloud compute firewall-rules update allow-iap-ssh --enable-logging</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Chẩn đoán và sức khỏe: Trace, Profiler, Query Insights, Service Health, Active Assist, Cloud Hub">
+<summary><span class="t-title">Chẩn đoán và sức khỏe: Trace, Profiler, Query Insights, Service Health, Active Assist, Cloud Hub</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời câu hỏi</th></tr></thead><tbody><tr><td>Cloud Trace</td><td>Request chậm ở service/bước nào (distributed tracing, latency theo span)</td></tr>
+<tr><td>Cloud Profiler</td><td>Hàm nào trong code tốn CPU/heap trên production (overhead thấp, liên tục)</td></tr>
+<tr><td>Error Reporting</td><td>Gom exception giống nhau, đếm tần suất, thông báo lỗi mới</td></tr>
+<tr><td>Query Insights (Cloud SQL, AlloyDB)</td><td>Truy vấn nào chậm/tốn tải, theo user/app, xem query plan</td></tr>
+<tr><td>Index advisor</td><td>Gợi ý tạo index để tăng tốc truy vấn</td></tr>
+<tr><td>Personalized Service Health</td><td>Sự cố/bảo trì của Google Cloud có ảnh hưởng project/organization của tôi không; xem qua dashboard, API, alert dựa trên log</td></tr>
+<tr><td>Active Assist (Recommender)</td><td>Gợi ý tối ưu: idle VM/disk/IP, rightsizing VM và MIG, IAM role thừa, project không dùng, committed use discount, Cloud SQL dư tài nguyên</td></tr>
+<tr><td>Cloud Hub</td><td>Một nơi xem sức khỏe theo project hoặc ứng dụng App Hub: alert đang mở, sự kiện Service Health, deployment, tối ưu chi phí/utilization, support case</td></tr>
+<tr><td>Gemini Cloud Assist</td><td>Hỏi tự nhiên về metric/log; investigation tìm root cause</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud recommender recommendations list --project=a-prod-4821 \
+    --location=asia-southeast1-b --recommender=google.compute.instance.IdleResourceRecommender
+gcloud recommender recommendations list --project=a-prod-4821 \
+    --location=global --recommender=google.iam.policy.Recommender</code></pre>
+<p>Recommendation có thể export sang BigQuery để theo dõi trên toàn tổ chức; FinOps hub (cho billing admin) và trang tối ưu của Cloud Hub (cho platform admin) tổng hợp gợi ý chi phí.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Cần alert khi RAM VM &gt; 90%, nhưng không thấy metric memory</td><td>Cài Ops Agent trên VM</td><td>Metric hypervisor không có memory/disk usage</td></tr>
+<tr><td>Một dashboard và alert cho 30 project</td><td>Metrics scope: thêm các project vào một scoping project</td><td>Tạo alert lặp lại ở từng project khó bảo trì</td></tr>
+<tr><td>Đếm số dòng log "payment failed" và alert khi tăng</td><td>Log-based metric (counter) + alert policy</td><td>Không cần sửa code đẩy custom metric</td></tr>
+<tr><td>Lưu audit log mọi project trong 5 năm, chi phí thấp</td><td>Aggregated sink ở organization → Cloud Storage (Archive + retention lock nếu cần)</td><td><code>_Required</code> chỉ 400 ngày và không đổi được</td></tr>
+<tr><td>Gửi log về SIEM on-prem gần thời gian thực</td><td>Sink → Pub/Sub → công cụ SIEM pull/subscribe</td><td>Cloud Storage sink xử lý theo lô, trễ</td></tr>
+<tr><td>Sink tạo xong nhưng BigQuery không có dữ liệu</td><td>Cấp quyền ghi cho writer identity của sink trên dataset</td><td>Quyền của người tạo sink không được dùng để ghi</td></tr>
+<tr><td>Cần biết ai đã đọc object trong bucket nhạy cảm</td><td>Bật Data Access audit log (DATA_READ) cho Cloud Storage</td><td>Mặc định tắt; Admin Activity không ghi thao tác đọc dữ liệu</td></tr>
+<tr><td>Kiểm toán viên cần xem Data Access log nhưng không được sửa gì</td><td>Private Logs Viewer</td><td>Logs Viewer không thấy Data Access log</td></tr>
+<tr><td>Muốn phân tích log bằng SQL mà không tạo pipeline export</td><td>Nâng cấp log bucket dùng Log Analytics (+ linked dataset nếu cần)</td><td>Nâng cấp không đảo ngược được</td></tr>
+<tr><td>Microservice chậm, cần biết hop nào gây trễ</td><td>Cloud Trace</td><td>Profiler cho thấy hàm tốn CPU, không phải hop mạng</td></tr>
+<tr><td>Biết Google Cloud có sự cố ảnh hưởng tới project mình không</td><td>Personalized Service Health (và alert)</td><td>Trang status công khai không lọc theo project</td></tr>
+<tr><td>Giảm chi phí VM chạy không tải</td><td>Active Assist idle VM / rightsizing recommendation</td><td>Tự đoán bằng biểu đồ CPU dễ sai</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-observability" class="exam-tips"><h3 id="exam-tips-observability">Tóm tắt</h3><div class="body">
+<ul><li>Metrics scope cho nhiều project; alert = condition + notification channel; uptime check.</li>
+<li>Ops Agent cho memory/disk/log trong VM; log-based metric; Managed Prometheus (PodMonitoring, PromQL, giữ 24 tháng).</li>
+<li>Log Router: <code>_Required</code> 400 ngày cố định; <code>_Default</code> 30 ngày chỉnh được; sink tới bucket/BigQuery/GCS/Pub/Sub; aggregated sink; writer identity cần quyền.</li>
+<li>Admin Activity/System Event luôn bật; Data Access tắt mặc định (trừ BigQuery); Private Logs Viewer để đọc Data Access.</li>
+<li>VPC Flow Logs theo subnet; firewall logging theo rule.</li>
+<li>Trace (latency), Profiler (code), Query Insights (SQL), Personalized Service Health, Active Assist, Cloud Hub.</li></ul>
+</div></aside>

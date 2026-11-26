@@ -1,0 +1,133 @@
+<details class="topic" data-track="Chuẩn bị và kế hoạch ứng phó sự cố">
+<summary><span class="t-title">Chuẩn bị và kế hoạch ứng phó sự cố</span></summary>
+<div class="body">
+<h3>Vòng đời IR</h3>
+<div class="flow flow-h"><span class="node">Preparation</span>
+<span class="arrow">→</span>
+<span class="node">Detection &amp; Analysis</span>
+<span class="arrow">→</span>
+<span class="node">Containment → Eradication → Recovery</span>
+<span class="arrow">→</span>
+<span class="node">Post-incident (lessons learned)</span></div>
+<p>Đề thi chú trọng: phần lớn công việc IR trên cloud phải được chuẩn bị trước bằng code (IaC, runbook tự động), vì lúc sự cố xảy ra không còn thời gian cấp quyền hay bật log.</p>
+<h3>Checklist chuẩn bị (Skill 2.1.2)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hạng mục</th><th scope="col">Thực hiện</th></tr></thead><tbody>
+<tr><td>Quyền truy cập</td><td>IR role sẵn trong mọi account (triển khai bằng StackSets/Control Tower), assume từ Security account; permission set "IR-ReadOnly" và "IR-Responder" trong IAM Identity Center; break-glass user/role có MFA, giám sát bằng alarm</td></tr>
+<tr><td>Log và phát hiện</td><td>Org trail, Config, Flow Logs, GuardDuty, Security Hub đã bật trước (log không thể bật hồi tố)</td></tr>
+<tr><td>Công cụ</td><td>Forensic account, forensic AMI, isolation security group template, SSM Automation runbook, Athena tables sẵn sàng</td></tr>
+<tr><td>Giảm blast radius</td><td>Multi-account, SCP, permission boundary, phân tách VPC, credential tạm thời, không dùng long-term access key</td></tr>
+<tr><td>DDoS</td><td>Shield Advanced: protection groups, gắn WAF web ACL, Route 53 health checks (cần cho proactive engagement), cấp quyền cho Shield Response Team (SRT) qua role với AWSShieldDRTAccessPolicy</td></tr>
+<tr><td>Liên lạc</td><td>Alternate contacts (security) của account, danh sách escalation, kênh chat on-call</td></tr>
+<tr><td>Backup</td><td>AWS Backup cross-account, vault lock (xem section data-s3)</td></tr></tbody></table></div>
+<h3>Runbook / playbook</h3>
+<ul><li><strong>Playbook</strong>: quy trình điều tra theo loại sự cố (credential lộ, EC2 compromise, S3 public, ransomware).</li>
+<li><strong>Runbook</strong>: các bước thao tác cụ thể, nên là SSM Automation document để chạy lặp lại được, có approval step (aws:approve) khi cần người duyệt.</li>
+<li><strong>Systems Manager OpsCenter</strong>: OpsItem tập trung cho sự cố vận hành/bảo mật, gắn runbook để chạy trực tiếp; có thể tạo OpsItem từ Security Hub findings / EventBridge.</li>
+<li><strong>SageMaker AI notebooks (Jupyter)</strong>: playbook điều tra dạng notebook, chạy truy vấn Athena trên CloudTrail/Security Lake, ghi lại kết quả phân tích.</li>
+<li><strong>Systems Manager Incident Manager</strong>: [Không nhận khách hàng mới từ 07/11/2025] — chỉ nhận diện nếu xuất hiện trong đáp án.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tự động hóa phản ứng">
+<summary><span class="t-title">Tự động hóa phản ứng</span></summary>
+<div class="body">
+<h3>Kiến trúc event-driven</h3>
+<pre class="flow-diagram"><code class="language-text">GuardDuty / Security Hub / Config / CloudTrail (API call)
+        ↓
+EventBridge rule (Security account hoặc từng account → cross-account event bus)
+        ↓
+Step Functions (điều phối nhiều bước, retry, chờ duyệt)
+  ├── Lambda: tag, snapshot, đổi SG, vô hiệu key
+  ├── SSM Automation: runbook có sẵn (AWS-* hoặc custom)
+  ├── SNS / User Notifications: báo người trực
+  └── Ghi kết quả vào ticket / OpsItem</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Khi chọn</th></tr></thead><tbody>
+<tr><td>Lambda đơn lẻ</td><td>Hành động ngắn, một bước (gắn deny policy, bật Block Public Access)</td></tr>
+<tr><td>Step Functions</td><td>Nhiều bước có thứ tự, nhánh, retry, human approval (callback task)</td></tr>
+<tr><td>SSM Automation</td><td>Thao tác trên EC2/OS, cần audit trail, chạy multi-account/multi-Region; dùng làm remediation cho Config rule</td></tr>
+<tr><td>Config auto-remediation</td><td>Trả tài nguyên về trạng thái tuân thủ (SG mở 0.0.0.0/0 cổng 22)</td></tr>
+<tr><td>Automated Forensics Orchestrator for Amazon EC2</td><td>Giải pháp AWS: triage, thu memory + disk, cách ly, phân tích trong forensic account (xem section forensics)</td></tr>
+<tr><td>Amazon Application Recovery Controller</td><td>Recovery: zonal shift / routing control để chuyển traffic khỏi AZ/Region bị ảnh hưởng</td></tr></tbody></table></div>
+<h3>Ví dụ: vô hiệu session của role bị lộ</h3>
+<p>IAM console "Revoke active sessions" gắn inline policy <code>AWSRevokeOlderSessions</code>: deny mọi action với session phát hành trước thời điểm thu hồi. Session mới (sau khi đã xử lý nguồn rò rỉ) vẫn hoạt động.</p>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Deny",
+    "Action": "*",
+    "Resource": "*",
+    "Condition": {
+      "DateLessThan": { "aws:TokenIssueTime": "2026-11-23T08:00:00Z" }
+    }
+  }]
+}</code></pre>
+<p>Xóa role không thu hồi credential tạm thời đã phát ra theo cách an toàn và còn phá vỡ workload; deny theo aws:TokenIssueTime là cách chuẩn.</p>
+</div>
+</details>
+<details class="topic" data-track="Containment, eradication và recovery theo loại tài nguyên">
+<summary><span class="t-title">Containment, eradication và recovery theo loại tài nguyên</span></summary>
+<div class="body">
+<h3>Ma trận containment</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tài nguyên / sự cố</th><th scope="col">Containment</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>IAM user access key lộ</td><td>Deactivate (không xóa ngay) key; gắn deny-all policy; kiểm CloudTrail theo accessKeyId; tạo key mới nếu cần</td><td>Xóa key mất dấu vết điều tra. Kiểm tra cả tài nguyên attacker tạo (user mới, role, Lambda, EC2 ở Region lạ).</td></tr>
+<tr><td>IAM role / instance profile credential lộ</td><td>Revoke active sessions (aws:TokenIssueTime); thay instance nếu credential đến từ IMDS</td><td>Thêm điều kiện aws:Ec2InstanceSourceVpc ngăn dùng credential ngoài VPC.</td></tr>
+<tr><td>EC2 bị xâm nhập</td><td>Tag, bật termination protection, gỡ khỏi ASG (hoặc suspend), deregister khỏi target group, đổi sang isolation SG, snapshot, thu memory</td><td>Đổi SG không cắt kết nối đang được tracked; muốn cắt ngay dùng NACL deny ở subnet (stateless). Không stop/terminate trước khi thu memory.</td></tr>
+<tr><td>S3 bucket bị public / exfiltrate</td><td>Bật Block Public Access (account hoặc bucket), sửa bucket policy, kiểm CloudTrail data events</td><td>Bucket policy deny-all khóa cả admin: unlock bằng centralized root access (S3UnlockBucketPolicy).</td></tr>
+<tr><td>Lambda bị chèn mã</td><td>Đặt reserved concurrency = 0, lưu bản code/version hiện tại làm bằng chứng, rollback alias</td><td>Kiểm execution role và trigger lạ.</td></tr>
+<tr><td>Pod EKS bị xâm nhập</td><td>NetworkPolicy deny-all cho pod (label), cordon node, giữ pod để forensics, thu hồi quyền IRSA/Pod Identity</td><td>Xóa pod làm mất bằng chứng runtime.</td></tr>
+<tr><td>Root user bị dùng bất thường</td><td>Đổi mật khẩu, MFA, xóa access key root; với member account: centralized root access xóa root credentials</td><td>SCP vẫn áp dụng cho root của member account.</td></tr>
+<tr><td>KMS key bị lạm dụng</td><td>Disable key hoặc sửa key policy; không schedule deletion vội</td><td>Xóa key là không thể đảo ngược với dữ liệu đã mã hóa.</td></tr>
+<tr><td>DDoS lớp 7</td><td>WAF rate-based rule, Bot Control, Shield Advanced automatic application layer mitigation, liên hệ SRT</td><td>Xem section network-security.</td></tr></tbody></table></div>
+<h3>Eradication và recovery</h3>
+<ul><li>Không "dọn" instance bị nhiễm: dựng lại từ golden AMI / container image đã quét, triển khai lại bằng IaC.</li>
+<li>Restore dữ liệu từ AWS Backup recovery point đã được quét malware (GuardDuty Malware Protection for AWS Backup), từ vault ở account riêng.</li>
+<li>Xoay vòng mọi secret có thể bị lộ (Secrets Manager rotate ngay), cấp lại certificate nếu private key lộ.</li>
+<li>ARC zonal shift / failover sang Region dự phòng nếu cần duy trì dịch vụ trong lúc xử lý.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kiểm thử IR plan và phân tích sau sự cố">
+<summary><span class="t-title">Kiểm thử IR plan và phân tích sau sự cố</span></summary>
+<div class="body">
+<h3>Kiểm thử (Skill 2.1.3)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương pháp</th><th scope="col">Mục đích</th></tr></thead><tbody>
+<tr><td>Tabletop exercise</td><td>Thảo luận theo kịch bản, kiểm vai trò, liên lạc, quyết định</td></tr>
+<tr><td>Game day / simulation</td><td>Chạy kịch bản thật trong môi trường test: sample findings GuardDuty, tester script tạo finding thật trong account riêng</td></tr>
+<tr><td>AWS Fault Injection Service (FIS)</td><td>Experiment template: action (stop instance, chèn latency, gián đoạn mạng, mất AZ), target, <strong>stop condition</strong> bằng CloudWatch alarm; kiểm chứng runbook tự động và khả năng chịu lỗi</td></tr>
+<tr><td>AWS Resilience Hub</td><td>Khai báo RTO/RPO cho ứng dụng, đánh giá kiến trúc, đề xuất cải thiện, sinh SOP và test FIS</td></tr>
+<tr><td>Kiểm thử restore</td><td>Định kỳ restore từ backup, đo thời gian thực tế so với RTO</td></tr></tbody></table></div>
+<h3>Thu thập và tương quan log khi phản ứng (Skill 2.2.1–2.2.3)</h3>
+<ul><li>Sao chép log liên quan (CloudTrail, Flow Logs, application logs, WAF logs) vào evidence bucket ở forensic account; giữ nguyên bản gốc.</li>
+<li>Tương quan theo khóa: accessKeyId, principalId, sourceIPAddress, userAgent, instance ID, thời gian.</li>
+<li>Kiểm tra phạm vi: account khác có cùng IP/credential không (Detective, Security Lake), tài nguyên mới tạo trong mọi Region (Config aggregator advanced query).</li>
+<li>Xác thực finding: so sánh với hoạt động hợp lệ (pentest được duyệt, scanner) trước khi containment gây gián đoạn.</li></ul>
+<h3>Root cause analysis (Skill 2.2.5)</h3>
+<div class="flow"><div class="node">Detective: timeline entity, finding group</div>
+<div class="arrow">↓</div>
+<div class="node">CloudTrail / Config timeline: thay đổi nào mở đường tấn công</div>
+<div class="arrow">↓</div>
+<div class="node">Inspector / Security Hub: lỗ hổng hoặc cấu hình sai liên quan</div>
+<div class="arrow">↓</div>
+<div class="node">Post-incident: sửa control (SCP, Config rule), cập nhật runbook</div></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Access key của IAM user xuất hiện trên GitHub công khai</td><td>Deactivate key ngay, kiểm CloudTrail theo key, gỡ tài nguyên lạ, cấp credential mới; chuyển sang role tạm thời</td><td>Bẫy: chỉ đổi mật khẩu console; xóa key trước khi điều tra.</td></tr>
+<tr><td>Role của EC2 bị dùng từ IP ngoài, cần chặn mọi session hiện có mà không làm hỏng role</td><td>Revoke active sessions (deny theo aws:TokenIssueTime)</td><td>Xóa role/trust policy không phải cách chuẩn và gây gián đoạn.</td></tr>
+<tr><td>Cô lập EC2 nhưng phiên SSH của attacker vẫn sống sau khi đổi SG</td><td>Thêm NACL deny cho subnet/IP để cắt ngay</td><td>SG stateful, connection đang tracked không bị cắt khi đổi rule.</td></tr>
+<tr><td>Cần runbook cách ly có bước người duyệt, chạy trên nhiều account</td><td>SSM Automation document với aws:approve (hoặc Step Functions callback)</td><td>Lambda đơn lẻ không có cơ chế duyệt và audit runbook.</td></tr>
+<tr><td>Chứng minh runbook tự động hoạt động khi một AZ gặp sự cố, có điểm dừng an toàn</td><td>AWS FIS experiment với stop condition CloudWatch alarm</td><td>Resilience Hub đánh giá RTO/RPO, còn FIS thực thi lỗi.</td></tr>
+<tr><td>Muốn SRT của AWS hỗ trợ và chủ động liên hệ khi bị DDoS</td><td>Shield Advanced + Business/Enterprise Support, cấp DRT role, cấu hình Route 53 health checks và proactive engagement</td><td>Shield Standard không có SRT.</td></tr>
+<tr><td>Bucket policy sai khiến mọi principal bị deny, kể cả admin, ở member account</td><td>Management account / delegated admin dùng sts:AssumeRoot với task policy S3UnlockBucketPolicy</td><td>Không cần đăng nhập root của member account.</td></tr>
+<tr><td>Sau ransomware, cần khôi phục dữ liệu bảo đảm sạch</td><td>Restore từ AWS Backup vault (vault lock, account riêng) đã quét bằng GuardDuty Malware Protection for AWS Backup</td><td>Snapshot cùng account có thể đã bị attacker xóa/mã hóa.</td></tr>
+<tr><td>Analyst cần playbook điều tra lặp lại, truy vấn Athena và ghi chú kết quả</td><td>SageMaker AI notebook (Jupyter) làm playbook</td><td>OpsCenter quản lý OpsItem, không phải môi trường phân tích dữ liệu.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-incident-response" class="exam-tips"><h3 id="exam-tips-incident-response">Tóm tắt</h3><div class="body">
+<ul><li>Chuẩn bị trước: IR role, log bật sẵn, forensic account, runbook SSM Automation, Shield Advanced + SRT access, backup cách ly.</li>
+<li>Tự động: EventBridge → Step Functions/Lambda/SSM Automation; Config auto-remediation; OpsCenter quản lý OpsItem.</li>
+<li>Credential: deactivate key, revoke session bằng aws:TokenIssueTime; EC2: giữ instance, cách ly SG + NACL, snapshot, memory trước khi tắt.</li>
+<li>Recovery: dựng lại từ golden image và IaC, restore backup sạch, xoay vòng secret, ARC để chuyển traffic.</li>
+<li>Kiểm thử: tabletop, game day, FIS (stop condition), Resilience Hub (RTO/RPO). RCA: Detective + CloudTrail + Config.</li></ul>
+</div></aside>

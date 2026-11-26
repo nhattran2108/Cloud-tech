@@ -1,0 +1,144 @@
+<details class="topic" data-track="Các loại Cloud Load Balancing &amp; cách chọn">
+<summary><span class="t-title">Các loại Cloud Load Balancing &amp; cách chọn</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Load balancer</th><th scope="col">Phạm vi</th><th scope="col">Kiểu</th><th scope="col">Giao thức</th><th scope="col">Tier</th></tr></thead><tbody>
+<tr><td>Global external Application LB</td><td>Global</td><td>Proxy (GFE/Envoy)</td><td>HTTP/HTTPS (HTTP/2, gRPC)</td><td>Premium</td></tr>
+<tr><td>Classic Application LB</td><td>Global (Premium) / regional (Standard)</td><td>Proxy (GFE)</td><td>HTTP/HTTPS</td><td>Cả hai</td></tr>
+<tr><td>Regional external Application LB</td><td>Regional</td><td>Proxy (Envoy)</td><td>HTTP/HTTPS</td><td>Cả hai</td></tr>
+<tr><td>Regional internal Application LB</td><td>Regional</td><td>Proxy (Envoy)</td><td>HTTP/HTTPS</td><td>Premium</td></tr>
+<tr><td>Cross-region internal Application LB</td><td>Đa region</td><td>Proxy (Envoy)</td><td>HTTP/HTTPS</td><td>Premium</td></tr>
+<tr><td>Global external proxy NLB</td><td>Global</td><td>Proxy</td><td>TCP, SSL offload tùy chọn</td><td>Premium</td></tr>
+<tr><td>Regional external / internal / cross-region internal proxy NLB</td><td>Regional / đa region</td><td>Proxy (Envoy)</td><td>TCP</td><td>Theo loại</td></tr>
+<tr><td>External passthrough NLB</td><td>Regional</td><td>Passthrough (Maglev)</td><td>TCP, UDP, ESP, GRE, ICMP</td><td>Cả hai</td></tr>
+<tr><td>Internal passthrough NLB</td><td>Regional (global access để client region khác dùng)</td><td>Passthrough (Andromeda)</td><td>TCP, UDP, ICMP, SCTP, ESP, AH, GRE</td><td>Premium</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">Traffic HTTP(S), cần L7 routing, Cloud CDN, Cloud Armor, IAP?</div>
+<div class="arrow">↓ có → Application LB: client Internet → external; trong VPC/on-prem → internal; backend nhiều region → global / cross-region</div>
+<div class="node">Cần UDP/ESP/GRE/ICMP, giữ IP client, direct server return?</div>
+<div class="arrow">↓ có → passthrough NLB (external hoặc internal)</div>
+<div class="node">TCP cần SSL offload, anycast global, backend hybrid/multicloud?</div>
+<div class="arrow">↓ có → proxy NLB</div>
+<div class="node">Kiểm tra tier: global và internal cần Premium; cần Standard để rẻ → loại regional external</div></div>
+<ul>
+<li>Passthrough giữ nguyên IP nguồn/đích, backend trả thẳng client (DSR). Proxy kết thúc kết nối tại LB → backend thấy IP proxy; client IP nằm trong header <code>X-Forwarded-For</code> (Application LB) hoặc PROXY protocol (proxy NLB).</li>
+<li>LB dựa trên Envoy (regional/cross-region) cần <strong>proxy-only subnet</strong> (purpose <code>REGIONAL_MANAGED_PROXY</code> hoặc <code>GLOBAL_MANAGED_PROXY</code> cho cross-region) ở mỗi region; firewall backend phải cho phép dải này.</li>
+<li>Classic LB (scheme <code>EXTERNAL</code>) nên migrate sang global external ALB (<code>EXTERNAL_MANAGED</code>) để có traffic management nâng cao.</li>
+<li><strong>So với AWS:</strong> Application LB ~ ALB (global external ALB giống ALB + Global Accelerator + CloudFront entry); passthrough NLB ~ NLB; proxy NLB không có tương đương trực tiếp.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Backend service, NEG, balancing mode &amp; health check">
+<summary><span class="t-title">Backend service, NEG, balancing mode &amp; health check</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Forwarding rule (IP:port) → target proxy (HTTP/HTTPS/TCP/SSL, cert, SSL policy)
+   → URL map (host/path/route rules) → backend service (health check, affinity, Cloud Armor, CDN)
+   → backends: MIG | zonal NEG | serverless NEG | internet NEG | hybrid NEG | PSC NEG
+(passthrough NLB: forwarding rule → backend service trực tiếp, không proxy/URL map)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Backend</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>Managed instance group (MIG)</td><td>VM tự động scale theo CPU, LB serving capacity, metric; regional MIG cho HA nhiều zone.</td></tr>
+<tr><td>Zonal NEG <code>GCE_VM_IP_PORT</code></td><td>Proxy LB, container-native (Pod GKE).</td></tr>
+<tr><td>Zonal NEG <code>GCE_VM_IP</code></td><td>Passthrough LB.</td></tr>
+<tr><td>Serverless NEG</td><td>Cloud Run, App Engine, Cloud Run functions.</td></tr>
+<tr><td>Internet NEG (<code>INTERNET_FQDN_PORT</code>, <code>INTERNET_IP_PORT</code>)</td><td>Origin bên ngoài Google Cloud (CDN cho origin ngoài).</td></tr>
+<tr><td>Hybrid NEG (<code>NON_GCP_PRIVATE_IP_PORT</code>)</td><td>Endpoint on-prem/cloud khác qua Interconnect/VPN.</td></tr>
+<tr><td>PSC NEG</td><td>Published service hoặc Google API phía sau LB của consumer.</td></tr>
+</tbody></table></div>
+<h3>Balancing mode &amp; capacity</h3>
+<ul>
+<li>Application LB: <code>RATE</code> (RPS), <code>UTILIZATION</code> (chỉ instance group), <code>CUSTOM_METRICS</code>; <code>IN_FLIGHT</code> cho request thời gian dài.</li>
+<li>Proxy NLB: <code>CONNECTION</code> (mọi backend), <code>UTILIZATION</code> (instance group). Regional passthrough NLB: chỉ <code>CONNECTION</code>, không có capacity scaler.</li>
+<li><strong>Capacity scaler</strong> 0–1: đặt 0 để <strong>drain</strong> một backend (không dùng được khi backend service chỉ có một backend).</li>
+<li>Locality policy: <code>ROUND_ROBIN</code> (mặc định proxy không affinity), <code>LEAST_REQUEST</code>, <code>RING_HASH</code>, <code>MAGLEV</code> (mặc định passthrough)…</li>
+<li>Session affinity: <code>CLIENT_IP</code>, <code>GENERATED_COOKIE</code>, <code>HEADER_FIELD</code>, <code>HTTP_COOKIE</code>… (UTILIZATION yêu cầu affinity NONE).</li>
+<li>Connection draining timeout trên backend service: cho kết nối đang có hoàn tất khi backend bị gỡ/không healthy.</li>
+</ul>
+<h3>Health check</h3>
+<ul>
+<li>Firewall phải cho phép probe từ <strong>35.191.0.0/16</strong> và <strong>130.211.0.0/22</strong> (proxy LB, internal LB); lỗi “mọi backend unhealthy” thường do thiếu rule này.</li>
+<li>Health check global vs regional phải khớp loại backend service; protocol HTTP/HTTPS/HTTP2/TCP/SSL/gRPC.</li>
+<li><strong>Global access</strong> trên forwarding rule internal LB: client ở region khác (và on-prem qua Cloud Router region khác) truy cập được.</li>
+</ul>
+<pre><code class="language-bash">gcloud compute firewall-rules create allow-hc --network=prod-vpc \
+    --direction=INGRESS --action=ALLOW --rules=tcp:8080 \
+    --source-ranges=35.191.0.0/16,130.211.0.0/22 --target-tags=web
+gcloud compute backend-services update web-bs --global \
+    --connection-draining-timeout=120
+gcloud compute backend-services update-backend web-bs --global \
+    --instance-group=web-mig-usc1 --instance-group-region=us-central1 \
+    --capacity-scaler=0</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Traffic management trên Application LB">
+<summary><span class="t-title">Traffic management trên Application LB</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Cấu hình ở</th><th scope="col">Use case</th></tr></thead><tbody>
+<tr><td>Host rule, path matcher, path rule</td><td>URL map</td><td>Định tuyến theo host/path (longest match)</td></tr>
+<tr><td>Route rule (header, query, path)</td><td>URL map</td><td>Định tuyến nâng cao theo priority</td></tr>
+<tr><td>Weighted traffic splitting (0–1000)</td><td>Route action</td><td>Canary, blue/green</td></tr>
+<tr><td>Request mirroring</td><td>Route action</td><td>Gửi bản sao tới backend thử nghiệm (không với internet/serverless/PSC backend)</td></tr>
+<tr><td>URL rewrite, redirect, header action</td><td>Route action</td><td>Đổi host/path, HTTP → HTTPS</td></tr>
+<tr><td>Fault injection, retry, timeout</td><td>Route action</td><td>Kiểm thử resilience</td></tr>
+<tr><td>Outlier detection</td><td>Backend service</td><td>Loại endpoint lỗi tạm thời</td></tr>
+</tbody></table></div>
+<pre><code class="language-yaml"># gcloud compute url-maps import web-map --global --source=web-map.yaml
+name: web-map
+defaultService: projects/prj/global/backendServices/web-v1
+hostRules:
+- hosts: ["shop.example.com"]
+  pathMatcher: shop
+pathMatchers:
+- name: shop
+  defaultService: projects/prj/global/backendServices/web-v1
+  routeRules:
+  - priority: 1
+    matchRules:
+    - prefixMatch: /api/
+    routeAction:
+      weightedBackendServices:
+      - backendService: projects/prj/global/backendServices/api-v1
+        weight: 90
+      - backendService: projects/prj/global/backendServices/api-v2
+        weight: 10
+      urlRewrite:
+        pathPrefixRewrite: /</code></pre>
+<h3>Rút / chuyển traffic khi bảo trì</h3>
+<ul>
+<li>Drain một backend: capacity scaler = 0 hoặc gỡ backend (kèm connection draining).</li>
+<li>Chuyển dần sang phiên bản mới: weighted backend services trong route rule.</li>
+<li>Chuyển region: global LB tự chuyển khi backend region không healthy hoặc đầy capacity; có thể giảm capacity region chủ động.</li>
+</ul>
+<h3>LB trong GKE</h3>
+<ul>
+<li>GKE Gateway controller (Gateway API) → ALB global/regional/internal, hỗ trợ traffic splitting, multi-cluster. GKE Ingress → external/internal ALB.</li>
+<li>Service <code>LoadBalancer</code> → passthrough NLB (external hoặc internal theo annotation).</li>
+<li>NEG cho container-native LB; BackendConfig/GCPBackendPolicy để cấu hình health check, Cloud Armor, CDN, IAP.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Web toàn cầu, một IP anycast, cần CDN và WAF</td><td>Global external Application LB + Cloud CDN + Cloud Armor</td><td>Regional ALB không có anycast global; CDN cần global/classic ALB.</td></tr>
+<tr><td>Game UDP, cần giữ IP client</td><td>External passthrough NLB</td><td>Proxy NLB chỉ TCP; ALB chỉ HTTP(S).</td></tr>
+<tr><td>Dịch vụ TCP (không HTTP) global, cần SSL offload</td><td>Global external proxy NLB</td><td>Passthrough không offload TLS.</td></tr>
+<tr><td>Microservice nội bộ HTTP, client ở nhiều region, cần failover region</td><td>Cross-region internal Application LB</td><td>Regional internal ALB chỉ một region; có thể kết hợp Cloud DNS failover policy.</td></tr>
+<tr><td>Mọi backend báo unhealthy dù ứng dụng chạy bình thường</td><td>Firewall cho phép 35.191.0.0/16 và 130.211.0.0/22 tới port health check</td><td>Bẫy: tăng timeout health check.</td></tr>
+<tr><td>Regional internal ALB không tạo được</td><td>Tạo proxy-only subnet trong region</td><td>Envoy-based LB bắt buộc proxy-only subnet.</td></tr>
+<tr><td>Canary 10% traffic sang phiên bản mới qua cùng URL</td><td>Weighted backend services trong route rule URL map</td><td>Bẫy: dùng DNS weighted (cache TTL, không chính xác theo request).</td></tr>
+<tr><td>Bảo trì một MIG mà không cắt request đang xử lý</td><td>Capacity scaler 0 + connection draining timeout</td><td>Xóa backend ngay sẽ cắt kết nối.</td></tr>
+<tr><td>Client on-prem qua Interconnect ở us-east4 cần gọi internal passthrough NLB ở us-central1</td><td>Bật global access trên forwarding rule</td><td>Không global access thì chỉ client cùng region.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-load-balancing" class="exam-tips"><h3 id="exam-tips-load-balancing">Tóm tắt</h3><div class="body">
+<ul>
+<li>Application LB (L7, HTTP/S): global external, regional external, regional internal, cross-region internal, classic.</li>
+<li>Proxy NLB (TCP, SSL offload) và passthrough NLB (TCP/UDP/ICMP…, giữ IP client, DSR).</li>
+<li>Envoy-based LB cần proxy-only subnet; global và internal LB cần Premium.</li>
+<li>Backend: MIG, zonal NEG (VM_IP_PORT / VM_IP), serverless, internet, hybrid, PSC NEG.</li>
+<li>Balancing mode RATE/UTILIZATION/CONNECTION; capacity scaler 0 để drain.</li>
+<li>Health check từ 35.191.0.0/16 + 130.211.0.0/22; global access cho internal LB đa region.</li>
+<li>URL map: host/path/route rule, weighted split, mirroring, rewrite, retry, fault injection.</li>
+</ul>
+</div></aside>

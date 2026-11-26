@@ -1,0 +1,94 @@
+<details class="topic" data-track="Topology: VNet, hub-spoke, Virtual WAN">
+<summary><span class="t-title">Topology: VNet, hub-spoke, Virtual WAN</span></summary>
+<div class="body">
+<ul><li><strong>VNet</strong> là regional, chia subnet; IP space không chồng lấn với on-prem và VNet khác (lập IP plan trước).</li>
+<li><strong>VNet peering</strong> (regional hoặc global): độ trễ thấp qua backbone Microsoft, <strong>không transitive</strong>. Muốn spoke ↔ spoke phải qua NVA/Azure Firewall ở hub (UDR) hoặc Virtual WAN, hoặc Azure Virtual Network Manager (mesh/hub-spoke connectivity configuration).</li>
+<li><strong>Gateway transit</strong>: spoke dùng VPN/ExpressRoute gateway của hub ("use remote gateways").</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col"></th><th scope="col">Hub-spoke tự quản</th><th scope="col">Azure Virtual WAN</th></tr></thead><tbody><tr><td>Mô hình</td><td>Hub VNet do bạn quản lý (Firewall, gateway, DNS), spoke peering</td><td>Virtual hub do Microsoft quản lý, routing tự động, any-to-any</td></tr>
+<tr><td>Phù hợp</td><td>Ít region, cần kiểm soát chi tiết routing/NVA</td><td>Nhiều region, nhiều chi nhánh (SD-WAN, VPN site-to-site số lượng lớn), user VPN, ExpressRoute, global transit</td></tr>
+<tr><td>Bảo mật</td><td>Azure Firewall/NVA trong hub + UDR</td><td>Secured virtual hub (Azure Firewall/NVA tích hợp, routing intent)</td></tr>
+<tr><td>SKU</td><td>—</td><td>Basic (chỉ S2S VPN) / Standard (đầy đủ: ER, P2S, transit VNet-VNet, hub-to-hub)</td></tr></tbody></table></div>
+<ul><li><strong>Azure Virtual Network Manager</strong>: quản lý tập trung connectivity (hub-spoke/mesh) và security admin rules (ưu tiên hơn NSG) trên nhiều subscription.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kết nối Azure với internet">
+<summary><span class="t-title">Kết nối Azure với internet</span></summary>
+<div class="body">
+<h3>Outbound</h3>
+<ul><li><strong>Default outbound access</strong> đang bị loại bỏ dần: với API phát hành sau 31/03/2026, subnet trong VNet mới mặc định là <strong>private</strong> (<code>defaultOutboundAccess=false</code>); portal đã mặc định private từ trước. VNet cũ không bị đổi. Thiết kế mới phải có phương thức outbound tường minh.</li>
+<li>Phương thức outbound (ưu tiên từ trên xuống): <strong>NAT Gateway</strong> gắn subnet (khuyến nghị cho hầu hết kịch bản, IP tĩnh, nhiều SNAT port); Azure Firewall/NVA qua UDR 0.0.0.0/0 (khi cần kiểm soát/inspect); Standard Load Balancer outbound rules; public IP trên NIC.</li>
+<li>VMSS Flexible mặc định không có default outbound.</li></ul>
+<h3>Inbound</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Dịch vụ</th></tr></thead><tbody><tr><td>Global HTTP(S), CDN, WAF, anycast</td><td>Azure Front Door Standard/Premium</td></tr>
+<tr><td>Regional L7, WAF, TLS termination, path-based routing</td><td>Application Gateway v2 (hoặc Application Gateway for Containers cho AKS)</td></tr>
+<tr><td>Regional L4 (TCP/UDP)</td><td>Standard Load Balancer (Basic SKU đã retire 30/09/2025)</td></tr>
+<tr><td>Quản trị VM không public IP</td><td>Azure Bastion</td></tr>
+<tr><td>Chống DDoS</td><td>Azure DDoS Network Protection / IP Protection</td></tr></tbody></table></div>
+<ul><li>Public IP: Standard SKU (zone-redundant hoặc zonal, secure by default, đóng inbound cho đến khi NSG cho phép). Basic public IP đã retire.</li>
+<li>Public IP prefix: dải IP liền nhau cố định, dễ cho đối tác whitelist.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Kết nối on-premises: VPN &amp; ExpressRoute">
+<summary><span class="t-title">Kết nối on-premises: VPN &amp; ExpressRoute</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VPN Gateway (S2S/P2S)</th><th scope="col">ExpressRoute</th></tr></thead><tbody><tr><td>Đường truyền</td><td>IPsec qua internet</td><td>Kết nối riêng qua connectivity provider (không qua internet công cộng)</td></tr>
+<tr><td>Băng thông</td><td>Theo SKU (đến vài Gbps tổng hợp với SKU cao)</td><td>Circuit 50 Mbps–10 Gbps; ExpressRoute Direct 10/100 Gbps</td></tr>
+<tr><td>Độ trễ</td><td>Biến động</td><td>Ổn định, dự đoán được</td></tr>
+<tr><td>Mã hóa</td><td>Có sẵn</td><td>Mặc định không mã hóa L3; dùng MACsec (Direct) hoặc IPsec qua ER</td></tr>
+<tr><td>Triển khai</td><td>Nhanh (giờ)</td><td>Tuần (phụ thuộc provider)</td></tr>
+<tr><td>Chi phí</td><td>Thấp</td><td>Cao (circuit + gateway + egress theo plan metered/unlimited)</td></tr></tbody></table></div>
+<h3>VPN Gateway</h3>
+<ul><li>SKU zone-redundant (VpnGw1AZ–VpnGw5AZ) được khuyến nghị; Basic là legacy (không BGP/không active-active). Active-active + BGP cho HA.</li>
+<li><strong>Point-to-site</strong>: user từ xa; xác thực Entra ID (OpenVPN), certificate, RADIUS.</li>
+<li>Policy-based chỉ cho thiết bị cũ; route-based là mặc định.</li></ul>
+<h3>ExpressRoute</h3>
+<ul><li>SKU circuit: <strong>Local</strong> (chỉ region gần peering location, egress không tính phí riêng), <strong>Standard</strong> (region trong cùng geopolitical area), <strong>Premium</strong> (truy cập mọi region toàn cầu, nhiều route/VNet hơn).</li>
+<li>Private peering (tới VNet), Microsoft peering (tới Microsoft 365 và dịch vụ public của Azure, cần route filter).</li>
+<li><strong>Global Reach</strong>: nối hai site on-prem qua backbone Microsoft bằng hai circuit.</li>
+<li><strong>FastPath</strong>: traffic đi thẳng tới VM, bỏ qua gateway (giảm độ trễ, cần gateway SKU cao).</li>
+<li>ER gateway SKU (ErGw1AZ–ErGw3AZ, Ultra Performance...) quyết định throughput vào VNet.</li>
+<li>HA: mỗi circuit có 2 kết nối; chống mất peering location bằng <strong>hai circuit ở hai peering location</strong> (hoặc ExpressRoute Metro); VPN S2S làm đường dự phòng (failover qua BGP).</li></ul>
+<pre class="flow-diagram"><code class="language-text">HQ ═══ ER circuit A (peering location 1) ═══╗
+   ═══ ER circuit B (peering location 2) ═══╬══ ER gateway (zone-redundant) ── Hub VNet ── spokes
+Chi nhánh ── S2S VPN (backup, BGP) ─────────╝      Global Reach: HQ ↔ DC châu Âu qua backbone</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Private Link, service endpoint &amp; DNS">
+<summary><span class="t-title">Private Link, service endpoint &amp; DNS</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col"></th><th scope="col">Service endpoint</th><th scope="col">Private endpoint (Private Link)</th></tr></thead><tbody><tr><td>Cơ chế</td><td>Route tối ưu từ subnet tới dịch vụ; dịch vụ vẫn dùng public IP, firewall dịch vụ chỉ cho subnet</td><td>NIC với private IP trong VNet đại diện cho một instance dịch vụ cụ thể</td></tr>
+<tr><td>Truy cập từ on-prem</td><td>Không</td><td><strong>Có</strong> (qua VPN/ER, cần DNS)</td></tr>
+<tr><td>Chống data exfiltration</td><td>Hạn chế (service endpoint policy cho Storage)</td><td>Tốt hơn: gắn với một tài nguyên cụ thể</td></tr>
+<tr><td>Chi phí</td><td>Miễn phí</td><td>Tính theo giờ + data</td></tr></tbody></table></div>
+<ul><li><strong>Private Link service</strong>: publish dịch vụ của bạn (sau Standard LB) cho khách hàng/tenant khác qua private endpoint.</li>
+<li><strong>Network Security Perimeter</strong>: ranh giới logic cho các PaaS (Storage, Key Vault, SQL...) để kiểm soát truy cập public giữa chúng.</li></ul>
+<h3>DNS</h3>
+<ul><li>Private endpoint cần <strong>Azure Private DNS zone</strong> (vd <code>privatelink.blob.core.windows.net</code>) liên kết với VNet; tập trung zone trong subscription Connectivity, tự tạo record bằng Azure Policy.</li>
+<li>On-prem phân giải tên private endpoint: conditional forwarder trên DNS on-prem → <strong>Azure DNS Private Resolver</strong> inbound endpoint trong hub. Azure → on-prem: outbound endpoint + forwarding ruleset.</li>
+<li>Azure DNS (public zone) cho domain public; Traffic Manager cho định tuyến DNS.</li></ul>
+<pre class="flow-diagram"><code class="language-text">On-prem DNS ─(conditional forward *.privatelink...)→ DNS Private Resolver (inbound, hub VNet)
+                                                     └→ Private DNS zone → 10.1.2.5 (private endpoint)
+Client on-prem ─ER/VPN→ 10.1.2.5 → Storage account (public access disabled)</code></pre>
+<p><strong>So với AWS/GCP</strong>: VNet peering ≈ VPC peering; Virtual WAN ≈ Transit Gateway/Cloud WAN ≈ Network Connectivity Center; ExpressRoute ≈ Direct Connect ≈ Cloud Interconnect; Private endpoint ≈ Interface VPC endpoint/PrivateLink ≈ Private Service Connect; DNS Private Resolver ≈ Route 53 Resolver endpoints ≈ Cloud DNS forwarding.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>VM trong subnet private cần ra internet bằng một IP tĩnh để đối tác whitelist, quy mô lớn</td><td>NAT Gateway gắn subnet với public IP/prefix tĩnh</td><td>Default outbound IP thay đổi và đang bị loại bỏ; public IP từng VM khó quản lý.</td></tr>
+<tr><td>Kết nối riêng, băng thông 10 Gbps, độ trễ ổn định tới Azure, truy cập VNet ở nhiều châu lục</td><td>ExpressRoute Premium (hoặc Direct) + gateway zone-redundant</td><td>VPN qua internet không đảm bảo độ trễ; Standard không truy cập region ngoài geopolitical area.</td></tr>
+<tr><td>ExpressRoute phải chịu được mất cả một peering location</td><td>Hai circuit ở hai peering location khác nhau (hoặc ER Metro), có thể thêm VPN dự phòng</td><td>Một circuit chỉ dự phòng link, cùng location.</td></tr>
+<tr><td>Hai datacenter on-prem cần trao đổi qua backbone Microsoft</td><td>ExpressRoute Global Reach</td><td>VNet peering không áp dụng cho on-prem; VPN qua Azure làm transit kém hiệu quả.</td></tr>
+<tr><td>30 VNet ở 5 region và 200 chi nhánh SD-WAN cần kết nối any-to-any, ít quản trị routing</td><td>Azure Virtual WAN Standard (secured hub)</td><td>Hub-spoke tự quản phải tự làm UDR/peering phức tạp; peering mesh không transitive.</td></tr>
+<tr><td>Server on-prem truy cập Azure SQL qua ExpressRoute private peering, tắt public access</td><td>Private endpoint + Private DNS zone + DNS Private Resolver (conditional forwarder từ on-prem)</td><td>Service endpoint không dùng được từ on-prem; chỉ thêm hosts file khó quản lý.</td></tr>
+<tr><td>Spoke A cần nói chuyện với spoke B qua hub có kiểm tra traffic</td><td>UDR ở hai spoke trỏ next hop Azure Firewall trong hub</td><td>Peering không transitive; peering trực tiếp bỏ qua kiểm tra.</td></tr>
+<tr><td>Nhân viên từ xa kết nối VNet, xác thực bằng tài khoản Entra với MFA</td><td>P2S VPN (OpenVPN, Entra ID auth) + Conditional Access, hoặc Entra Private Access</td><td>S2S dành cho site; certificate auth không có MFA theo user.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-connectivity" class="exam-tips"><h3 id="exam-tips-network-connectivity">Tóm tắt</h3><div class="body">
+<ul><li>Peering không transitive; hub-spoke cần Firewall/NVA + UDR; Virtual WAN Standard cho any-to-any nhiều region/chi nhánh.</li>
+<li>Outbound tường minh: NAT Gateway (mặc định), Firewall/NVA, LB outbound rules; VNet mới mặc định private subnet (API sau 31/03/2026).</li>
+<li>VPN: nhanh, rẻ, qua internet; ưu tiên SKU AZ, active-active + BGP. ExpressRoute: riêng, ổn định; Local/Standard/Premium, Global Reach, FastPath, Direct.</li>
+<li>HA ExpressRoute: hai circuit hai peering location; VPN làm dự phòng.</li>
+<li>Private endpoint (truy cập từ on-prem, chống exfiltration) &gt; service endpoint (miễn phí, chỉ từ VNet); cần Private DNS zone + DNS Private Resolver.</li></ul>
+</div></aside>

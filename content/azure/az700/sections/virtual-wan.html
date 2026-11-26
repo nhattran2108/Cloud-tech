@@ -1,0 +1,116 @@
+<details class="topic">
+<summary><span class="t-title">Kiến trúc Virtual WAN &amp; chọn SKU</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">                      Virtual WAN (Standard) – các hub nối full mesh qua backbone Microsoft
+   Branch (VPN/SD-WAN) ─┐                                             ┌─ Branch
+   User VPN (P2S) ──────┼── Hub East US 10.100.0.0/23 ═══ Hub SEA ────┼─ ExpressRoute
+   ExpressRoute ────────┘   [S2S gw | P2S gw | ER gw | Firewall | NVA]└─ Spoke VNets
+                               │ hub virtual network connection
+                      Spoke VNet A, Spoke VNet B (một VNet chỉ nối một hub)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Hỗ trợ</th></tr></thead><tbody>
+<tr><td>Basic</td><td>Chỉ site-to-site VPN; không chỉnh scale unit; không transit VNet-VNet qua hub.</td></tr>
+<tr><td>Standard</td><td>S2S VPN, User VPN (P2S), ExpressRoute, transit VNet ↔ VNet và hub ↔ hub, Azure Firewall (secured hub), NVA trong hub, routing intent.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Nâng Basic → Standard được, <strong>không hạ</strong> ngược lại.</li>
+<li>Virtual hub là VNet do Microsoft quản lý: không tự đặt VM vào hub; không cần tạo GatewaySubnet. Hub cần address space riêng, tối thiểu <strong>/24</strong> (khuyến nghị /23 nếu có NVA/nhiều gateway), không trùng VNet/on-prem.</li>
+<li>Có thể có nhiều hub trong cùng region. Hub ở các Virtual WAN khác nhau không thông nhau.</li>
+<li>Thành phần: Virtual WAN → Hub → Hub VNet connection, VPN site (đại diện thiết bị branch, có thể tự động qua đối tác), User VPN configuration, ExpressRoute connection, hub route table.</li>
+</ul>
+<h3>Khi nào chọn Virtual WAN thay vì hub-spoke tự dựng?</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chọn Virtual WAN</th><th scope="col">Chọn hub-spoke tự quản</th></tr></thead><tbody>
+<tr><td>Nhiều branch (&gt; 100 tunnel), nhiều region, cần transit any-to-any tự động, SD-WAN partner</td><td>Cần kiểm soát chi tiết hub (VM, NVA tùy ý, UDR mọi nơi), số site nhỏ</td></tr>
+<tr><td>Muốn transit VPN ↔ ExpressRoute, branch ↔ branch có sẵn</td><td>Cần tính năng chưa có trong hub (một số dịch vụ yêu cầu VNet thường)</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">az network vwan create -g rg-vwan -n vwan-corp --type Standard -l eastus
+az network vhub create -g rg-vwan -n hub-eus --vwan vwan-corp \
+  --address-prefix 10.100.0.0/23 -l eastus
+az network vhub connection create -g rg-vwan --vhub-name hub-eus -n conn-spokeA \
+  --remote-vnet /subscriptions/&lt;sub&gt;/resourceGroups/rg-app/providers/Microsoft.Network/virtualNetworks/vnet-spokeA</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Gateway trong hub &amp; scale unit</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Gateway</th><th scope="col">Scale unit</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Site-to-site VPN</td><td>1 scale unit = 500 Mbps (mỗi instance trong cặp redundant)</td><td>Tăng SU để có throughput tổng cao hơn (tới hàng chục Gbps); hỗ trợ hàng trăm site; BGP; NAT rules.</td></tr>
+<tr><td>User VPN (P2S)</td><td>Scale unit quyết định throughput tổng và số kết nối đồng thời</td><td>Từ 40 SU trở lên phải tính lại client address pool; OpenVPN/IKEv2, cert/RADIUS/Entra ID.</td></tr>
+<tr><td>ExpressRoute</td><td>1 scale unit = 2 Gbps</td><td>Circuit Standard/Premium nối vào hub; FastPath tự bật cho ER Direct khi gateway ≥ 5 SU.</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Gateway scale unit</strong> (throughput của gateway) khác <strong>routing infrastructure unit</strong> (năng lực hub router: throughput VNet-VNet và số VM trong spoke). Mặc định hub router hỗ trợ khoảng 3 Gbps và 2.000 VM; tăng infrastructure unit khi spoke có nhiều VM hơn. Hub router tối đa 50 Gbps tổng.</li>
+<li>Ước lượng S2S: cộng throughput tất cả branch (5 branch × 10 Mbps = 50 Mbps) rồi chọn SU tương ứng, có dư cho tăng trưởng.</li>
+<li>VPN site: khai báo link (tối đa nhiều link/site, ví dụ hai ISP), BGP ASN/peer IP, thông tin nhà cung cấp; đối tác SD-WAN có thể tự động tạo site và tải cấu hình.</li>
+</ul>
+<pre><code class="language-bash">az network vpn-gateway create -g rg-vwan -n s2sgw-eus --vhub hub-eus --scale-unit 2
+az network vpn-site create -g rg-vwan -n site-hanoi --virtual-wan vwan-corp \
+  --ip-address 198.51.100.10 --asn 65030 --bgp-peering-address 10.30.0.1
+az network vpn-gateway connection create -g rg-vwan --gateway-name s2sgw-eus \
+  -n conn-hanoi --remote-vpn-site site-hanoi --enable-bgp true --shared-key "$VPN_PSK"
+az network express-route gateway create -g rg-vwan -n ergw-eus --virtual-hub hub-eus --min-val 1</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Virtual hub routing</span></summary>
+<div class="body">
+<h3>Association &amp; propagation</h3>
+<ul>
+<li>Mỗi connection (VNet, VPN, ER, P2S) <strong>associate</strong> với đúng một route table – route table này quyết định connection gửi traffic đi đâu.</li>
+<li>Connection <strong>propagate</strong> route của nó tới một hoặc nhiều route table (hoặc <strong>label</strong> – nhóm route table qua nhiều hub).</li>
+<li>Route table có sẵn: <code>Default</code> (mặc định mọi connection associate + propagate → any-to-any) và <code>None</code> (propagate tới None = không quảng bá).</li>
+<li>Static route trong hub route table (ví dụ prefix sau NVA ở spoke, next hop = VNet connection) và static route trên VNet connection (next hop IP của NVA trong spoke).</li>
+<li><strong>Hub routing preference</strong> khi cùng prefix học từ nhiều nguồn: ExpressRoute (mặc định) → VPN → AS Path.</li>
+</ul>
+<h3>Kịch bản cô lập VNet</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Cấu hình</th></tr></thead><tbody>
+<tr><td>VNet dev và prod không thấy nhau, nhưng cả hai tới branch</td><td>RT_DEV, RT_PROD: VNet dev associate RT_DEV, propagate RT_DEV + Default; VNet prod tương tự; branch associate Default, propagate RT_DEV + RT_PROD.</td></tr>
+<tr><td>Shared services cho mọi VNet</td><td>VNet shared propagate tới mọi route table; các VNet khác propagate tới RT_SHARED.</td></tr>
+</tbody></table></div>
+<h3>Routing intent &amp; routing policies</h3>
+<ul>
+<li>Cách đơn giản để đưa traffic qua bảo mật trong hub: <strong>Internet traffic policy</strong> và/hoặc <strong>Private traffic policy</strong>, next hop là Azure Firewall, NVA bảo mật trong hub, hoặc SaaS security (ví dụ Cloud NGFW).</li>
+<li>Private traffic policy cho phép inspect cả traffic <strong>inter-hub</strong> (hub-to-hub) – điều custom route table khó làm.</li>
+<li>Khi bật routing intent, hub quản lý route; không kết hợp tùy ý với custom route table cho cùng mục đích.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">NVA bên thứ ba &amp; secured virtual hub</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Cách hoạt động</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>NVA trong hub (managed application)</td><td>Đối tác SD-WAN/NGFW (Barracuda, Cisco, Fortinet, Check Point, VMware/Arista, Versa, Aruba…) triển khai trực tiếp vào hub qua Marketplace; quy mô theo NVA infrastructure unit</td><td>Kết nối branch SD-WAN tới Azure, hoặc NGFW bên thứ ba làm next hop routing intent</td></tr>
+<tr><td>NVA trong spoke + BGP peering với hub</td><td>Hub router peer BGP với NVA ở VNet spoke (ASN hub 65515); NVA quảng bá prefix phía sau</td><td>NVA chưa hỗ trợ triển khai trong hub, SD-WAN tự quản</td></tr>
+<tr><td>Security partner provider (SECaaS)</td><td>Firewall Manager tạo tunnel từ hub tới nhà cung cấp (Zscaler, iboss, Check Point) cho traffic Internet</td><td>Chính sách Internet do SaaS bảo mật quản lý</td></tr>
+<tr><td>Secured virtual hub</td><td>Azure Firewall triển khai trong hub, quản lý bằng Firewall Manager (Firewall Policy); kết hợp routing intent</td><td>Kiểm tra VNet-VNet, branch-VNet, Internet bằng firewall native</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">az network firewall create -g rg-vwan -n fw-hub-eus --sku AZFW_Hub --tier Standard \
+  --vhub hub-eus --public-ip-count 1 --firewall-policy fwp-corp
+az network vhub routing-intent create -g rg-vwan --vhub hub-eus -n ri-eus \
+  --routing-policies "[{name:InternetTraffic,destinations:[Internet],next-hop:fw-hub-eus-id},{name:PrivateTrafficPolicy,destinations:[PrivateTraffic],next-hop:fw-hub-eus-id}]"</code></pre>
+<p><strong>So với AWS:</strong> Virtual WAN Standard ~ Transit Gateway (+ Cloud WAN cho đa region); route table association/propagation giống TGW; secured hub ~ TGW + Network Firewall inspection VPC.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Cần nối ExpressRoute và P2S vào hub</td><td>Virtual WAN Standard</td><td>Basic chỉ hỗ trợ S2S VPN.</td></tr>
+<tr><td>Đang dùng Basic, cần thêm ExpressRoute</td><td>Upgrade Virtual WAN lên Standard</td><td>Không cần tạo lại; nhưng không hạ về Basic được.</td></tr>
+<tr><td>Spoke có 5.000 VM, traffic VNet-VNet qua hub bị giới hạn</td><td>Tăng routing infrastructure unit của hub</td><td>Tăng gateway scale unit không ảnh hưởng hub router.</td></tr>
+<tr><td>Throughput S2S tổng không đủ cho 40 branch</td><td>Tăng scale unit của S2S VPN gateway</td><td>Tăng infrastructure unit không tăng throughput gateway.</td></tr>
+<tr><td>Mọi traffic Internet và hub-to-hub phải qua Azure Firewall</td><td>Secured hub + routing intent (Internet + Private policy)</td><td>Custom route table không inspect inter-hub dễ dàng; NSG không định tuyến.</td></tr>
+<tr><td>VNet dev và prod chỉ cùng tới branch, không thấy nhau</td><td>Custom route table: associate/propagate tách biệt, branch propagate cả hai</td><td>Default route table cho any-to-any.</td></tr>
+<tr><td>SD-WAN partner muốn kết nối branch tự động tới hub</td><td>NVA SD-WAN trong hub (managed app) hoặc VPN site automation của đối tác</td><td>VNet peering tới hub không được (hub không peer thủ công).</td></tr>
+<tr><td>Cùng prefix học qua ER và VPN, muốn ưu tiên VPN</td><td>Hub routing preference = VPN</td><td>Mặc định ưu tiên ExpressRoute.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-virtual-wan" class="exam-tips"><h3 id="exam-tips-virtual-wan">Tóm tắt</h3><div class="body">
+<ul>
+<li>Basic = chỉ S2S; Standard = đủ tính năng; nâng được, không hạ.</li>
+<li>Hub tối thiểu /24; một VNet nối một hub; hub full mesh trong Standard WAN.</li>
+<li>Scale unit: S2S 500 Mbps/SU, ER 2 Gbps/SU; routing infrastructure unit cho hub router (mặc định ~3 Gbps, 2.000 VM).</li>
+<li>Routing: associate một route table, propagate nhiều; Default/None; labels; hub routing preference ER → VPN → AS Path.</li>
+<li>Routing intent (Internet/Private) → Firewall/NVA/SaaS; secured hub = Azure Firewall + Firewall Manager.</li>
+</ul>
+</div></aside>

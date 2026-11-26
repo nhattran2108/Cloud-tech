@@ -1,0 +1,94 @@
+<details class="topic" data-track="Xác định yêu cầu &amp; thành phần compute">
+<summary><span class="t-title">Xác định yêu cầu &amp; thành phần compute</span></summary>
+<div class="body">
+<p>Từ yêu cầu workload, xác định: mức kiểm soát (IaaS ↔ PaaS ↔ serverless), mô hình đóng gói (VM image, container, code), mẫu tải (ổn định, theo lịch, bùng nổ, batch), stateful/stateless, yêu cầu mạng (VNet, private), HA/DR, license, đội ngũ vận hành.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Dịch vụ</th><th scope="col">Bạn quản lý</th></tr></thead><tbody><tr><td>IaaS</td><td>Virtual Machines, VMSS, Azure Dedicated Host, Azure VMware Solution</td><td>OS, patch, runtime, scale (có công cụ hỗ trợ)</td></tr>
+<tr><td>Container orchestrator</td><td>Azure Kubernetes Service (Standard/Automatic)</td><td>Workload, node pool (Standard), cấu hình cluster</td></tr>
+<tr><td>Serverless container</td><td>Azure Container Apps, Azure Container Instances</td><td>Container image và cấu hình scale</td></tr>
+<tr><td>PaaS web</td><td>Azure App Service</td><td>Code/container, cấu hình plan</td></tr>
+<tr><td>Serverless function/workflow</td><td>Azure Functions, Logic Apps</td><td>Code/workflow</td></tr>
+<tr><td>Batch/HPC</td><td>Azure Batch, CycleCloud, HPC VM (H/N series)</td><td>Job, pool</td></tr></tbody></table></div>
+<h3>Họ VM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Series</th><th scope="col">Đặc tính</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>B</td><td>Burstable (tích credit CPU)</td><td>Dev/test, web nhỏ, tải thấp có đỉnh ngắn</td></tr>
+<tr><td>D</td><td>General purpose</td><td>App server, DB vừa</td></tr>
+<tr><td>E</td><td>Memory optimized</td><td>Database, cache, analytics in-memory</td></tr>
+<tr><td>F</td><td>Compute optimized</td><td>Batch, web traffic cao, gaming server</td></tr>
+<tr><td>L</td><td>Storage optimized (NVMe local)</td><td>NoSQL, data warehouse tự quản</td></tr>
+<tr><td>M</td><td>Memory rất lớn</td><td>SAP HANA</td></tr>
+<tr><td>N (NC/ND/NV)</td><td>GPU</td><td>AI training/inference, visualization</td></tr>
+<tr><td>H/HB/HC/HX</td><td>HPC, InfiniBand</td><td>Mô phỏng, CFD</td></tr></tbody></table></div>
+<ul><li>Confidential VM (DC/EC series) cho dữ liệu cần mã hóa khi xử lý; Trusted Launch (Secure Boot, vTPM) mặc định cho Gen2.</li>
+<li>Azure Dedicated Host: server vật lý riêng cho yêu cầu cô lập/license theo core vật lý.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Giải pháp dựa trên VM &amp; tối ưu chi phí">
+<summary><span class="t-title">Giải pháp dựa trên VM &amp; tối ưu chi phí</span></summary>
+<div class="body">
+<ul><li><strong>VMSS Flexible</strong> cho mọi nhóm VM cần scale/HA; autoscale theo metric hoặc lịch; image chuẩn hóa bằng Azure Compute Gallery + VM Image Builder.</li>
+<li>Patch: <strong>Azure Update Manager</strong> (VM Azure và Arc server), maintenance configuration, hotpatch cho Windows Server Azure Edition.</li>
+<li>Quản trị không public IP: Azure Bastion; tắt port RDP/SSH public.</li>
+<li>Proximity placement group: giảm độ trễ giữa VM (HPC, SAP app-DB) đổi lại giảm khả năng trải zone.</li></ul>
+<h3>Mô hình giá</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Phù hợp</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Pay-as-you-go</td><td>Tải ngắn hạn, không dự đoán được</td><td>Đắt nhất theo giờ</td></tr>
+<tr><td>Azure Reservations (1 hoặc 3 năm)</td><td>VM chạy liên tục, SKU/region ổn định</td><td>Giảm sâu nhất cho đúng SKU; cũng có cho SQL, Cosmos DB, storage, App Service...</td></tr>
+<tr><td>Azure savings plan for compute (1 hoặc 3 năm)</td><td>Cam kết chi tiêu theo giờ, linh hoạt SKU/region/dịch vụ (VM, App Service, Functions Premium, Container Apps...)</td><td>Giảm ít hơn reservation nhưng linh hoạt</td></tr>
+<tr><td>Spot VM</td><td>Batch, CI/CD, render, stateless chịu bị thu hồi</td><td>Có thể bị evict (thông báo 30 giây); không có SLA</td></tr>
+<tr><td>Azure Hybrid Benefit</td><td>Đã có license Windows Server/SQL Server (Software Assurance) hoặc subscription RHEL/SLES</td><td>Cộng dồn với reservation</td></tr>
+<tr><td>Dev/Test pricing</td><td>Môi trường không production</td><td>Qua subscription Dev/Test</td></tr></tbody></table></div>
+<p>Right-size theo khuyến nghị Azure Advisor; tắt VM dev ngoài giờ (auto-shutdown); <strong>capacity reservation</strong> khi cần chắc chắn có capacity (vd ở region DR), độc lập với giảm giá.</p>
+</div>
+</details>
+<details class="topic" data-track="Giải pháp container">
+<summary><span class="t-title">Giải pháp container</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Azure Kubernetes Service (AKS)</td><td>Kubernetes đầy đủ API; tier Free/Standard/Premium (uptime SLA, LTS); <strong>AKS Automatic</strong> tự quản node, scaling, bảo mật theo best practice</td><td>Cần Kubernetes API, CRD/operator, service mesh, kiểm soát chi tiết, workload đa dạng, chuẩn hóa nền tảng nội bộ</td></tr>
+<tr><td>Azure Container Apps</td><td>Serverless trên Kubernetes ẩn; KEDA autoscale (HTTP, queue, event), scale to zero, Dapr, revisions (traffic split), jobs, workload profiles (Consumption/Dedicated, GPU)</td><td>Microservice, API, worker event-driven, không muốn quản lý Kubernetes</td></tr>
+<tr><td>Azure Container Instances</td><td>Chạy container đơn lẻ/group nhanh, trả theo giây</td><td>Task ngắn, burst đơn giản, sidecar build; AKS virtual nodes</td></tr>
+<tr><td>App Service (Web App for Containers)</td><td>PaaS web với container image</td><td>Web app/API đơn giản, cần slot, tính năng App Service</td></tr>
+<tr><td>Azure Red Hat OpenShift</td><td>OpenShift quản lý chung bởi Microsoft và Red Hat</td><td>Doanh nghiệp đã chuẩn hóa OpenShift</td></tr></tbody></table></div>
+<ul><li><strong>Azure Container Registry</strong>: Premium cho geo-replication, private endpoint, content trust; dùng managed identity để AKS pull.</li>
+<li>AKS bảo mật: Entra ID integration + Azure RBAC for Kubernetes, workload identity, private cluster, Azure CNI (overlay), network policy, Defender for Containers, Azure Policy for AKS.</li>
+<li>AKS scale: cluster autoscaler, HPA, KEDA add-on, node auto-provisioning; Spot node pool cho batch.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Serverless &amp; batch">
+<summary><span class="t-title">Serverless &amp; batch</span></summary>
+<div class="body">
+<h3>Azure Functions hosting</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Plan</th><th scope="col">Scale</th><th scope="col">VNet</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Flex Consumption (khuyến nghị cho serverless mới)</td><td>Đến 1.000 instance, per-function scaling, scale to zero</td><td>Có (VNet integration, private endpoint)</td><td>Linux; always-ready instance giảm cold start; instance memory 512 MB/2 GB/4 GB</td></tr>
+<tr><td>Premium</td><td>Prewarmed, đến 100 instance</td><td>Có</td><td>Không cold start, instance lớn, chạy lâu, Windows/Linux</td></tr>
+<tr><td>Dedicated (App Service plan)</td><td>Manual/autoscale</td><td>Có</td><td>Tận dụng plan sẵn có, chi phí dự đoán được; ASE cho cô lập</td></tr>
+<tr><td>Container Apps</td><td>Event-driven</td><td>Có</td><td>Functions chạy cùng microservice container, GPU</td></tr>
+<tr><td>Consumption (legacy)</td><td>Windows 200 instance</td><td>Không</td><td>Timeout tối đa 10 phút; Linux Consumption ở trạng thái retire, không có tính năng mới, hạn chuyển sang Flex là 30/09/2028</td></tr></tbody></table></div>
+<ul><li>HTTP trigger phải phản hồi trong 230 giây dù timeout cao hơn → dùng <strong>Durable Functions</strong> (async HTTP pattern, orchestration, fan-out/fan-in, human interaction).</li>
+<li><strong>Logic Apps</strong>: workflow low-code với hàng trăm connector (SaaS, SAP, B2B EDI); Consumption (multitenant, trả theo action) vs Standard (single-tenant, VNet, nhiều workflow, chạy được trên App Service Environment/hybrid).</li></ul>
+<h3>Batch processing</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Hàng nghìn task song song (render, mô phỏng, xử lý ảnh), cluster tự scale</td><td><strong>Azure Batch</strong>: pool VM (dedicated + Spot), job/task, autoscale formula, task dependency; không phí dịch vụ ngoài compute</td></tr>
+<tr><td>HPC truyền thống cần scheduler Slurm/PBS</td><td>Azure CycleCloud + H-series/InfiniBand</td></tr>
+<tr><td>Batch container theo lịch/sự kiện, ngắn</td><td>Container Apps jobs hoặc ACI</td></tr>
+<tr><td>Batch dữ liệu (ETL, Spark)</td><td>Data Factory, Databricks, Fabric</td></tr>
+<tr><td>Job Kubernetes hiện có</td><td>AKS Job/CronJob trên Spot node pool</td></tr></tbody></table></div>
+<p><strong>So với AWS/GCP</strong>: VMSS ≈ Auto Scaling group ≈ MIG; AKS ≈ EKS ≈ GKE; Container Apps ≈ App Runner/ECS Fargate ≈ Cloud Run; Functions ≈ Lambda ≈ Cloud Run functions; Batch ≈ AWS Batch ≈ Google Cloud Batch; Logic Apps ≈ Step Functions + AppFlow ≈ Workflows + Application Integration.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Microservice container, scale theo độ dài queue Service Bus, về 0 khi rảnh, không muốn quản lý Kubernetes</td><td>Azure Container Apps (KEDA scaler)</td><td>AKS tăng vận hành; ACI không có autoscale theo event.</td></tr>
+<tr><td>Nền tảng cần CRD, operator, service mesh tùy chỉnh và network policy chi tiết</td><td>AKS</td><td>Container Apps không lộ Kubernetes API.</td></tr>
+<tr><td>Render 10.000 frame mỗi đêm, chịu bị gián đoạn, chi phí thấp nhất</td><td>Azure Batch với pool Spot VM</td><td>VM pay-as-you-go đắt; Functions không hợp tác vụ nặng GPU/CPU dài.</td></tr>
+<tr><td>Function xử lý event cần truy cập SQL qua private endpoint, serverless, scale to zero</td><td>Functions Flex Consumption + VNet integration</td><td>Consumption legacy không có VNet; Premium không scale to zero.</td></tr>
+<tr><td>API HTTP chạy xử lý 20 phút</td><td>Durable Functions async HTTP pattern (hoặc queue + worker)</td><td>HTTP request bị giới hạn 230 giây dù tăng functionTimeout.</td></tr>
+<tr><td>Workflow tích hợp Salesforce, SAP, Office 365 với ít code, cần VNet</td><td>Logic Apps Standard</td><td>Functions phải tự viết connector; Logic Apps Consumption không chạy trong VNet theo kiểu single-tenant.</td></tr>
+<tr><td>VM web chạy 24/7 ổn định 3 năm, đã có license Windows Server SA</td><td>Reservation 3 năm + Azure Hybrid Benefit</td><td>Spot bị thu hồi; savings plan giảm ít hơn khi SKU đã cố định.</td></tr>
+<tr><td>Phải đảm bảo có đủ VM ở region DR khi failover</td><td>On-demand capacity reservation (có thể kết hợp reservation để giảm giá)</td><td>Reservation chỉ là giảm giá, không đảm bảo capacity.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-compute-design" class="exam-tips"><h3 id="exam-tips-compute-design">Tóm tắt</h3><div class="body">
+<ul><li>Ưu tiên PaaS/serverless khi đề nói "minimize management"; VM khi cần OS/legacy.</li>
+<li>VMSS Flexible + zone; Update Manager cho patch; Bastion cho truy cập quản trị.</li>
+<li>Giá: reservation (SKU cố định) &gt; savings plan (linh hoạt) &gt; PAYG; Spot cho tác vụ chịu gián đoạn; AHB cộng dồn; capacity reservation để đảm bảo capacity.</li>
+<li>Container: AKS (đầy đủ K8s), Container Apps (serverless, KEDA, scale to zero), ACI (task đơn giản).</li>
+<li>Functions: Flex Consumption cho serverless mới (VNet, 1.000 instance); Premium không cold start; HTTP 230 giây → Durable.</li>
+<li>Batch: Azure Batch (Spot pool), CycleCloud cho HPC scheduler.</li></ul>
+</div></aside>

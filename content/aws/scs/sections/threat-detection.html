@@ -1,0 +1,154 @@
+<details class="topic" data-track="Amazon GuardDuty chuyên sâu">
+<summary><span class="t-title">Amazon GuardDuty chuyên sâu</span></summary>
+<div class="body">
+<h3>Nguồn dữ liệu</h3>
+<p>GuardDuty là dịch vụ Regional, phân tích log do AWS tự thu thập qua kênh độc lập. Không cần bật VPC Flow Logs, DNS logging hay CloudTrail trail của bạn để GuardDuty hoạt động; tắt trail cũng không làm GuardDuty "mù".</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Nguồn / Protection plan</th><th scope="col">Phát hiện điển hình</th></tr></thead><tbody>
+<tr><td>Foundational (luôn bật)</td><td>CloudTrail management events, VPC Flow Logs (EC2), DNS logs (khi dùng Amazon DNS resolver)</td><td>Recon API, credential dùng từ IP lạ, EC2 liên lạc C&amp;C, crypto mining domain</td></tr>
+<tr><td>S3 Protection</td><td>CloudTrail S3 data events</td><td>Đọc/xóa object bất thường, tắt Block Public Access</td></tr>
+<tr><td>EKS Protection</td><td>EKS audit logs</td><td>Anonymous access, privileged container, exec vào pod</td></tr>
+<tr><td>Runtime Monitoring</td><td>Security agent trên EKS, EC2, ECS (cả Fargate)</td><td>Process/file/network event ở mức OS: reverse shell, miner</td></tr>
+<tr><td>Malware Protection for EC2</td><td>Quét snapshot EBS (agentless), GuardDuty-initiated hoặc on-demand</td><td>Malware trên volume của instance bị nghi ngờ</td></tr>
+<tr><td>Malware Protection for S3</td><td>Quét object mới upload; dùng được độc lập không cần bật GuardDuty</td><td>File độc hại upload vào bucket, có thể tag object để chặn xử lý tiếp</td></tr>
+<tr><td>Malware Protection for AWS Backup</td><td>Quét EBS snapshot, AMI, recovery point</td><td>Xác nhận bản backup "sạch" trước khi restore</td></tr>
+<tr><td>RDS Protection</td><td>Login activity Aurora/RDS (engine hỗ trợ)</td><td>Brute force, đăng nhập bất thường</td></tr>
+<tr><td>Lambda Protection</td><td>Network activity của Lambda</td><td>Lambda bị chiếm để mining/gọi C&amp;C</td></tr>
+<tr><td>AI Protection</td><td>CloudTrail data events của Bedrock, Bedrock AgentCore, SageMaker AI</td><td>Gọi model bất thường, cost harvesting</td></tr></tbody></table></div>
+<p>Khi bật GuardDuty lần đầu, các protection plan (trừ Runtime Monitoring) được bật mặc định trong 30 ngày dùng thử. Plan ra đời sau khi bạn đã bật GuardDuty không tự bật.</p>
+<h3>Extended Threat Detection</h3>
+<p>Tự động bật, không tốn thêm phí. Tương quan nhiều sự kiện (qua nhiều nguồn, nhiều loại tài nguyên, theo thời gian) thành một <strong>attack sequence finding</strong> mức Critical, ví dụ: credential bị lộ → recon → tắt logging → exfiltrate S3. Bật S3 Protection giúp phát hiện chuỗi tấn công liên quan S3 tốt hơn.</p>
+<h3>Đọc finding</h3>
+<pre class="flow-diagram"><code class="language-text">ThreatPurpose:ResourceTypeAffected/ThreatFamilyName.DetectionMechanism!Artifact
+Ví dụ:
+UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS
+CryptoCurrency:EC2/BitcoinTool.B!DNS
+Recon:IAMUser/MaliciousIPCaller</code></pre>
+<ul><li>Severity: Low / Medium / High / Critical (attack sequence).</li>
+<li>Finding mới được gửi sang EventBridge gần như ngay lập tức; lần cập nhật (count tăng) của finding đã có gửi theo tần suất cấu hình 15 phút / 1 giờ / 6 giờ (mặc định 6 giờ).</li>
+<li>Export findings sang S3: bắt buộc KMS key (customer managed) — key policy phải cho <code>guardduty.amazonaws.com</code> dùng key.</li></ul>
+<h3>Tinh chỉnh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Trusted IP list</td><td>IP của bạn (scanner nội bộ) không sinh finding. Chỉ administrator account tải lên.</td></tr>
+<tr><td>Threat list</td><td>Thêm IP/domain độc hại của riêng bạn để sinh finding.</td></tr>
+<tr><td>Suppression rule</td><td>Tự động archive finding khớp tiêu chí (false positive biết trước). Finding vẫn được tạo, không gửi EventBridge/Security Hub.</td></tr>
+<tr><td>Sample findings</td><td>Kiểm thử pipeline cảnh báo mà không cần tấn công thật.</td></tr></tbody></table></div>
+<h3>Đa account</h3>
+<p>Dùng AWS Organizations: management account chỉ định <strong>delegated administrator</strong> (thường là Security Tooling/Audit account), bật auto-enable cho account mới. Phải làm cho từng Region. Member không tự tắt GuardDuty hay đổi setting do admin quản lý.</p>
+</div>
+</details>
+<details class="topic" data-track="Security Hub và Security Hub CSPM">
+<summary><span class="t-title">Security Hub và Security Hub CSPM</span></summary>
+<div class="body">
+<h3>Hai dịch vụ sau thay đổi tháng 12/2025</h3>
+<p>Khi Security Hub mới GA (12/2025), dịch vụ cũ được đổi tên thành <strong>Security Hub CSPM</strong>. Hai dịch vụ bổ sung cho nhau, AWS khuyến nghị bật cả hai.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Security Hub CSPM</th><th scope="col">Security Hub (mới)</th></tr></thead><tbody>
+<tr><td>Vai trò</td><td>Posture management: chạy control check theo standard, tổng hợp finding</td><td>Ưu tiên rủi ro: tương quan tín hiệu, exposure, phản ứng</td></tr>
+<tr><td>Định dạng finding</td><td>ASFF</td><td>OCSF</td></tr>
+<tr><td>Nguồn</td><td>Control check (dựa trên AWS Config service-linked rules), GuardDuty, Inspector, Macie, partner</td><td>Security Hub CSPM, GuardDuty, Inspector, Macie, IAM Access Analyzer</td></tr>
+<tr><td>Tính năng nổi bật</td><td>Standards (FSBP, CIS, PCI DSS, NIST), security score, automation rules, custom actions, central configuration</td><td>Exposure findings, attack path graph, unused access analysis, ticketing Jira Cloud / ServiceNow</td></tr>
+<tr><td>EventBridge detail-type</td><td>Security Hub Findings - Imported</td><td>Findings Imported V2</td></tr></tbody></table></div>
+<ul><li>Security Hub CSPM cần AWS Config bật và ghi lại tài nguyên để sinh hầu hết control findings.</li>
+<li>Chỉ xử lý finding sinh ra sau khi bật, và chỉ ở Region đã bật. CIS yêu cầu bật ở mọi Region được hỗ trợ.</li>
+<li>Exposure findings của Security Hub mới cần Security Hub CSPM và Amazon Inspector để có đủ tín hiệu.</li>
+<li>Automation rules không đồng bộ giữa hai dịch vụ (khác schema ASFF/OCSF).</li></ul>
+<h3>Thiết kế đa account / đa Region</h3>
+<pre class="flow-diagram"><code class="language-text">Organizations management account
+└── Delegated admin: Security Tooling account
+    ├── Central configuration (configuration policy theo OU: bật standard/control nào)
+    ├── Aggregation Region (home Region) ← linked Regions
+    └── Member accounts (auto-enable)</code></pre>
+<p>Cross-Region aggregation chỉ cần cấu hình ở aggregation Region; finding cập nhật ở Region liên kết được đồng bộ về. Central configuration thay thế việc bật thủ công từng account/Region.</p>
+<h3>Tự động hóa trong Security Hub CSPM</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Automation rules</td><td>Sửa field của finding ngay khi ingest (severity, workflow status SUPPRESSED, note) theo tiêu chí. Không gọi hành động bên ngoài.</td></tr>
+<tr><td>Custom actions</td><td>Analyst chọn finding trên console → gửi event "Security Hub Findings - Custom Action" sang EventBridge → Lambda/SSM.</td></tr>
+<tr><td>EventBridge rule (Imported)</td><td>Tự động hoàn toàn, mọi finding khớp pattern.</td></tr>
+<tr><td>Automated Security Response on AWS</td><td>Giải pháp AWS triển khai sẵn playbook remediation cho control phổ biến.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Amazon Detective và điều tra finding">
+<summary><span class="t-title">Amazon Detective và điều tra finding</span></summary>
+<div class="body">
+<h3>Behavior graph</h3>
+<p>Detective tự thu thập CloudTrail management events, VPC Flow Logs, GuardDuty findings; tùy chọn thêm EKS audit logs và findings từ Security Hub CSPM. Dựng <strong>behavior graph</strong> liên kết entity (IAM role, user, IP, EC2, S3 bucket, K8s pod) theo thời gian, lưu tới khoảng 1 năm dữ liệu.</p>
+<ul><li>Finding groups: gom các finding liên quan (cùng entity, cùng thời gian) thành một chiến dịch tấn công.</li>
+<li>Entity profile: baseline hành vi (API call, IP, geolocation) so với giai đoạn điều tra.</li>
+<li>Investigation cho IAM user/role: chấm điểm indicator of compromise, gợi ý TTP theo MITRE ATT&amp;CK.</li>
+<li>Regional; dùng delegated admin trong Organizations.</li></ul>
+<h3>Phân vai các dịch vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Dịch vụ</th></tr></thead><tbody>
+<tr><td>Có gì đáng ngờ đang xảy ra?</td><td>GuardDuty</td></tr>
+<tr><td>Tài nguyên có lỗ hổng/cấu hình sai?</td><td>Inspector, Security Hub CSPM, Config (xem section compute-security, compliance)</td></tr>
+<tr><td>Dữ liệu nhạy cảm nằm đâu?</td><td>Macie (xem section data-s3)</td></tr>
+<tr><td>Rủi ro nào quan trọng nhất, chuỗi khai thác?</td><td>Security Hub (exposure, attack path)</td></tr>
+<tr><td>Root cause, phạm vi, entity liên quan?</td><td>Detective</td></tr>
+<tr><td>Truy vấn log thô, tùy biến, dài hạn?</td><td>Security Lake + Athena, CloudWatch Logs Insights (xem section logging)</td></tr></tbody></table></div>
+<h3>Quy trình xác thực phạm vi finding</h3>
+<div class="flow"><div class="node">GuardDuty finding (resource, principal, IP, first/last seen, count)</div>
+<div class="arrow">↓ Pivot sang Detective</div>
+<div class="node">Finding group + entity profile: còn principal/IP nào khác?</div>
+<div class="arrow">↓</div>
+<div class="node">CloudTrail / Security Lake: API calls của session (theo accessKeyId, sourceIdentity)</div>
+<div class="arrow">↓</div>
+<div class="node">Kết luận: true/false positive, blast radius, chuyển sang containment</div></div>
+<p>Phân biệt: Detective là công cụ điều tra, không chặn hay khắc phục. Hành động containment thuộc runbook (section incident-response).</p>
+</div>
+</details>
+<details class="topic" data-track="Pipeline cảnh báo và troubleshooting">
+<summary><span class="t-title">Pipeline cảnh báo và troubleshooting</span></summary>
+<div class="body">
+<h3>Kiến trúc cảnh báo chuẩn</h3>
+<pre class="flow-diagram"><code class="language-text">GuardDuty / Inspector / Macie / Config / Access Analyzer
+        ↓
+Security Hub CSPM (ASFF) → Security Hub (OCSF)   [aggregation Region]
+        ↓ EventBridge rule (pattern theo severity, type, account)
+        ├── SNS / AWS User Notifications → email, chat, on-call
+        ├── Step Functions / SSM Automation → remediation
+        └── Ticketing (Jira, ServiceNow) / SIEM</code></pre>
+<pre><code class="language-json">{
+  "source": ["aws.guardduty"],
+  "detail-type": ["GuardDuty Finding"],
+  "detail": { "severity": [{ "numeric": ["&gt;=", 7] }] }
+}</code></pre>
+<h3>Metric, alarm, dashboard</h3>
+<ul><li>CloudWatch metric filter trên log group nhận CloudTrail: ConsoleLogin của root, UnauthorizedOperation/AccessDenied, thay đổi SG/NACL/IAM policy, StopLogging, DisableKey/ScheduleKeyDeletion → alarm → SNS.</li>
+<li>CloudWatch anomaly detection trên metric (ví dụ số lỗi 4xx của API) khi không có ngưỡng cố định.</li>
+<li>Route 53 health checks / CloudWatch Synthetics canary cho giám sát workload (Skill 1.1.2); Shield Advanced dùng health check để phát hiện sự kiện chính xác hơn.</li>
+<li>Amazon Managed Grafana / CloudWatch dashboards cross-account cho NOC/SOC.</li></ul>
+<h3>Đánh giá định kỳ tự động</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Đánh giá gì</th></tr></thead><tbody>
+<tr><td>AWS Config conformance pack</td><td>Bộ rule + remediation triển khai đồng loạt (xem section compliance)</td></tr>
+<tr><td>Security Hub CSPM standards</td><td>Control check liên tục theo FSBP/CIS/PCI/NIST</td></tr>
+<tr><td>SSM State Manager association</td><td>Giữ trạng thái OS mong muốn theo lịch (agent cài đặt, config hardening, chạy inventory)</td></tr>
+<tr><td>Inspector</td><td>Quét lỗ hổng liên tục, tự quét lại khi có CVE mới</td></tr></tbody></table></div>
+<h3>Troubleshooting: không nhận được cảnh báo</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân thường gặp</th></tr></thead><tbody>
+<tr><td>Finding có trên console nhưng không có email</td><td>EventBridge rule tạo ở Region khác Region của finding/aggregation; event pattern sai detail-type</td></tr>
+<tr><td>EventBridge rule match nhưng SNS không gửi</td><td>SNS topic mã hóa bằng AWS managed key (aws/sns) — EventBridge không dùng được; cần customer managed key với key policy cho <code>events.amazonaws.com</code> (kms:GenerateDataKey*, kms:Decrypt); hoặc topic policy thiếu quyền sns:Publish cho events</td></tr>
+<tr><td>Thiếu finding từ một account</td><td>Account chưa là member / chưa auto-enable ở Region đó</td></tr>
+<tr><td>Finding bị "mất"</td><td>Suppression rule hoặc automation rule đã archive/suppress</td></tr>
+<tr><td>Security Hub CSPM control "No data"</td><td>AWS Config chưa ghi resource type tương ứng</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Bật phát hiện mối đe dọa cho 300 account hiện có và account mới, quản lý tập trung, ít vận hành</td><td>GuardDuty với delegated admin trong Organizations + auto-enable, lặp lại cho mỗi Region</td><td>Bẫy: invitation thủ công từng account; quên GuardDuty là Regional.</td></tr>
+<tr><td>Phát hiện credential của instance role bị dùng từ ngoài AWS</td><td>GuardDuty finding InstanceCredentialExfiltration.OutsideAWS → EventBridge → revoke session</td><td>Không cần tự viết rule trên CloudTrail. Phòng ngừa thêm bằng điều kiện aws:Ec2InstanceSourceVpc (section compute-security).</td></tr>
+<tr><td>Scanner bảo mật nội bộ liên tục sinh finding Recon, muốn loại bỏ mà vẫn giữ phát hiện khác</td><td>Trusted IP list (hoặc suppression rule theo IP/finding type)</td><td>Bẫy: tắt protection plan hay xóa finding thủ công.</td></tr>
+<tr><td>Cần một nơi xem rủi ro được ưu tiên, liên kết lỗ hổng Inspector với cấu hình public exposure, kèm attack path</td><td>Security Hub (mới) + bật Security Hub CSPM và Inspector</td><td>Exposure finding chỉ có ở Security Hub mới; Security Hub CSPM chỉ có control finding.</td></tr>
+<tr><td>Kiểm tra tuân thủ CIS/PCI liên tục cho toàn tổ chức, cấu hình khác nhau theo OU</td><td>Security Hub CSPM central configuration với configuration policy theo OU</td><td>Bẫy: tự viết Config rule cho từng control; nhớ bật AWS Config recorder.</td></tr>
+<tr><td>Analyst muốn nhấn nút trên finding để chạy cách ly instance</td><td>Security Hub CSPM custom action → EventBridge → Step Functions/SSM Automation</td><td>Automation rules chỉ sửa field finding, không chạy hành động ngoài.</td></tr>
+<tr><td>Điều tra IAM role bị nghi ngờ: các IP, API, tài nguyên liên quan trong 30 ngày, ít công sức</td><td>Amazon Detective (entity profile, finding group)</td><td>Athena trên CloudTrail làm được nhưng tốn công; GuardDuty không cung cấp graph điều tra.</td></tr>
+<tr><td>EventBridge rule cho GuardDuty đúng pattern nhưng SNS topic mã hóa không gửi email</td><td>Dùng customer managed KMS key, key policy cho events.amazonaws.com</td><td>AWS managed key aws/sns không sửa được key policy.</td></tr>
+<tr><td>Phát hiện chuỗi tấn công nhiều bước (credential lộ → tắt CloudTrail → tải dữ liệu S3) thành một finding</td><td>GuardDuty Extended Threat Detection (attack sequence), bật thêm S3 Protection</td><td>Không phải tính năng của Detective hay Security Hub CSPM.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-threat-detection" class="exam-tips"><h3 id="exam-tips-threat-detection">Tóm tắt</h3><div class="body">
+<ul><li>GuardDuty: Regional, foundational sources không cần bật log của bạn; protection plans mở rộng S3, EKS, runtime, malware, RDS, Lambda, AI; attack sequence qua Extended Threat Detection.</li>
+<li>Tinh chỉnh bằng trusted IP list, threat list, suppression rule; quản lý tập trung bằng delegated admin + auto-enable mỗi Region.</li>
+<li>Security Hub CSPM (ASFF, standards, controls dựa trên Config) khác Security Hub mới (OCSF, exposure, attack path, ticketing). Bật cả hai.</li>
+<li>Detective trả lời "root cause và phạm vi"; không khắc phục.</li>
+<li>Pipeline chuẩn: findings → EventBridge (đúng Region) → SNS/User Notifications/Step Functions; kiểm tra KMS key policy và topic policy khi không nhận cảnh báo.</li></ul>
+</div></aside>

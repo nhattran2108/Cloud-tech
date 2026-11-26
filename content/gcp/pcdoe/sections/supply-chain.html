@@ -1,0 +1,123 @@
+<details class="topic" data-track="Artifact Analysis &amp; vulnerability scanning">
+<summary><span class="t-title">Artifact Analysis &amp; vulnerability scanning</span></summary>
+<div class="body">
+<h3>Hai kiểu quét</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Automatic scanning</th><th scope="col">On-Demand Scanning</th></tr></thead><tbody><tr><td>Kích hoạt</td><td>Tự động mỗi khi push image mới vào Artifact Registry (khi đã bật Container Scanning API)</td><td>Chạy lệnh thủ công, kể cả image local chưa push</td></tr>
+<tr><td>Cập nhật kết quả</td><td>Thông tin lỗ hổng được cập nhật khi có CVE mới (continuous analysis)</td><td>Không cập nhật sau khi quét xong; kết quả giữ 48 giờ</td></tr>
+<tr><td>Dùng trong pipeline</td><td>Gating sau khi push, theo dõi image đang dùng</td><td><strong>Chặn build trước khi push</strong> nếu có lỗ hổng mức cao</td></tr></tbody></table></div>
+<pre><code class="language-yaml"># Bước quét trong cloudbuild.yaml — fail nếu có CRITICAL (minh họa)
+- id: scan
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk
+  entrypoint: bash
+  args:
+  - -c
+  - |
+    gcloud artifacts docker images scan ${_IMAGE}:$SHORT_SHA \
+      --remote --format='value(response.scan)' &gt; /workspace/scan_id.txt
+    gcloud artifacts docker images list-vulnerabilities $(cat /workspace/scan_id.txt) \
+      --format='value(vulnerability.effectiveSeverity)' | grep -q CRITICAL &amp;&amp; exit 1 || exit 0</code></pre>
+<ul><li>Quét cả OS package và language package (Go, Java, Python, Node.js...).</li>
+<li>Metadata lưu dưới dạng <strong>note</strong> và <strong>occurrence</strong> (chuẩn Grafeas): lỗ hổng, build provenance, attestation, kết quả test.</li>
+<li>Security Command Center gom finding lỗ hổng của Artifact Registry nhiều project; GKE security posture quét workload đang chạy.</li>
+<li>Giảm bề mặt: base image tối giản (distroless), cập nhật base image định kỳ; dùng thư viện từ Assured Open Source Software nếu cần nguồn đã được kiểm định.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Binary Authorization">
+<summary><span class="t-title">Binary Authorization</span></summary>
+<div class="body">
+<h3>Luồng</h3>
+<div class="flow"><div class="node">Cloud Build build image (provenance) → quét lỗ hổng → test pass</div>
+<div class="arrow">↓</div>
+<div class="node">Attestor ký attestation cho <strong>image digest</strong> (khóa Cloud KMS asymmetric hoặc PGP); có thể dùng attestor <code>built-by-cloud-build</code></div>
+<div class="arrow">↓</div>
+<div class="node">Deploy lên GKE / Cloud Run → Binary Authorization kiểm tra policy</div>
+<div class="arrow">↓</div>
+<div class="node">Đủ attestation → cho phép; thiếu → chặn và ghi Cloud Audit Logs</div></div>
+<h3>Policy</h3>
+<pre><code class="language-yaml">admissionWhitelistPatterns:
+- namePattern: us-central1-docker.pkg.dev/prj-cicd/base-images/*
+globalPolicyEvaluationMode: ENABLE          # miễn trừ image hệ thống của Google
+defaultAdmissionRule:
+  evaluationMode: REQUIRE_ATTESTATION       # ALWAYS_ALLOW | ALWAYS_DENY | REQUIRE_ATTESTATION
+  enforcementMode: ENFORCED_BLOCK_AND_AUDIT_LOG
+  requireAttestationsBy:
+  - projects/prj-security/attestors/built-and-scanned
+clusterAdmissionRules:
+  us-central1.prod-gke:
+    evaluationMode: REQUIRE_ATTESTATION
+    enforcementMode: ENFORCED_BLOCK_AND_AUDIT_LOG
+    requireAttestationsBy:
+    - projects/prj-security/attestors/built-and-scanned
+    - projects/prj-security/attestors/qa-approved</code></pre>
+<ul><li><code>DRYRUN_AUDIT_LOG_ONLY</code>: chỉ ghi log vi phạm, không chặn → dùng khi rollout policy mới.</li>
+<li><code>admissionWhitelistPatterns</code> miễn trừ image; wildcard chỉ ở cuối (<code>*</code> một cấp, <code>**</code> mọi cấp) — cẩn thận pattern quá rộng.</li>
+<li>Rule theo cluster (GKE) để prod chặt hơn dev; attestation gắn với <strong>digest</strong>, không phải tag.</li>
+<li><strong>Breakglass</strong>: triển khai khẩn cấp vượt policy (GKE: annotation <code>alpha.image-policy.k8s.io/break-glass</code>) — sự kiện được ghi audit log để review sau.</li>
+<li><strong>Continuous validation (CV)</strong> với check-based platform policy: định kỳ kiểm tra Pod đang chạy còn tuân thủ (ví dụ image có lỗ hổng mới), chỉ ghi log, không chặn.</li>
+<li>Nền tảng hỗ trợ: GKE, Cloud Run, Cloud Service Mesh, Google Distributed Cloud.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="SLSA &amp; build provenance">
+<summary><span class="t-title">SLSA &amp; build provenance</span></summary>
+<div class="body">
+<h3>SLSA build track (v1.0)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Level</th><th scope="col">Yêu cầu chính</th></tr></thead><tbody><tr><td>Build L0</td><td>Không có bảo đảm</td></tr>
+<tr><td>Build L1</td><td>Có provenance mô tả artifact được build thế nào</td></tr>
+<tr><td>Build L2</td><td>Build trên nền tảng hosted, provenance được nền tảng ký</td></tr>
+<tr><td>Build L3</td><td>Nền tảng build được hardening: các build cô lập, khó giả mạo provenance</td></tr></tbody></table></div>
+<h3>Provenance trong Cloud Build</h3>
+<ul><li>Cloud Build hỗ trợ provenance đạt mức bảo đảm SLSA level 3.</li>
+<li>Sinh provenance cho image khai báo trong <code>images</code> (lưu Artifact Registry) và package Go/Maven/Python/npm upload lên Artifact Registry. Tự <code>docker push</code> trong step → <strong>không có provenance</strong>.</li>
+<li><code>options.requestedVerifyOption: VERIFIED</code>: build chỉ SUCCESS khi sinh được provenance/attestation.</li></ul>
+<pre><code class="language-bash">gcloud artifacts docker images describe \
+  us-central1-docker.pkg.dev/prj-cicd/apps/web@sha256:DIGEST \
+  --show-provenance --format=json</code></pre>
+<h3>Chuỗi cung ứng đầu-cuối</h3>
+<pre class="flow-diagram"><code class="language-text">Source    : branch protection, review bắt buộc, commit ký
+Dependency: Artifact Registry remote/virtual repo (private ưu tiên), Assured OSS
+Build     : Cloud Build (private pool, SA riêng), provenance SLSA L3
+Artifact  : Artifact Registry + Artifact Analysis (scan), deploy theo digest
+Deploy    : Binary Authorization (attestation), Cloud Deploy (approval, audit)
+Runtime   : CV của Binary Authorization, GKE security posture, Security Command Center</code></pre>
+</div>
+</details>
+<details class="topic" data-track="IAM theo môi trường &amp; audit triển khai">
+<summary><span class="t-title">IAM theo môi trường &amp; audit triển khai</span></summary>
+<div class="body">
+<h3>IAM theo môi trường</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Danh tính</th><th scope="col">Dev</th><th scope="col">Prod</th></tr></thead><tbody><tr><td>Developer</td><td>Deploy trực tiếp, xem log</td><td>Chỉ xem (viewer), không deploy tay</td></tr>
+<tr><td>Build SA (Cloud Build)</td><td>Push image, tạo release</td><td>Không có quyền trên project prod</td></tr>
+<tr><td>Execution SA của Cloud Deploy target</td><td>SA deploy dev</td><td>SA deploy prod riêng, chỉ Cloud Deploy được actAs</td></tr>
+<tr><td>Người duyệt</td><td>Không cần</td><td><code>clouddeploy.approver</code> cho nhóm release manager</td></tr>
+<tr><td>Runtime SA</td><td>Quyền dữ liệu dev</td><td>Quyền dữ liệu prod, tách biệt</td></tr></tbody></table></div>
+<p>Kết hợp: project tách môi trường, IAM Conditions theo tag <code>env</code>, deny policy cho prod, Binary Authorization rule chặt hơn ở cluster prod.</p>
+<h3>Audit &amp; truy vết triển khai</h3>
+<ul><li><strong>Cloud Build</strong>: build history (ai/trigger nào, commit nào, image digest nào), log build.</li>
+<li><strong>Artifact Registry</strong>: digest, tag, provenance; Data Access audit log (nếu bật) ghi ai pull image.</li>
+<li><strong>Cloud Deploy</strong>: lịch sử release/rollout theo target, người approve, rollback; Pub/Sub notification.</li>
+<li><strong>Cloud Audit Logs</strong>: Admin Activity ghi mọi thay đổi cấu hình (luôn bật, không tắt được) — ví dụ <code>google.cloud.deploy.v1.CloudDeploy.ApproveRollout</code>, <code>SetIamPolicy</code>, cập nhật Cloud Run service.</li>
+<li>Gom audit log về project trung tâm bằng aggregated sink; giữ lâu bằng log bucket retention hoặc Cloud Storage (Bucket Lock nếu cần bất biến).</li></ul>
+<pre><code class="language-text">protoPayload.serviceName="clouddeploy.googleapis.com"
+protoPayload.methodName:"ApproveRollout"
+resource.labels.project_id="prj-cicd"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Chỉ cho phép image được build bởi pipeline chính thức chạy trên GKE prod</td><td>Binary Authorization với REQUIRE_ATTESTATION (attestor của pipeline)</td><td>IAM chặn người deploy nhưng không kiểm tra nguồn gốc image</td></tr>
+<tr><td>Bật policy mới nhưng sợ chặn nhầm workload</td><td><code>DRYRUN_AUDIT_LOG_ONLY</code>, xem audit log, rồi chuyển sang enforce</td><td>Enforce ngay có thể làm sự cố production</td></tr>
+<tr><td>Chặn build ngay trong CI khi có lỗ hổng CRITICAL, trước khi push</td><td>On-Demand Scanning trong step Cloud Build</td><td>Automatic scanning chỉ chạy sau khi push vào Artifact Registry</td></tr>
+<tr><td>Phát hiện image đang chạy bị CVE mới công bố sau khi deploy</td><td>Continuous analysis của Artifact Analysis + CV của Binary Authorization</td><td>Kết quả On-Demand Scanning không được cập nhật</td></tr>
+<tr><td>Sự cố khẩn cấp cần deploy image chưa có attestation</td><td>Breakglass (được audit log) rồi review sau</td><td>Tắt Binary Authorization toàn cluster rồi quên bật lại</td></tr>
+<tr><td>Cần chứng minh SLSA provenance cho image</td><td>Cloud Build với <code>images</code> + <code>requestedVerifyOption: VERIFIED</code>; xem bằng <code>--show-provenance</code></td><td>Push thủ công không có provenance</td></tr>
+<tr><td>Kiểm toán: ai đã approve rollout prod tuần trước</td><td>Cloud Audit Logs (Admin Activity) của Cloud Deploy / lịch sử rollout</td><td>Data Access log không cần cho thao tác ghi cấu hình</td></tr>
+<tr><td>Attestation được tạo nhưng deploy theo tag vẫn bị chặn</td><td>Deploy theo digest (attestation gắn với digest)</td><td>Tag có thể trỏ sang image khác nên không dùng để xác thực</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-supply-chain" class="exam-tips"><h3 id="exam-tips-supply-chain">Tóm tắt</h3><div class="body">
+<ul><li>Artifact Analysis: automatic scan khi push (cập nhật liên tục) vs On-Demand Scanning (trước push, kết quả 48 giờ).</li>
+<li>Binary Authorization: policy (ALWAYS_ALLOW/ALWAYS_DENY/REQUIRE_ATTESTATION), attestor ký digest, dry-run, rule theo cluster, breakglass, continuous validation.</li>
+<li>SLSA: L1 provenance, L2 hosted + ký, L3 hardened; Cloud Build hỗ trợ L3 khi dùng <code>images</code>.</li>
+<li>IAM tách theo môi trường; audit qua Cloud Build history, Cloud Deploy rollout history, Admin Activity audit log.</li></ul>
+</div></aside>

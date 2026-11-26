@@ -1,0 +1,96 @@
+<details class="topic" data-track="Provisioning và capacity">
+<summary><span class="t-title">Provisioning và capacity</span></summary>
+<div class="body">
+<ul><li>Microsoft Security Copilot là sản phẩm generative AI cho bảo mật: trải nghiệm <strong>standalone</strong> (securitycopilot.microsoft.com) và <strong>embedded</strong> trong Defender, Entra, Intune, Purview…</li>
+<li>Hai nhóm khách hàng:
+<ul><li><strong>Microsoft 365 E5/E7</strong>: Security Copilot được bao gồm và <em>auto-provision</em> khi tenant được rollout (đủ điều kiện chưa có nghĩa là đã bật).</li>
+<li>Khách hàng khác: <strong>manual onboarding</strong> — mua/provision <strong>Security Compute Units (SCU)</strong> trong Azure subscription (capacity resource), có thể cho phép overage theo nhu cầu.</li></ul></li>
+<li>Trải nghiệm mới có thể mở bằng trang <strong>agents-first</strong>; phiên chat nằm ở All history → New session.</li>
+<li>Theo dõi usage dashboard để tránh hết SCU; prompt và agent đều tiêu thụ capacity.</li>
+<li>Chưa dành cho cloud US Government (GCC, GCC High, DoD).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Workspaces, roles và permissions">
+<summary><span class="t-title">Workspaces, roles và permissions</span></summary>
+<div class="body">
+<h3>Workspace</h3>
+<ul><li>Một tenant có thể có nhiều <strong>workspace</strong>, mỗi workspace có capacity (SCU) riêng, vị trí lưu dữ liệu (data storage location), cài đặt chia sẻ dữ liệu, plugin, và role assignment riêng → tách team (SOC, IT, khu vực địa lý) và tách chi phí.</li>
+<li>Cài đặt cấp workspace/tenant: cho phép Microsoft dùng dữ liệu để cải thiện sản phẩm hay không, cho phép Copilot truy cập dữ liệu M365 services, audit logging (Purview Audit ghi hoạt động Copilot).</li></ul>
+<h3>Hai lớp quyền</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Nội dung</th></tr></thead><tbody>
+<tr><td>Security Copilot roles</td><td><strong>Copilot owner</strong>: quản lý cài đặt, plugin, capacity, gán role; <strong>Copilot contributor</strong>: dùng Copilot, tạo session, dùng plugin được phép</td></tr>
+<tr><td>Quyền dữ liệu của dịch vụ nguồn</td><td>Copilot truy cập dữ liệu <em>thay mặt người dùng</em>: user không có quyền trên Defender/Sentinel/Intune thì Copilot cũng không thấy dữ liệu đó</td></tr></tbody></table></div>
+<ul><li>Global Administrator và Security Administrator (Entra) mặc định có quyền tương đương Copilot owner; nên gán Copilot contributor cho group (ví dụ SOC analysts) thay vì "Everyone".</li>
+<li>Kết hợp PIM cho role Entra đặc quyền dùng để quản trị Copilot.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Plugins">
+<summary><span class="t-title">Plugins</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ví dụ</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>Microsoft plugins</td><td>Microsoft Defender XDR, Microsoft Sentinel, Microsoft Entra, Intune, Purview, Defender EASM, Defender Threat Intelligence, Azure Firewall, Azure WAF</td><td>Một số cần cấu hình (ví dụ chọn workspace Sentinel, EASM resource)</td></tr>
+<tr><td>Non-Microsoft plugins</td><td>Sản phẩm đối tác (ServiceNow, Splunk…)</td><td>Cần credential/API key của đối tác — lưu theo hướng dẫn plugin</td></tr>
+<tr><td>Custom plugins</td><td>API (OpenAPI spec), KQL (Sentinel/Defender/ADX), GPT (prompt template), MCP</td><td>Owner quyết định ai được thêm custom plugin (chỉ owner hay mọi người) và phạm vi (riêng user hay cả tổ chức)</td></tr></tbody></table></div>
+<ul><li>Plugin settings: owner có thể giới hạn plugin nào được dùng; user bật/tắt plugin trong phiên.</li>
+<li>Website plugin/truy cập web public có thể tắt nếu chính sách không cho dữ liệu prompt đi ra ngoài.</li>
+<li>Promptbook: chuỗi prompt tái sử dụng (ví dụ "Incident investigation"), có thể chia sẻ trong tổ chức.</li></ul>
+<pre><code class="language-yaml"># Custom KQL plugin (manifest rút gọn, minh họa)
+Descriptor:
+  Name: SigninRiskLookup
+  DisplayName: Tra cứu đăng nhập rủi ro
+  Description: Lấy đăng nhập rủi ro cao của một user trong 7 ngày
+SkillGroups:
+  - Format: KQL
+    Skills:
+      - Name: RiskySignins
+        Description: Đăng nhập có RiskLevelDuringSignIn = high
+        Inputs:
+          - Name: upn
+            Description: UserPrincipalName
+            Required: true
+        Settings:
+          Target: Sentinel
+          TenantId: "&lt;tenant-id&gt;"
+          SubscriptionId: "&lt;subscription-id&gt;"
+          ResourceGroupName: rg-soc
+          WorkspaceName: law-sentinel
+          Template: |-
+            SigninLogs
+            | where TimeGenerated &gt; ago(7d) and UserPrincipalName =~ '{{upn}}'
+            | where RiskLevelDuringSignIn == 'high'</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Microsoft agents và Security Store agents">
+<summary><span class="t-title">Microsoft agents và Security Store agents</span></summary>
+<div class="body">
+<ul><li><strong>Agent</strong> trong Security Copilot thực hiện tác vụ có cấu trúc, lặp lại, tự động (theo lịch/trigger) và học từ phản hồi; mỗi agent được cấp <strong>agent identity</strong> trong Entra (Agent ID), hoạt động được log là của agent.</li>
+<li>Ví dụ Microsoft agents: <strong>Phishing Triage Agent</strong> (Defender — phân loại email user report), <strong>Conditional Access Optimization Agent</strong> (Entra — tìm user/app chưa được CA bảo vệ, đề xuất policy), Vulnerability Remediation Agent (Intune), Data Loss Prevention/Insider Risk alert triage agents (Purview), Threat Intelligence Briefing Agent.</li>
+<li><strong>Microsoft Security Store</strong>: nơi tìm, mua và triển khai agent/giải pháp bảo mật của Microsoft và đối tác, tích hợp với Security Copilot và Defender/Entra/Purview.</li></ul>
+<h3>Cấu hình agent an toàn</h3>
+<ul><li>Owner quyết định ai được cài/cấu hình agent; chọn identity chạy agent và quyền tối thiểu của nó.</li>
+<li>Xem lại đề xuất trước khi bật hành động tự động (ví dụ CA Optimization Agent tạo policy ở chế độ report-only để admin duyệt).</li>
+<li>Đặt trigger/lịch chạy hợp lý để kiểm soát tiêu thụ SCU.</li>
+<li>Cung cấp feedback (natural-language instructions) để agent điều chỉnh phân loại.</li>
+<li>Giám sát hoạt động agent qua log và Defender (agent cũng là bề mặt tấn công).</li></ul>
+<div class="flow flow-h"><div class="node">Discover agents / Security Store</div><div class="arrow">→</div><div class="node">Set up: identity, quyền, trigger</div><div class="arrow">→</div><div class="node">Run + review kết quả</div><div class="arrow">→</div><div class="node">Feedback / tự động hóa dần</div></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Tenant không có Microsoft 365 E5/E7, muốn dùng Security Copilot</td><td>Manual onboarding: provision SCU trong Azure subscription</td><td>Không có auto-provision ngoài nhóm E5/E7.</td></tr>
+<tr><td>Team SOC châu Âu cần dữ liệu lưu ở EU và chi phí tách riêng</td><td>Tạo workspace riêng với data storage location EU và capacity riêng</td><td>Một workspace chung không tách được vị trí lưu và chi phí.</td></tr>
+<tr><td>Analyst dùng Copilot nhưng không được đổi cài đặt hay thêm plugin cho tổ chức</td><td>Gán Copilot contributor; giới hạn custom plugin chỉ owner</td><td>Copilot owner quản lý được cài đặt.</td></tr>
+<tr><td>User có Copilot contributor nhưng không thấy incident Sentinel trong Copilot</td><td>Cấp role Sentinel (ví dụ Reader) trên workspace — Copilot dùng quyền của user</td><td>Gán Copilot owner không cấp quyền dữ liệu Sentinel.</td></tr>
+<tr><td>Cho Copilot chạy KQL chuẩn hóa trên Sentinel</td><td>Custom KQL plugin (Target Sentinel)</td><td>Promptbook không thực thi query tùy chỉnh mới.</td></tr>
+<tr><td>Giảm khối lượng email báo cáo phishing analyst phải xem</td><td>Bật Phishing Triage Agent trong Defender</td><td>Automation rule Sentinel không phân loại nội dung email bằng AI.</td></tr>
+<tr><td>Tìm user chưa được Conditional Access bảo vệ và đề xuất policy</td><td>Conditional Access Optimization Agent (Entra)</td><td>What If chỉ mô phỏng một lần đăng nhập.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>E5/E7: included + auto-provision; khác: SCU trong Azure, có overage.</li>
+<li>Workspace: capacity, data location, plugin, role riêng.</li>
+<li>Copilot owner vs Copilot contributor; truy cập dữ liệu theo quyền của user ở dịch vụ nguồn.</li>
+<li>Plugin: Microsoft, non-Microsoft, custom (API, KQL, GPT, MCP); owner kiểm soát custom plugin.</li>
+<li>Agent: Phishing Triage, CA Optimization, Vulnerability Remediation…; có agent identity; Security Store cho agent đối tác.</li></ul></aside>

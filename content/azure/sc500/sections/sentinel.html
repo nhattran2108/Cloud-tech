@@ -1,0 +1,129 @@
+<details class="topic" data-track="Workspace, Defender portal và role">
+<summary><span class="t-title">Workspace, Defender portal và role</span></summary>
+<div class="body">
+<h3>Workspace</h3>
+<ul><li>Microsoft Sentinel được bật trên một <strong>Log Analytics workspace</strong>; thiết kế ưu tiên ít workspace (một workspace trung tâm), thêm workspace khi có yêu cầu data residency, tách tenant/MSSP, hoặc phân quyền đặc biệt.</li>
+<li>Trải nghiệm chính hiện nay ở <strong>Microsoft Defender portal</strong> (unified SecOps, SIEM + XDR). Khách hàng mới onboard bằng quyền Owner/User Access Administrator được tự động đưa workspace vào Defender portal; khách cũ cần chuyển (transition) từ Azure portal.</li>
+<li>Multi-workspace: một <strong>primary workspace</strong> (nhận Defender XDR connector, correlate với dữ liệu XDR) + secondary workspace; multitenant portal cho MSSP; Azure Lighthouse cho cross-tenant.</li>
+<li>Sau onboard, Fusion rule bị tắt — correlation do Defender XDR engine đảm nhận.</li></ul>
+<pre><code class="language-bash">az monitor log-analytics workspace create -g rg-soc -n law-sentinel -l eastus
+az sentinel onboarding-state create -g rg-soc -w law-sentinel -n default</code></pre>
+<h3>Role (Azure built-in)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Quyền</th></tr></thead><tbody>
+<tr><td>Microsoft Sentinel Reader</td><td>Xem dữ liệu, incident, workbook</td></tr>
+<tr><td>Microsoft Sentinel Responder</td><td>Reader + quản lý incident (assign, đổi trạng thái)</td></tr>
+<tr><td>Microsoft Sentinel Contributor</td><td>Tạo/sửa analytics rule, workbook, connector, watchlist</td></tr>
+<tr><td>Microsoft Sentinel Playbook Operator</td><td>Liệt kê và chạy playbook thủ công</td></tr>
+<tr><td>Microsoft Sentinel Automation Contributor</td><td>Cho Sentinel gán playbook vào automation rule (gán cho service account của Sentinel, không cho user)</td></tr>
+<tr><td>Logic App Contributor</td><td>Tạo/sửa playbook</td></tr>
+<tr><td>Log Analytics Contributor/Reader</td><td>Quản lý workspace/table, retention</td></tr></tbody></table></div>
+<ul><li>Gán ở resource group chứa workspace; resource-context RBAC hoặc table-level RBAC để giới hạn dữ liệu.</li>
+<li>Trong Defender portal có <strong>unified RBAC</strong> (URBAC) với permission group Security operations, Data operations…</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Content hub và data connectors cho tài nguyên Azure">
+<summary><span class="t-title">Content hub và data connectors cho tài nguyên Azure</span></summary>
+<div class="body">
+<ul><li><strong>Content hub</strong>: cài <strong>solution</strong> trọn gói (data connector + analytics rule template + workbook + hunting query + playbook + parser) — ví dụ Microsoft Entra ID, Azure Activity, Microsoft Defender XDR, Azure Firewall, Windows Security Events, Common Event Format. Nhớ cập nhật solution khi có version mới.</li>
+<li>Connector phải cài từ solution tương ứng trước khi cấu hình.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Cơ chế</th><th scope="col">Bảng</th></tr></thead><tbody>
+<tr><td>Microsoft Entra ID</td><td>Diagnostic setting của Entra (sign-in, audit, non-interactive, service principal, managed identity sign-in) — cần Entra ID P1/P2 cho sign-in log</td><td>SigninLogs, AuditLogs, AADNonInteractiveUserSignInLogs…</td></tr>
+<tr><td>Azure Activity</td><td>Azure Policy assignment tạo diagnostic setting ở subscription</td><td>AzureActivity</td></tr>
+<tr><td>Microsoft Defender XDR</td><td>Incident/alert + (tùy chọn) raw advanced hunting tables</td><td>SecurityIncident, SecurityAlert, Device*, Email*…</td></tr>
+<tr><td>Defender for Cloud</td><td>Tenant-based connector (hoặc qua XDR connector)</td><td>SecurityAlert</td></tr>
+<tr><td>Azure resource (Key Vault, Storage, Firewall, NSG/VNet flow logs…)</td><td>Diagnostic settings (thường triển khai bằng Azure Policy)</td><td>AzureDiagnostics hoặc resource-specific (AZFW*, StorageBlobLogs…)</td></tr>
+<tr><td>Microsoft 365 / Office</td><td>Office 365 connector</td><td>OfficeActivity</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Syslog, CEF, Windows Security Events và DCR">
+<summary><span class="t-title">Syslog, CEF, Windows Security Events và DCR</span></summary>
+<div class="body">
+<h3>Azure Monitor Agent (AMA) + Data Collection Rule (DCR)</h3>
+<ul><li>DCR định nghĩa: data source (Syslog facility/level, Windows event XPath, text log), <strong>transformation</strong> KQL (lọc/che cột trước khi lưu, giảm chi phí), destination (workspace/table).</li>
+<li>Gắn DCR vào máy (Azure VM, Arc server) qua DCR association; legacy Log Analytics agent (MMA) đã ngừng hỗ trợ.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Connector</th><th scope="col">Kiến trúc</th></tr></thead><tbody>
+<tr><td>Linux Syslog</td><td>Syslog via AMA</td><td>AMA trên máy Linux (hoặc forwarder), DCR chọn facility</td></tr>
+<tr><td>Firewall/thiết bị gửi CEF</td><td>Common Event Format (CEF) via AMA</td><td>Thiết bị → <strong>Linux log forwarder</strong> (rsyslog/syslog-ng + AMA, port 514) → bảng <code>CommonSecurityLog</code></td></tr>
+<tr><td>Windows Security log</td><td>Windows Security Events via AMA</td><td>DCR chọn <strong>All / Common / Minimal / Custom (XPath)</strong> → <code>SecurityEvent</code></td></tr>
+<tr><td>Nhiều máy Windows qua <strong>Windows Event Forwarding (WEF)</strong></td><td>Windows Forwarded Events</td><td>Máy nguồn → WEC server (subscription) → AMA trên WEC thu kênh ForwardedEvents → <code>WindowsEvent</code></td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "dataSources": {
+    "windowsEventLogs": [{
+      "name": "secEvents",
+      "streams": ["Microsoft-SecurityEvent"],
+      "xPathQueries": [
+        "Security!*[System[(EventID=4624 or EventID=4625 or EventID=4720 or EventID=4732)]]"
+      ]
+    }]
+  },
+  "destinations": { "logAnalytics": [{ "name": "law", "workspaceResourceId": "&lt;workspace-resource-id&gt;" }] },
+  "dataFlows": [{ "streams": ["Microsoft-SecurityEvent"], "destinations": ["law"] }]
+}</code></pre>
+<h3>Network security events và hiệu năng</h3>
+<ul><li>DCR cũng thu performance counters (CPU, network) và log từ máy làm network appliance; VNet flow logs + Traffic analytics vào workspace để phân tích luồng mạng.</li></ul>
+<h3>Custom log table</h3>
+<ul><li>Tạo bảng hậu tố <code>_CL</code> với schema định nghĩa; ingest qua <strong>Logs Ingestion API</strong> (Entra app/managed identity + DCR + Data Collection Endpoint nếu cần) hoặc text/JSON log qua AMA; codeless connector (CCF) cho nguồn REST API.</li></ul>
+<pre><code class="language-bash">az monitor log-analytics workspace table create -g rg-soc --workspace-name law-sentinel \
+  -n AppAudit_CL --columns TimeGenerated=datetime UserName=string Action=string Result=string</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Analytics, automation rules và playbooks">
+<summary><span class="t-title">Analytics, automation rules và playbooks</span></summary>
+<div class="body">
+<ul><li>Analytics rule: Scheduled (KQL, entity mapping, alert grouping), NRT, Microsoft security, anomaly, threat intelligence; trong Defender portal có thêm <strong>custom detection</strong> query cả dữ liệu XDR và Sentinel.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Automation rule</th><th scope="col">Playbook</th></tr></thead><tbody>
+<tr><td>Là gì</td><td>Rule nhẹ trong Sentinel, chạy theo thứ tự</td><td>Logic App workflow</td></tr>
+<tr><td>Trigger</td><td>Incident created/updated, alert created</td><td>Incident, alert, entity trigger (gọi từ automation rule hoặc thủ công)</td></tr>
+<tr><td>Hành động</td><td>Assign owner, đổi severity/status, thêm tag/task, suppress, <strong>run playbook</strong></td><td>Tích hợp bất kỳ: block user Entra, isolate máy MDE, gửi Teams, tạo ticket ServiceNow</td></tr>
+<tr><td>Quyền cần</td><td>Sentinel Contributor; Sentinel cần Automation Contributor trên RG chứa playbook</td><td>Playbook dùng managed identity với quyền tối thiểu trên API đích</td></tr></tbody></table></div>
+<pre class="flow-diagram">Analytics rule --&gt; Alert --&gt; Incident
+                               |
+                     Automation rule (order 1: tag "VIP", order 2: run playbook)
+                               |
+             Playbook (Logic App, managed identity) --&gt; Entra: revoke sessions / MDE: isolate</pre>
+<ul><li>Sau khi lên Defender portal: automation rule với alert trigger chỉ áp alert Sentinel (dùng Enhanced Alert Trigger cho alert XDR); không dùng incident title làm điều kiện (correlation có thể đổi tên).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Retention, data tier và Purview Audit">
+<summary><span class="t-title">Retention, data tier và Purview Audit</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Dùng cho</th><th scope="col">Retention</th></tr></thead><tbody>
+<tr><td>Analytics tier</td><td>Analytics rule, hunting, workbook, mọi tính năng real-time</td><td>Mặc định 30 ngày (bảng Sentinel solution có 90 ngày miễn phí); mở rộng tới 2 năm (tính phí long-term)</td></tr>
+<tr><td>Data lake tier (Microsoft Sentinel data lake)</td><td>Compliance, forensics, trend dài hạn; KQL job, Spark/notebook, summary rule, search job</td><td>Total retention tới 12 năm; dữ liệu analytics được mirror sang lake</td></tr>
+<tr><td>XDR default (advanced hunting)</td><td>Dữ liệu Defender XDR</td><td>30 ngày; kéo dài trong analytics tier tới 90 ngày (tính phí ingest)</td></tr></tbody></table></div>
+<ul><li>Cấu hình: Defender portal → Microsoft Sentinel → Configuration → <strong>Tables</strong> → Manage table (analytics retention 30 ngày–2 năm, total retention tới 12 năm, hoặc chỉ Data lake tier).</li>
+<li>Đổi bảng sang Data lake tier → analytics rule, hunting, alerting trên bảng đó ngừng hoạt động.</li>
+<li>Giảm total retention: dữ liệu được giữ thêm 30 ngày trước khi xóa (cho phép hoàn tác).</li>
+<li>Quyền: Log Analytics Contributor (workspace) hoặc URBAC "Data (manage)".</li>
+<li>Bảng Basic/Auxiliary logs cho dữ liệu khối lượng lớn ít truy vấn (quản lý ở Log Analytics).</li></ul>
+<h3>Query Microsoft Purview Audit trong Defender XDR</h3>
+<ul><li>Hoạt động Microsoft 365 (Exchange, SharePoint, Teams, Entra, Copilot) có trong Purview Audit; trong Defender portal truy vấn qua advanced hunting bảng <code>CloudAppEvents</code> (cần Defender for Cloud Apps connector Microsoft 365) và trang Audit search.</li></ul>
+<pre><code class="language-text">CloudAppEvents
+| where Timestamp &gt; ago(7d)
+| where Application == "Microsoft SharePoint Online" and ActionType == "FileDownloaded"
+| summarize Files = count() by AccountDisplayName, IPAddress
+| where Files &gt; 500</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Thu log CEF từ firewall on-prem</td><td>Linux log forwarder với AMA + connector CEF via AMA</td><td>AMA không cài được trên appliance; MMA đã ngừng.</td></tr>
+<tr><td>Chỉ thu event 4624, 4625, 4720 từ Windows server</td><td>DCR Windows Security Events via AMA, Custom XPath</td><td>"All events" tăng chi phí; Common không cho chọn từng ID.</td></tr>
+<tr><td>Hàng nghìn máy Windows đã gửi về WEC server</td><td>Cài AMA trên WEC, connector Windows Forwarded Events</td><td>Cài AMA trên từng máy không cần thiết khi đã có WEF.</td></tr>
+<tr><td>Analyst được đổi trạng thái incident, không sửa analytics rule</td><td>Microsoft Sentinel Responder</td><td>Contributor dư quyền; Reader không sửa incident.</td></tr>
+<tr><td>Automation rule không chạy được playbook</td><td>Gán Microsoft Sentinel Automation Contributor cho Sentinel trên RG chứa playbook</td><td>Gán Logic App Contributor cho analyst không giải quyết quyền của Sentinel.</td></tr>
+<tr><td>Giữ log firewall 7 năm cho audit, chi phí thấp, hiếm khi truy vấn</td><td>Data lake tier / total retention dài (tới 12 năm)</td><td>Analytics tier tối đa 2 năm và đắt.</td></tr>
+<tr><td>Ingest log JSON từ ứng dụng SaaS nội bộ qua REST</td><td>Custom table _CL + Logs Ingestion API/DCR (hoặc codeless connector)</td><td>Syslog không phù hợp nguồn HTTP API.</td></tr>
+<tr><td>Điều tra người dùng tải hàng loạt file SharePoint trong Defender portal</td><td>Advanced hunting CloudAppEvents (Purview Audit data)</td><td>SigninLogs không chứa hoạt động file.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Sentinel trên Log Analytics workspace, vận hành ở Defender portal; primary workspace nhận XDR.</li>
+<li>Role: Reader, Responder, Contributor, Playbook Operator, Automation Contributor (cho Sentinel), Logic App Contributor.</li>
+<li>Content hub solution trước, connector sau; Entra/Activity/Defender/diagnostic settings.</li>
+<li>AMA + DCR: Syslog, CEF qua Linux forwarder, Windows Security Events (All/Common/Minimal/XPath), WEF → Forwarded Events; transformation.</li>
+<li>Custom table _CL qua Logs Ingestion API.</li>
+<li>Automation rule (nhẹ, theo thứ tự) vs playbook (Logic App, managed identity).</li>
+<li>Analytics tier 30 ngày mặc định, tới 2 năm; data lake tới 12 năm; Purview Audit qua CloudAppEvents.</li></ul></aside>

@@ -1,0 +1,27 @@
+{
+  "code": "ANS-C01",
+  "name": "Advanced Networking – Specialty",
+  "level": "Specialty",
+  "heading": "Sổ tay AWS Advanced Networking – Specialty (ANS-C01)",
+  "guide": "https://docs.aws.amazon.com/aws-certification/latest/advanced-networking-specialty-01/advanced-networking-specialty-01.html",
+  "notice": { "type": "retiring", "badge": "Sắp ngừng", "text": "AWS ngừng kỳ thi ANS-C01 sau ngày 31/12/2026 và không có phiên bản thay thế. Chứng chỉ đã đạt trước đó vẫn có hiệu lực 3 năm.", "url": "https://aws.amazon.com/certification/certified-advanced-networking-specialty/" },
+  "domains": [
+    { "id": "design", "label": "Network Design", "weight": 30 },
+    { "id": "implementation", "label": "Network Implementation", "weight": 26 },
+    { "id": "operations", "label": "Network Management & Operation", "weight": 20 },
+    { "id": "security", "label": "Network Security, Compliance & Governance", "weight": 24 }
+  ],
+  "sections": [
+    { "hash": "vpc-design", "name": "Thiết kế VPC & IP", "domain": "design", "icon": "Arch_Amazon-Virtual-Private-Cloud_48.svg", "desc": "CIDR, IPAM, IPv6/DNS64, route priority, CIDR chồng lấn, VPC sharing" },
+    { "hash": "hybrid-dns", "name": "DNS hybrid với Route 53 Resolver", "domain": "design", "icon": "Arch_Amazon-Route-53_48.svg", "desc": "Inbound/outbound endpoint, Resolver rule, PHZ cross-account, DNSSEC, DNS Firewall" },
+    { "hash": "edge", "name": "Edge networking", "domain": "design", "icon": "Arch_Amazon-CloudFront_48.svg", "desc": "CloudFront, Origin Shield, OAC/VPC origins, Global Accelerator, edge compute" },
+    { "hash": "load-balancing", "name": "Load balancing", "domain": "design", "icon": "Arch_Elastic-Load-Balancing_48.svg", "desc": "ALB, NLB, GWLB, client IP, proxy protocol v2, TLS passthrough, LB Controller" },
+    { "hash": "direct-connect-vpn", "name": "Direct Connect & VPN", "domain": "implementation", "desc": "VIF, DX Gateway, BGP community, LAG, MACsec, Site-to-Site VPN, SiteLink" },
+    { "hash": "transit-gateway", "name": "Transit Gateway & Cloud WAN", "domain": "implementation", "desc": "Route table, appliance mode, peering, Connect/GRE, Cloud WAN segment" },
+    { "hash": "privatelink", "name": "PrivateLink & VPC Lattice", "domain": "implementation", "desc": "Gateway/Interface endpoint, endpoint service, centralized endpoint, VPC Lattice" },
+    { "hash": "monitoring", "name": "Giám sát & xử lý sự cố mạng", "domain": "operations", "icon": "Arch_Amazon-CloudWatch_48.svg", "desc": "Flow Logs, Reachability Analyzer, Traffic Mirroring, Network Monitor, MTU" },
+    { "hash": "automation", "name": "Tự động hóa mạng", "domain": "operations", "desc": "CloudFormation/CDK, event-driven, RAM, prefix list, chi phí truyền dữ liệu" },
+    { "hash": "network-firewall", "name": "Network Firewall, WAF & Shield", "domain": "security", "desc": "Network Firewall, GWLB, WAF, Shield Advanced, Firewall Manager, SG/NACL" },
+    { "hash": "encryption-compliance", "name": "Mã hóa đường truyền & compliance", "domain": "security", "desc": "MACsec, IPsec, TLS/ACM, data perimeter, audit & log compliance" }
+  ]
+}

@@ -1,0 +1,109 @@
+<details class="topic" data-track="SLI, SLO, SLA">
+<summary><span class="t-title">SLI, SLO, SLA</span></summary>
+<div class="body">
+<h3>Định nghĩa</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>SLI (indicator)</td><td>Phép đo định lượng một khía cạnh của dịch vụ, thường là tỉ lệ <strong>sự kiện tốt / tổng sự kiện</strong></td><td>Tỉ lệ request HTTP không trả 5xx; tỉ lệ request có latency &lt; 300 ms</td></tr>
+<tr><td>SLO (objective)</td><td>Mục tiêu cho SLI trong một khoảng thời gian (compliance period)</td><td>99,9% request thành công trong 28 ngày rolling</td></tr>
+<tr><td>SLA (agreement)</td><td>Cam kết với khách hàng, có <strong>hệ quả</strong> (hoàn tiền, phạt) nếu vi phạm</td><td>Dưới 99,5%/tháng → credit 10%</td></tr></tbody></table></div>
+<ul><li>SLO nội bộ phải <strong>chặt hơn SLA</strong> để có vùng đệm cảnh báo trước khi vi phạm hợp đồng.</li>
+<li>Không đặt SLO 100%: không đạt được, không còn error budget để thay đổi, chi phí vô hạn.</li>
+<li>SLI phải phản ánh <strong>trải nghiệm người dùng</strong>, không phải CPU hay memory.</li></ul>
+<h3>Chọn SLI theo loại dịch vụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại dịch vụ</th><th scope="col">SLI phù hợp</th></tr></thead><tbody><tr><td>Request/response (API, web)</td><td>Availability, latency, quality (phản hồi suy giảm)</td></tr>
+<tr><td>Pipeline dữ liệu / batch</td><td>Freshness (dữ liệu mới trong X phút), correctness, coverage, throughput</td></tr>
+<tr><td>Storage</td><td>Durability, availability, latency đọc/ghi</td></tr>
+<tr><td>Ứng dụng ML / agent</td><td>Latency suy luận, tỉ lệ phản hồi hợp lệ, tỉ lệ tool call thành công</td></tr></tbody></table></div>
+<h3>Đo ở đâu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Ưu</th><th scope="col">Nhược</th></tr></thead><tbody><tr><td>Log/metric phía server</td><td>Dễ có, chi tiết</td><td>Bỏ sót request không tới server</td></tr>
+<tr><td>Load balancer metric</td><td>Gần người dùng hơn, không cần sửa code</td><td>Không thấy lỗi phía client</td></tr>
+<tr><td>Synthetic monitor / uptime check</td><td>Đo cả khi không có traffic</td><td>Không phải traffic thật</td></tr>
+<tr><td>Instrument phía client</td><td>Sát trải nghiệm nhất</td><td>Nhiễu do mạng người dùng, khó thu thập</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Số nines, error budget &amp; error budget policy">
+<summary><span class="t-title">Số nines, error budget &amp; error budget policy</span></summary>
+<div class="body">
+<h3>Downtime cho phép</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">SLO</th><th scope="col">Error budget</th><th scope="col">30 ngày</th><th scope="col">1 năm</th></tr></thead><tbody><tr><td>99%</td><td>1%</td><td>7,2 giờ</td><td>~3,65 ngày</td></tr>
+<tr><td>99,5%</td><td>0,5%</td><td>3,6 giờ</td><td>~1,83 ngày</td></tr>
+<tr><td>99,9%</td><td>0,1%</td><td>43,2 phút</td><td>~8,76 giờ</td></tr>
+<tr><td>99,95%</td><td>0,05%</td><td>21,6 phút</td><td>~4,38 giờ</td></tr>
+<tr><td>99,99%</td><td>0,01%</td><td>4,32 phút</td><td>~52,6 phút</td></tr></tbody></table></div>
+<p>Error budget = (1 − SLO) × số sự kiện đủ điều kiện trong kỳ. Ví dụ SLO 99,9%, 10 triệu request/28 ngày → được phép 10.000 request lỗi.</p>
+<h3>Chi phí cơ hội của độ tin cậy</h3>
+<ul><li>Mỗi "nine" thêm thường tốn chi phí tăng mạnh (multi-region, on-call chặt, thay đổi chậm) trong khi người dùng có thể không cảm nhận được.</li>
+<li>Độ tin cậy của dịch vụ bị giới hạn bởi các dependency và mạng của người dùng; SLO cao hơn những gì người dùng trải nghiệm là lãng phí.</li>
+<li>Error budget còn dư = được phép chấp nhận rủi ro: release nhanh hơn, thử nghiệm, bảo trì có downtime ngắn.</li></ul>
+<h3>Error budget policy</h3>
+<ol><li>Thỏa thuận trước giữa product, dev và SRE (văn bản, được ký duyệt).</li>
+<li>Còn budget → release bình thường.</li>
+<li>Hết budget → <strong>đóng băng release tính năng</strong> (trừ bản vá lỗi/bảo mật), dồn nỗ lực vào độ tin cậy cho tới khi budget hồi phục.</li>
+<li>Một sự cố đơn lẻ tiêu hơn X% budget → bắt buộc postmortem và action item ưu tiên cao.</li>
+<li>Bất đồng → escalation lên cấp quản lý đã định trước.</li></ol>
+</div>
+</details>
+<details class="topic" data-track="SLO monitoring trong Cloud Monitoring">
+<summary><span class="t-title">SLO monitoring trong Cloud Monitoring</span></summary>
+<div class="body">
+<h3>Service &amp; SLI</h3>
+<ul><li><strong>Service</strong>: tự nhận diện với Cloud Service Mesh, Istio trên GKE, App Engine (SLI dựng sẵn); hoặc định nghĩa <strong>custom service</strong> (Cloud Run, GKE workload, MIG...) và chọn metric làm SLI.</li>
+<li><strong>Request-based SLI</strong>: đếm request tốt / tổng (tỉ lệ good/total hoặc distribution cut theo ngưỡng latency).</li>
+<li><strong>Windows-based SLI</strong>: đếm số cửa sổ thời gian (ví dụ 1 phút) đạt chuẩn / tổng số cửa sổ — dùng khi chỉ có metric percentile latency.</li>
+<li>Compliance period: <strong>rolling</strong> (1–30 ngày, đánh giá liên tục) hoặc <strong>calendar</strong> (tuần, tháng — reset đầu kỳ).</li></ul>
+<pre><code class="language-json">{
+  "displayName": "Availability 99.5% - 28d rolling",
+  "goal": 0.995,
+  "rollingPeriod": "2419200s",
+  "serviceLevelIndicator": {
+    "requestBased": {
+      "goodTotalRatio": {
+        "totalServiceFilter": "metric.type=\"run.googleapis.com/request_count\" resource.type=\"cloud_run_revision\" resource.label.\"service_name\"=\"web\"",
+        "badServiceFilter": "metric.type=\"run.googleapis.com/request_count\" resource.type=\"cloud_run_revision\" resource.label.\"service_name\"=\"web\" metric.label.\"response_code_class\"=\"5xx\""
+      }
+    }
+  }
+}</code></pre>
+<p>Dùng <code>badServiceFilter</code> = 5xx để lỗi do client (4xx) không ăn vào budget. SLO cũng tạo được bằng Terraform (<code>google_monitoring_slo</code>) để quản lý như code.</p>
+<h3>Cloud Service Mesh</h3>
+<p>Mesh tự thu telemetry request (tỉ lệ lỗi, latency) giữa service mà không cần sửa code, nên Cloud Monitoring dựng service và SLI sẵn → nhanh nhất để có SLO cho microservice trên GKE.</p>
+</div>
+</details>
+<details class="topic" data-track="Burn rate alerting">
+<summary><span class="t-title">Burn rate alerting</span></summary>
+<div class="body">
+<h3>Burn rate là gì</h3>
+<ul><li>Tốc độ tiêu error budget so với tốc độ "vừa hết đúng cuối kỳ". Burn rate = 1 → hết budget đúng cuối kỳ; burn rate = 10 → hết sau 1/10 kỳ.</li>
+<li>Alert theo burn rate tốt hơn alert theo tỉ lệ lỗi tức thời: ít nhiễu, gắn trực tiếp với mục tiêu người dùng.</li></ul>
+<h3>Cấu hình trong Cloud Monitoring</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Lookback</th><th scope="col">Ngưỡng gợi ý</th><th scope="col">Hành động</th></tr></thead><tbody><tr><td>Fast burn</td><td>Ngắn (1–2 giờ)</td><td>10× baseline</td><td>Page on-call</td></tr>
+<tr><td>Slow burn</td><td>Dài (24 giờ)</td><td>2× baseline</td><td>Ticket, xử lý giờ hành chính</td></tr></tbody></table></div>
+<pre><code class="language-text">Condition filter (time series selector):
+select_slo_burn_rate("projects/prj-web-prod/services/web/serviceLevelObjectives/avail-995", "3600s")
+Threshold: &gt; 10  → notification channel PagerDuty</code></pre>
+<h3>Multiwindow, multi-burn-rate (SRE Workbook, SLO 99,9%, 30 ngày)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Burn rate</th><th scope="col">Long window</th><th scope="col">Short window</th><th scope="col">Budget đã tiêu</th></tr></thead><tbody><tr><td>Page</td><td>14,4</td><td>1 giờ</td><td>5 phút</td><td>2%</td></tr>
+<tr><td>Page</td><td>6</td><td>6 giờ</td><td>30 phút</td><td>5%</td></tr>
+<tr><td>Ticket</td><td>1</td><td>3 ngày</td><td>6 giờ</td><td>10%</td></tr></tbody></table></div>
+<p>Short window giúp alert tự hết nhanh khi sự cố đã được khắc phục (giảm reset time); long window đảm bảo đủ ý nghĩa thống kê.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Chọn SLI cho API thanh toán</td><td>Tỉ lệ request thành công (không 5xx) và tỉ lệ request dưới ngưỡng latency, đo gần người dùng (load balancer)</td><td>CPU/memory không phản ánh trải nghiệm người dùng</td></tr>
+<tr><td>Product muốn SLO 100% cho dịch vụ</td><td>Đặt SLO dưới 100% dựa trên kỳ vọng người dùng, ví dụ 99,9%</td><td>100% không đạt được và không còn budget để thay đổi</td></tr>
+<tr><td>SLA khách hàng 99,9%, đặt SLO nội bộ thế nào</td><td>SLO nội bộ chặt hơn, ví dụ 99,95%</td><td>SLO bằng SLA không còn vùng đệm cảnh báo</td></tr>
+<tr><td>Error budget đã hết giữa kỳ, team muốn release tính năng lớn</td><td>Theo error budget policy: đóng băng tính năng, ưu tiên độ tin cậy</td><td>Tăng SLO hoặc nới SLO tạm thời để "lách" policy</td></tr>
+<tr><td>Alert tỉ lệ lỗi &gt; 1% kêu liên tục ban đêm dù SLO vẫn đạt</td><td>Chuyển sang burn rate alert (fast burn page, slow burn ticket)</td><td>Tăng ngưỡng tùy ý làm bỏ sót sự cố thật</td></tr>
+<tr><td>Chỉ có metric latency p99, cần SLO latency</td><td>Windows-based SLI</td><td>Request-based cần đếm được từng request tốt/xấu</td></tr>
+<tr><td>Microservice trên GKE, cần SLO nhanh không sửa code</td><td>Cloud Service Mesh + SLO dựng sẵn trong Cloud Monitoring</td><td>Tự viết exporter metric cho từng service tốn công</td></tr>
+<tr><td>Lỗi 4xx do client gửi sai làm tụt SLO</td><td>Định nghĩa bad = 5xx (badServiceFilter), loại 4xx khỏi lỗi</td><td>Đếm mọi non-2xx là lỗi làm SLI sai lệch</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-slo-error-budget" class="exam-tips"><h3 id="exam-tips-slo-error-budget">Tóm tắt</h3><div class="body">
+<ul><li>SLI = good/total đo trải nghiệm người dùng; SLO = mục tiêu trong kỳ; SLA = hợp đồng có hệ quả, lỏng hơn SLO.</li>
+<li>99,9%/30 ngày ≈ 43,2 phút; 99,99% ≈ 4,32 phút. Mỗi nine thêm tốn kém nhiều.</li>
+<li>Error budget policy: hết budget → đóng băng tính năng, ưu tiên reliability; cần thỏa thuận trước.</li>
+<li>Cloud Monitoring: service (Mesh/Istio/App Engine tự nhận, còn lại custom), request-based vs windows-based, rolling vs calendar.</li>
+<li>Burn rate: fast (1–2 giờ, ~10×) page; slow (24 giờ, ~2×) ticket; <code>select_slo_burn_rate</code>.</li></ul>
+</div></aside>

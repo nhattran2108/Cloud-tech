@@ -1,0 +1,166 @@
+<details class="topic" data-track="AWS Lambda ở mức thiết kế">
+<summary><span class="t-title">AWS Lambda ở mức thiết kế</span></summary>
+<div class="body">
+<h3>Giới hạn ảnh hưởng kiến trúc</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hạng mục</th><th scope="col">Giá trị</th><th scope="col">Hệ quả thiết kế</th></tr></thead><tbody><tr><td>Timeout</td><td>Tối đa 30 phút với on-demand Event Function (tăng từ 15 phút vào 11/2026); Lambda Managed Instances có thể dài hơn cho async/ESM</td><td>Tài liệu viết trước 11/2026 còn ghi 15 phút; tác vụ dài hơn giới hạn → Step Functions, Lambda durable functions, ECS/Fargate.</td></tr>
+<tr><td>Memory</td><td>128 MB – 10.240 MB; CPU tỷ lệ với memory</td><td>Tăng memory thường giảm thời gian chạy, có thể giảm tổng chi phí.</td></tr>
+<tr><td>Payload</td><td>6 MB sync (request/response), 1 MB async, 200 MB với response streaming</td><td>File lớn: đặt S3, truyền con trỏ (claim check).</td></tr>
+<tr><td>/tmp</td><td>512 MB – 10.240 MB</td><td>Không bền vững giữa các execution environment; dữ liệu chia sẻ → EFS/S3.</td></tr>
+<tr><td>Package</td><td>250 MB unzipped (zip + layer), 10 GB container image</td><td>Thư viện ML lớn → container image.</td></tr>
+<tr><td>Concurrency</td><td>Mặc định 1.000 mỗi Region (tăng được); mỗi function scale thêm 1.000 execution environment mỗi 10 giây</td><td>Quota dùng chung toàn account → reserved concurrency để bảo vệ function quan trọng.</td></tr></tbody></table></div>
+<h3>Điều khiển concurrency và cold start</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Tác dụng</th><th scope="col">Chi phí</th></tr></thead><tbody><tr><td>Reserved concurrency</td><td>Đảm bảo tối thiểu và đồng thời giới hạn tối đa cho một function; bảo vệ downstream (database)</td><td>Không phí thêm</td></tr>
+<tr><td>Provisioned concurrency</td><td>Giữ sẵn environment đã init → loại cold start; có thể auto scaling theo lịch/utilization</td><td>Tính phí khi bật</td></tr>
+<tr><td>SnapStart</td><td>Khôi phục từ snapshot đã init (Java, Python, .NET) → giảm cold start</td><td>Thấp hơn provisioned concurrency</td></tr>
+<tr><td>Lambda Managed Instances</td><td>Chạy function trên EC2 do Lambda quản lý, phù hợp tải ổn định, cần instance type cụ thể, tận dụng commitment</td><td>Theo instance</td></tr></tbody></table></div>
+<h3>Lambda trong VPC và database</h3>
+<ul><li>Lambda gắn VPC dùng Hyperplane ENI dùng chung, cold start do ENI không còn là vấn đề lớn; muốn ra Internet cần NAT Gateway (Lambda không có public IP), gọi AWS service nên dùng VPC endpoint.</li>
+<li>Nhiều Lambda mở kết nối tới RDS/Aurora gây cạn connection → <strong>RDS Proxy</strong> (pool kết nối, failover nhanh hơn, IAM auth, Secrets Manager).</li>
+<li>Hoặc dùng Aurora Data API / DynamoDB để tránh quản lý connection.</li></ul>
+<h3>Xử lý lỗi theo kiểu invoke</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu invoke</th><th scope="col">Ví dụ nguồn</th><th scope="col">Retry và xử lý lỗi</th></tr></thead><tbody><tr><td>Synchronous</td><td>API Gateway, ALB, SDK</td><td>Caller tự retry.</td></tr>
+<tr><td>Asynchronous</td><td>S3, SNS, EventBridge</td><td>Lambda retry (mặc định 2 lần), cấu hình max event age; <strong>on-failure destination</strong> (SQS, SNS, EventBridge, Lambda, S3) giàu ngữ cảnh hơn DLQ.</td></tr>
+<tr><td>Event source mapping (poll)</td><td>SQS, Kinesis, DynamoDB Streams, MSK</td><td>SQS: visibility timeout + redrive DLQ của queue; stream: bisect batch, max retry, partial batch response (<code>ReportBatchItemFailures</code>), on-failure destination; SQS có maximum concurrency để không quá tải downstream.</td></tr></tbody></table></div>
+<h3>Lambda durable functions (durable execution)</h3>
+<ul><li>Workflow nhiều bước viết bằng code thông thường (SDK cho JavaScript/TypeScript, Python, Java, .NET...), một durable execution chạy tới <strong>1 năm</strong>.</li>
+<li>Cơ chế <strong>checkpoint/replay</strong>: mỗi <em>step</em> được checkpoint và có retry; sau khi bị gián đoạn hoặc thức dậy từ <em>wait</em>, code chạy lại từ đầu nhưng bỏ qua step đã xong, dùng kết quả đã lưu → code trong step phải deterministic, thao tác có tác dụng phụ đặt trong step.</li>
+<li>Wait (theo thời gian hoặc chờ callback) tạm dừng function, <strong>không tính phí compute</strong> khi chờ → hợp với human-in-the-loop, poll hệ thống ngoài, workflow AI nhiều bước.</li>
+<li>Chọn durable functions khi workflow gắn chặt với logic ứng dụng trong Lambda; chọn <strong>Step Functions</strong> khi cần thiết kế trực quan, tích hợp sẵn hơn 220 service, điều phối nhiều service khác nhau, audit lịch sử từng bước.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Chọn dịch vụ messaging &amp; event">
+<summary><span class="t-title">Chọn dịch vụ messaging &amp; event</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">SQS Standard</th><th scope="col">SQS FIFO</th><th scope="col">SNS</th><th scope="col">EventBridge</th><th scope="col">Kinesis Data Streams</th><th scope="col">Amazon MSK</th><th scope="col">Amazon MQ</th></tr></thead><tbody><tr><td>Mô hình</td><td>Queue, pull</td><td>Queue có thứ tự</td><td>Pub/sub, push</td><td>Event bus, rule routing</td><td>Stream, shard</td><td>Kafka managed</td><td>Broker ActiveMQ/RabbitMQ</td></tr>
+<tr><td>Thứ tự</td><td>Best effort</td><td>Theo message group</td><td>FIFO topic có</td><td>Không đảm bảo</td><td>Theo shard</td><td>Theo partition</td><td>Theo broker</td></tr>
+<tr><td>Nhiều consumer đọc lại</td><td>Không (xóa sau xử lý)</td><td>Không</td><td>Fan-out</td><td>Nhiều target; archive &amp; replay</td><td>Có, retention đến 365 ngày</td><td>Có, retention cấu hình</td><td>Tùy loại</td></tr>
+<tr><td>Throughput</td><td>Gần như không giới hạn</td><td>300 TPS/partition (3.000 msg/s với batch); high throughput mode cao hơn nhiều</td><td>Rất cao</td><td>Theo quota PutEvents</td><td>Theo số shard hoặc on-demand</td><td>Theo broker</td><td>Theo instance</td></tr>
+<tr><td>Dùng khi</td><td>Decouple, buffer, worker pool</td><td>Thứ tự + exactly-once xử lý trong group</td><td>Fan-out, thông báo</td><td>Tích hợp SaaS/AWS event, routing theo nội dung, cross-account</td><td>Streaming real-time, nhiều ứng dụng đọc cùng dữ liệu</td><td>Đang dùng Kafka, cần ecosystem Kafka</td><td>Lift-and-shift ứng dụng dùng JMS, AMQP, MQTT, STOMP</td></tr></tbody></table></div>
+<h3>Thông số SQS cần nhớ</h3>
+<ul><li>Message tối đa 1 MiB (lớn hơn: Extended Client Library lưu payload trên S3).</li>
+<li>Retention 1 phút – 14 ngày (mặc định 4 ngày); visibility timeout tối đa 12 giờ; delay tối đa 15 phút.</li>
+<li>Visibility timeout nên lớn hơn thời gian xử lý (khi dùng với Lambda, AWS khuyến nghị ít nhất gấp vài lần timeout của function) để tránh xử lý trùng.</li>
+<li>Standard queue giao <em>at-least-once</em> → consumer phải idempotent.</li></ul>
+<h3>Mẫu kết hợp</h3>
+<pre class="flow-diagram"><code class="language-text">Fan-out bền vững:
+Producer → SNS topic ──┬── SQS (orders-billing)   → Lambda billing
+                       ├── SQS (orders-shipping)  → ECS worker
+                       └── Firehose → S3 (audit)
+(subscription filter policy để mỗi queue chỉ nhận loại message cần)
+
+Routing theo nội dung, nhiều account:
+Service A → EventBridge custom bus ── rule {source, detail-type, detail.amount &gt; 1000}
+                                    ├── Step Functions (phê duyệt)
+                                    └── event bus ở account Analytics</code></pre>
+<h3>EventBridge nâng cao</h3>
+<ul><li><strong>Archive &amp; replay</strong>: phát lại sự kiện cũ khi sửa lỗi consumer.</li>
+<li><strong>Schema registry</strong>: khám phá schema, sinh code binding.</li>
+<li><strong>EventBridge Pipes</strong>: nối point-to-point từ nguồn (SQS, Kinesis, DynamoDB Streams, MSK...) qua filter/enrich tới target, không cần Lambda keo dán.</li>
+<li><strong>EventBridge Scheduler</strong>: lịch một lần hoặc định kỳ ở quy mô lớn, có time zone, retry và DLQ; thay cron trên EC2.</li>
+<li><strong>Global endpoints</strong>: failover event bus giữa hai Region theo health check.</li>
+<li>Kích thước event tối đa 1 MB (tăng từ 256 KB).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Orchestration với Step Functions">
+<summary><span class="t-title">Orchestration với Step Functions</span></summary>
+<div class="body">
+<h3>Standard vs Express</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Standard</th><th scope="col">Express</th></tr></thead><tbody><tr><td>Thời gian tối đa</td><td>1 năm</td><td>5 phút</td></tr>
+<tr><td>Ngữ nghĩa thực thi</td><td>Exactly-once</td><td>At-least-once (async) / at-most-once (sync)</td></tr>
+<tr><td>Lịch sử</td><td>Lưu trong Step Functions (tối đa 25.000 event mỗi execution, xem được 90 ngày)</td><td>Chỉ qua CloudWatch Logs</td></tr>
+<tr><td>Tính phí</td><td>Theo state transition</td><td>Theo số request + thời gian + memory</td></tr>
+<tr><td>Phù hợp</td><td>Quy trình nghiệp vụ dài, có người phê duyệt, cần audit</td><td>Xử lý event khối lượng lớn, ngắn (IoT ingest, streaming transform)</td></tr></tbody></table></div>
+<p>Payload mỗi state tối đa 256 KiB cho cả hai loại → dữ liệu lớn để trên S3.</p>
+<h3>Mẫu tích hợp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mẫu</th><th scope="col">Cú pháp</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Request-response</td><td>Gọi API rồi đi tiếp</td><td>Không cần chờ kết quả job.</td></tr>
+<tr><td>Run a job</td><td><code>.sync</code></td><td>Chờ ECS task, Glue job, Batch job, CodeBuild hoàn tất.</td></tr>
+<tr><td>Wait for callback</td><td><code>.waitForTaskToken</code></td><td>Chờ người phê duyệt hoặc hệ thống ngoài gọi <code>SendTaskSuccess</code>.</td></tr>
+<tr><td>Distributed Map</td><td>Map state chế độ distributed</td><td>Xử lý song song hàng triệu object S3/dòng CSV với nhiều child execution.</td></tr>
+<tr><td>SDK integration</td><td>Gọi trực tiếp hơn 200 service</td><td>Bỏ Lambda trung gian chỉ để gọi API (giảm chi phí và code).</td></tr></tbody></table></div>
+<h3>Saga cho giao dịch phân tán</h3>
+<pre class="flow-diagram"><code class="language-text">ReserveInventory → ChargePayment → CreateShipment → Done
+       │ lỗi              │ lỗi              │ lỗi
+       ↓                  ↓                  ↓
+   (kết thúc)      ReleaseInventory   RefundPayment → ReleaseInventory
+Mỗi bước có Catch → nhánh bù trừ (compensating transaction); Retry với backoff cho lỗi tạm thời.</code></pre>
+<h3>Orchestration vs choreography</h3>
+<ul><li><strong>Orchestration</strong> (Step Functions): luồng tập trung, dễ quan sát, dễ xử lý lỗi và bù trừ; phù hợp quy trình có thứ tự rõ.</li>
+<li><strong>Choreography</strong> (EventBridge/SNS): service phản ứng với event, ghép nối lỏng, dễ mở rộng consumer mới; khó theo dõi luồng tổng thể.</li>
+<li>Thực tế: choreography giữa bounded context, orchestration bên trong một context.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="API front door: API Gateway, AppSync, Function URL">
+<summary><span class="t-title">API front door: API Gateway, AppSync, Function URL</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">API Gateway REST</th><th scope="col">API Gateway HTTP</th><th scope="col">API Gateway WebSocket</th><th scope="col">AppSync</th><th scope="col">Lambda Function URL / ALB</th></tr></thead><tbody><tr><td>Tính năng</td><td>Đầy đủ: API key, usage plan, caching, request validation, WAF, private API, canary</td><td>Rẻ hơn, độ trễ thấp, JWT authorizer, ít tính năng</td><td>Kết nối hai chiều lâu dài</td><td>GraphQL, real-time subscription, gom nhiều nguồn dữ liệu</td><td>Endpoint HTTPS đơn giản cho một function</td></tr>
+<tr><td>Auth</td><td>IAM, Cognito, Lambda authorizer, mTLS</td><td>IAM, JWT (OIDC), Lambda</td><td>IAM, Lambda</td><td>API key, IAM, Cognito, OIDC, Lambda</td><td>IAM hoặc không auth (Function URL); ALB + OIDC/Cognito</td></tr>
+<tr><td>Timeout tích hợp</td><td>Mặc định 29 giây; Regional/private có thể xin tăng (có thể phải giảm throttle); hoặc response streaming</td><td>Tối đa 30 giây</td><td>Theo message</td><td>Theo resolver</td><td>Theo timeout Lambda</td></tr></tbody></table></div>
+<h3>Thông số và tính năng quan trọng</h3>
+<ul><li>Throttle mặc định cấp account mỗi Region: 10.000 request/giây, burst 5.000; usage plan giới hạn theo client (API key không phải cơ chế xác thực).</li>
+<li>Endpoint type: edge-optimized (qua CloudFront do AWS quản lý), Regional (tự đặt CloudFront phía trước nếu cần kiểm soát), private (chỉ truy cập qua interface VPC endpoint, kiểm soát bằng resource policy).</li>
+<li>VPC Link: REST API → NLB (hoặc ALB) private; HTTP API → ALB/NLB/Cloud Map.</li>
+<li>Caching (REST) giảm tải backend; throttling + WAF bảo vệ khỏi tấn công tầng ứng dụng.</li>
+<li>Lambda concurrency mặc định 1.000 nhỏ hơn throttle API Gateway: cần tăng quota hoặc đệm bằng SQS cho xử lý không cần đồng bộ.</li></ul>
+<h3>Real-time: WebSocket và publish-subscribe</h3>
+<pre class="flow-diagram"><code class="language-text">Client ── WebSocket ──→ API Gateway WebSocket API
+   $connect    → Lambda lưu connectionId (+ userId, topic) vào DynamoDB
+   $disconnect → Lambda xóa connectionId
+   route tùy chỉnh / $default → Lambda xử lý message
+Sự kiện backend (EventBridge / DynamoDB Streams / SNS)
+   → Lambda tra connectionId theo topic → POST @connections/{id} (callback URL) → client</code></pre>
+<ul><li>Quota cần nhớ: kết nối tối đa 2 giờ, idle timeout 10 phút (client gửi heartbeat và tự kết nối lại), message tối đa 128 KB (frame 32 KB), mặc định 500 kết nối mới mỗi giây mỗi account/Region.</li>
+<li>Fan-out tới rất nhiều client: lưu ánh xạ topic → connectionId, gửi song song; tách xử lý bằng SQS khi số kết nối lớn.</li>
+<li>AppSync (GraphQL subscription) phù hợp khi đã dùng GraphQL và muốn subscription gắn với mutation; IoT/MQTT không còn trong phạm vi SAP-C03.</li></ul>
+<h3>Mẫu bất đồng bộ cho request dài</h3>
+<div class="flow"><div class="node">Client POST /jobs → API Gateway</div>
+<div class="arrow">↓ tích hợp trực tiếp SQS hoặc Step Functions StartExecution</div>
+<div class="node">Trả 202 + jobId ngay</div>
+<div class="arrow">↓ worker xử lý, ghi trạng thái DynamoDB</div>
+<div class="node">Client poll GET /jobs/{id} hoặc nhận thông báo qua WebSocket/AppSync subscription</div></div>
+</div>
+</details>
+<details class="topic" data-track="Mẫu thiết kế event-driven bền vững">
+<summary><span class="t-title">Mẫu thiết kế event-driven bền vững</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Mẫu</th><th scope="col">Vấn đề giải quyết</th><th scope="col">Triển khai trên AWS</th></tr></thead><tbody><tr><td>Idempotent consumer</td><td>At-least-once gây xử lý trùng</td><td>Ghi idempotency key vào DynamoDB với conditional write; Powertools for AWS Lambda có tiện ích idempotency; SQS FIFO deduplication 5 phút.</td></tr>
+<tr><td>Claim check</td><td>Payload vượt giới hạn message</td><td>Lưu payload ở S3, message chỉ chứa key.</td></tr>
+<tr><td>Transactional outbox</td><td>Ghi DB và phát event phải nhất quán</td><td>Ghi item vào DynamoDB → DynamoDB Streams → EventBridge Pipes → bus.</td></tr>
+<tr><td>Queue-based load leveling</td><td>Đỉnh tải làm quá tải backend</td><td>SQS đệm, Lambda ESM maximum concurrency hoặc worker scale theo độ dài queue.</td></tr>
+<tr><td>Competing consumers / priority</td><td>Nhiều worker, ưu tiên loại việc</td><td>Nhiều queue theo độ ưu tiên; Auto Scaling theo <code>ApproximateNumberOfMessagesVisible</code> chia cho số instance (backlog per instance).</td></tr>
+<tr><td>Poison message</td><td>Message lỗi chặn xử lý</td><td>Redrive policy sang DLQ sau maxReceiveCount; DLQ redrive về source queue sau khi sửa.</td></tr>
+<tr><td>Event sourcing / CQRS</td><td>Tách ghi và đọc, cần lịch sử</td><td>Kinesis/DynamoDB Streams làm log sự kiện; materialized view ở DynamoDB/OpenSearch.</td></tr></tbody></table></div>
+<h3>Quan sát hệ thống event-driven</h3>
+<ul><li>X-Ray / CloudWatch Application Signals để trace qua API Gateway, Lambda, SQS, Step Functions.</li>
+<li>Cảnh báo theo độ tuổi message cũ nhất (<code>ApproximateAgeOfOldestMessage</code>), độ dài DLQ, iterator age của stream.</li>
+<li>Correlation ID truyền trong attribute message.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Một sự kiện đơn hàng cần đến 4 hệ thống, mỗi hệ thống tự xử lý theo tốc độ riêng</td><td>SNS fan-out → 4 SQS queue</td><td>Mỗi consumer có buffer riêng. Bẫy: một SQS queue cho nhiều consumer (message chỉ một consumer nhận).</td></tr>
+<tr><td>Xử lý giao dịch theo đúng thứ tự từng tài khoản, không trùng</td><td>SQS FIFO, MessageGroupId = accountId</td><td>Thứ tự theo group, song song giữa group. Bẫy: một group duy nhất làm mất song song.</td></tr>
+<tr><td>Nhiều ứng dụng cần đọc lại cùng luồng click real-time, replay 7 ngày</td><td>Kinesis Data Streams (hoặc MSK nếu đã dùng Kafka)</td><td>Nhiều consumer độc lập, retention. Bẫy: SQS xóa message sau khi xử lý.</td></tr>
+<tr><td>Ứng dụng on-prem dùng JMS/ActiveMQ, muốn chuyển nhanh không sửa code</td><td>Amazon MQ</td><td>Giữ giao thức chuẩn. Bẫy: SQS cần sửa code.</td></tr>
+<tr><td>Quy trình phê duyệt khoản vay kéo dài vài ngày, có người duyệt</td><td>Step Functions Standard + <code>.waitForTaskToken</code></td><td>Chờ tối đa 1 năm, exactly-once, audit. Bẫy: Express (tối đa 5 phút).</td></tr>
+<tr><td>Hàng nghìn event IoT mỗi giây cần transform ngắn</td><td>Step Functions Express (hoặc Lambda trực tiếp)</td><td>Chi phí theo request phù hợp khối lượng lớn. Bẫy: Standard tính phí theo state transition, rất đắt.</td></tr>
+<tr><td>Lambda làm cạn connection của Aurora khi tải tăng</td><td>RDS Proxy (và/hoặc reserved concurrency)</td><td>Pool kết nối. Bẫy: tăng instance class database.</td></tr>
+<tr><td>API trả kết quả sau 2 phút xử lý, client hay bị 504</td><td>Mẫu async: API Gateway → SQS/Step Functions, trả 202, client poll hoặc WebSocket; hoặc response streaming nếu phù hợp</td><td>Timeout tích hợp mặc định 29 giây. Bẫy: chỉ tăng timeout Lambda.</td></tr>
+<tr><td>Lambda xử lý batch Kinesis, một bản ghi lỗi làm cả batch retry mãi</td><td>Partial batch response + bisect on error + on-failure destination</td><td>Cô lập bản ghi lỗi. Bẫy: tăng retry vô hạn làm iterator age tăng.</td></tr>
+<tr><td>Cron chạy trên EC2 cho 10.000 lịch nhắc khách hàng</td><td>EventBridge Scheduler</td><td>Serverless, quy mô lớn, time zone, retry. Bẫy: EventBridge rule cron không phù hợp hàng nghìn lịch riêng lẻ.</td></tr>
+<tr><td>Đồng bộ thay đổi DynamoDB sang service khác, lọc và enrich, không viết Lambda</td><td>DynamoDB Streams → EventBridge Pipes (filter, enrichment) → target</td><td>Ít code. Bẫy: Lambda glue tự viết.</td></tr>
+<tr><td>Team muốn viết quy trình đặt hàng nhiều bước bằng code trong Lambda, có bước chờ xác nhận vài ngày, không trả tiền lúc chờ</td><td>Lambda durable functions (step + wait/callback)</td><td>Checkpoint/replay, chạy tới 1 năm, không tính compute khi chờ. Bẫy: Lambda thường gọi đệ quy hoặc sleep trong function.</td></tr>
+<tr><td>Dashboard giao dịch cần đẩy cập nhật giá tới hàng chục nghìn trình duyệt theo thời gian thực</td><td>API Gateway WebSocket API + DynamoDB lưu connectionId + Lambda gửi qua <code>@connections</code></td><td>Kết nối hai chiều, server chủ động đẩy. Bẫy: client poll REST API mỗi giây (tốn kém, trễ).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-serverless-event" class="exam-tips"><h3 id="exam-tips-serverless-event">Tóm tắt</h3><div class="body">
+<ul><li>Lambda: 10 GB memory, payload 6 MB sync / 1 MB async, concurrency 1.000 mặc định; timeout tối đa 30 phút (trước 11/2026 là 15 phút); durable functions cho workflow bằng code tới 1 năm. Reserved vs provisioned concurrency, SnapStart, RDS Proxy.</li>
+<li>Async: destinations &gt; DLQ; ESM: partial batch response, bisect, max concurrency cho SQS.</li>
+<li>SQS (buffer, 1 MiB, 14 ngày), FIFO (thứ tự theo group), SNS (fan-out), EventBridge (routing theo nội dung, cross-account, archive/replay, Pipes, Scheduler), Kinesis/MSK (stream, replay), Amazon MQ (giao thức chuẩn).</li>
+<li>Step Functions Standard (1 năm, exactly-once, callback) vs Express (5 phút, khối lượng lớn); Distributed Map; Saga.</li>
+<li>API Gateway: REST đầy đủ tính năng, HTTP rẻ; timeout 29 giây mặc định → mẫu async; AppSync cho GraphQL/real-time.</li>
+<li>Idempotency, claim check, outbox, load leveling, DLQ là các mẫu hay được hỏi.</li>
+<li>Real-time: API Gateway WebSocket ($connect/$disconnect, connectionId trong DynamoDB, <code>@connections</code>; 2 giờ/kết nối, idle 10 phút, message 128 KB) hoặc AppSync subscription.</li></ul>
+</div></aside>

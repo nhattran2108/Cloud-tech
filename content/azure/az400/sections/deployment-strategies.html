@@ -1,0 +1,131 @@
+<details class="topic">
+<summary><span class="t-title">Các chiến lược triển khai</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách hoạt động</th><th scope="col">Rollback</th><th scope="col">Hiện thực trên Azure</th></tr></thead><tbody><tr><td>Blue-green</td><td>Hai môi trường giống hệt; deploy vào bản rảnh (green), kiểm tra, chuyển 100% traffic</td><td>Chuyển traffic về blue (nhanh)</td><td>App Service slot swap, Front Door/Traffic Manager, Container Apps revision label, AKS đổi selector Service</td></tr>
+<tr><td>Canary</td><td>Đưa bản mới cho một % nhỏ traffic, theo dõi metric rồi tăng dần</td><td>Đưa % về 0</td><td>App Service traffic routing %, Container Apps traffic split, AKS <code>KubernetesManifest</code> canary / service mesh</td></tr>
+<tr><td>Ring (progressive exposure)</td><td>Triển khai theo nhóm người dùng: ring 0 nội bộ → ring 1 early adopters → ring 2 toàn bộ</td><td>Dừng ở ring hiện tại</td><td>Mỗi ring một stage + check; hoặc feature flag targeting theo nhóm</td></tr>
+<tr><td>Rolling</td><td>Thay dần từng nhóm instance sau load balancer</td><td>Rolling lại bản cũ (chậm)</td><td>AKS rolling update, VMSS rolling upgrade, deployment job <code>rolling</code> cho VM</td></tr>
+<tr><td>Feature flag / dark launch</td><td>Code mới đã deploy nhưng tắt; bật cho người dùng chọn lọc</td><td>Tắt flag (không cần deploy)</td><td>Azure App Configuration Feature Manager</td></tr>
+<tr><td>A/B testing</td><td>Hai biến thể cho hai nhóm để so sánh <em>kết quả kinh doanh</em></td><td>Chọn biến thể thắng</td><td>Variant feature flag + App Insights đo chỉ số</td></tr></tbody></table></div>
+<ul><li>Canary/ring = kiểm soát <strong>rủi ro kỹ thuật</strong>; A/B = <strong>thử nghiệm sản phẩm</strong> (đề hay đánh tráo hai khái niệm).</li>
+<li>Deploy ≠ release: feature flag tách việc đưa code lên prod khỏi việc bật tính năng.</li>
+<li>Progressive exposure kết hợp ring + canary + feature flag, mỗi bước có gate tự động (alert, health).</li></ul>
+<p><strong>So với AWS/GCP</strong>: slot swap ≈ Elastic Beanstalk swap URL; canary ≈ CodeDeploy canary / Cloud Run traffic split; App Configuration feature flag ≈ AWS AppConfig feature flags / Firebase Remote Config.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Giảm downtime: load balancing, rolling, slot swap</span></summary>
+<div class="body">
+<h3>App Service deployment slots</h3>
+<div class="flow"><div class="node">Deploy vào slot staging</div><div class="arrow">↓</div><div class="node">Áp setting của production lên staging + warm-up (gọi health/applicationInitialization)</div><div class="arrow">↓</div><div class="node">Đổi routing staging ↔ production (không cold start)</div><div class="arrow">↓</div><div class="node">Lỗi? Swap lại → bản cũ quay về ngay</div></div>
+<ul><li>Cần tier <strong>Standard trở lên</strong> (Standard, Premium, Isolated); số slot tùy tier.</li>
+<li><strong>Slot setting (sticky)</strong>: connection string/app setting gắn với slot, không đi theo khi swap (ví dụ DB staging).</li>
+<li><strong>Swap with preview</strong> (multi-phase): áp setting của đích rồi dừng để kiểm tra trước khi hoàn tất; <strong>auto swap</strong> sau mỗi deploy vào slot.</li>
+<li>Traffic routing % tới slot để canary ("testing in production").</li></ul>
+<pre><code class="language-yaml">- task: AzureWebApp@1
+  inputs:
+    azureSubscription: sc-prod-wif
+    appName: web-contoso
+    deployToSlotOrASE: true
+    resourceGroupName: rg-prod
+    slotName: staging
+    package: $(Pipeline.Workspace)/web/*.zip
+- script: curl --fail https://web-contoso-staging.azurewebsites.net/health   # smoke test
+- task: AzureAppServiceManage@0
+  inputs:
+    azureSubscription: sc-prod-wif
+    action: Swap Slots
+    webAppName: web-contoso
+    resourceGroupName: rg-prod
+    sourceSlot: staging</code></pre>
+<h3>Load balancing &amp; rolling</h3>
+<ul><li>Health probe của Load Balancer/Application Gateway/Front Door loại instance đang cập nhật; connection draining để không cắt request đang chạy.</li>
+<li>AKS: <code>maxSurge</code>/<code>maxUnavailable</code>, <strong>readiness probe</strong> (chưa sẵn sàng thì không nhận traffic), PodDisruptionBudget.</li>
+<li>Multi-region: deploy lần lượt từng region, Front Door chuyển traffic khỏi region đang deploy.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Feature flag với Azure App Configuration</span></summary>
+<div class="body">
+<ul><li>Feature flag lưu trong App Configuration (key prefix <code>.appconfig.featureflag/</code>); bật/tắt không cần redeploy; ứng dụng refresh theo chu kỳ hoặc qua sentinel key / Event Grid.</li>
+<li>Feature filter có sẵn: <strong>Percentage</strong> (Microsoft.Percentage), <strong>TimeWindow</strong> (bật theo lịch), <strong>Targeting</strong> (user/group + % rollout, loại trừ) — nền cho ring/canary theo người dùng.</li>
+<li><strong>Variant feature flag</strong>: nhiều biến thể (giá trị khác nhau) phân bổ theo % → A/B testing, kết hợp telemetry App Insights.</li>
+<li>Thư viện .NET: <code>Microsoft.FeatureManagement</code> (MIT); có thư viện cho JavaScript, Python, Java (Spring).</li></ul>
+<pre><code class="language-text">// Program.cs (ASP.NET Core)
+builder.Configuration.AddAzureAppConfiguration(o =&gt;
+    o.Connect(new Uri(endpoint), new DefaultAzureCredential())   // managed identity, không connection string
+     .UseFeatureFlags(ff =&gt; ff.SetRefreshInterval(TimeSpan.FromSeconds(30))));
+builder.Services.AddAzureAppConfiguration();
+builder.Services.AddFeatureManagement();
+
+// Controller
+if (await featureManager.IsEnabledAsync("NewCheckout")) { ... }
+[FeatureGate("Beta")] public IActionResult BetaPage() =&gt; View();</code></pre>
+<ul><li>Quản lý vòng đời flag: đặt tên, owner, ngày gỡ; flag tồn tại lâu = nợ kỹ thuật.</li>
+<li>Kill switch: flag bật/tắt nhanh tính năng rủi ro khi sự cố — thường nhanh hơn rollback.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Thứ tự dependency, hotfix &amp; resiliency</span></summary>
+<div class="body">
+<h3>Đảm bảo thứ tự deploy</h3>
+<pre class="flow-diagram"><code class="language-text">Stage infra (Bicep/Terraform) ──► Stage database (migration tương thích ngược)
+        ──► Stage backend API ──► Stage frontend ──► Smoke test / gate
+(dependsOn giữa stage; service phụ thuộc deploy trước service gọi nó)</code></pre>
+<ul><li>Dùng <code>dependsOn</code> (Azure) / <code>needs</code> (GitHub); pipeline nhiều repo dùng pipeline resource trigger.</li>
+<li>Schema <strong>expand/contract</strong>: thêm cột/bảng trước (tương thích cả bản cũ và mới), deploy app, sau đó mới xóa phần cũ → cho phép rollback app.</li>
+<li>Contract/API versioning để microservice deploy độc lập.</li></ul>
+<h3>Hotfix path</h3>
+<ul><li>Bước đầu: tắt feature flag hoặc rollback (swap slot) để giảm tác động.</li>
+<li>Branch hotfix từ commit/tag đang chạy trên prod (hoặc từ main với trunk-based), PR với reviewer khẩn, pipeline "fast lane" vẫn giữ test thiết yếu và security scan.</li>
+<li>Approval khẩn có người trực; sau hotfix: cherry-pick về main, postmortem.</li>
+<li>Roll forward (sửa và deploy bản mới) khi rollback không an toàn (schema đã đổi).</li></ul>
+<h3>Resiliency khi deploy</h3>
+<ul><li>Giữ artifact bản trước để redeploy; deploy idempotent; health check sau deploy và tự rollback khi fail (<code>on.failure</code> của deployment job).</li>
+<li>Gate theo Azure Monitor alert sau mỗi ring; deploy theo region tuần tự (safe deployment practice).</li>
+<li>Retry cho bước gọi mạng (<code>retryCountOnTaskFailure</code> trong Azure Pipelines); timeout hợp lý.</li>
+<li>Backup/point-in-time restore cho DB trước migration lớn.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Deploy container, binary, script &amp; database</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Azure Pipelines</th><th scope="col">GitHub Actions</th></tr></thead><tbody><tr><td>Build/push image</td><td><code>Docker@2</code> (buildAndPush) với service connection ACR; hoặc <code>az acr build</code></td><td><code>docker/build-push-action</code>, <code>az acr build</code> sau <code>azure/login</code></td></tr>
+<tr><td>AKS</td><td><code>KubernetesManifest@1</code> (deploy, canary, promote, reject), <code>HelmDeploy@1</code></td><td><code>azure/aks-set-context</code> + <code>azure/k8s-deploy</code></td></tr>
+<tr><td>Container Apps</td><td><code>AzureContainerApps@1</code></td><td><code>azure/container-apps-deploy-action</code></td></tr>
+<tr><td>Binary/zip (App Service, Functions)</td><td><code>AzureWebApp@1</code>, <code>AzureFunctionApp@2</code></td><td><code>azure/webapps-deploy</code>, <code>Azure/functions-action</code></td></tr>
+<tr><td>Script</td><td><code>AzureCLI@2</code>, <code>AzurePowerShell@5</code></td><td><code>azure/cli</code>, <code>run: az ...</code></td></tr>
+<tr><td>Azure SQL</td><td><code>SqlAzureDacpacDeployment@1</code> (DACPAC/SQL script)</td><td><code>azure/sql-action</code></td></tr></tbody></table></div>
+<pre><code class="language-yaml">- task: SqlAzureDacpacDeployment@1
+  inputs:
+    azureSubscription: sc-prod-wif
+    AuthenticationType: servicePrincipal
+    ServerName: sql-contoso.database.windows.net
+    DatabaseName: shop
+    deployType: DacpacTask
+    DacpacFile: $(Pipeline.Workspace)/db/Shop.dacpac
+    AdditionalArguments: /p:BlockOnPossibleDataLoss=true</code></pre>
+<ul><li>Database: DACPAC (state-based, SqlPackage so sánh và sinh script), EF Core migration (script <code>--idempotent</code> hoặc migration bundle), Flyway/Liquibase (migration-based).</li>
+<li>Chạy migration <strong>trước</strong> app (expand), chặn mất dữ liệu (<code>BlockOnPossibleDataLoss</code>), xác thực bằng Entra ID thay vì SQL password.</li>
+<li>Image: deploy theo digest, quét lỗ hổng trước khi push lên registry prod.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>App Service cần deploy không downtime và rollback tức thì</td><td>Deploy vào slot staging, warm-up, swap; rollback = swap lại</td><td>Deploy thẳng production gây cold start; redeploy bản cũ chậm</td></tr>
+<tr><td>Connection string DB staging không được đi theo khi swap</td><td>Đánh dấu là deployment slot setting</td><td>Setting thường sẽ swap cùng code</td></tr>
+<tr><td>Bật tính năng mới cho 10% người dùng, tắt ngay nếu lỗi mà không redeploy</td><td>App Configuration feature flag với Targeting/Percentage filter</td><td>Canary hạ tầng cần thao tác deploy để rút lại</td></tr>
+<tr><td>So sánh hai giao diện thanh toán theo tỉ lệ chuyển đổi</td><td>A/B testing bằng variant feature flag + App Insights</td><td>Canary đo sức khỏe kỹ thuật, không đo hành vi</td></tr>
+<tr><td>Ra mắt cho nhân viên trước, rồi khách hàng thân thiết, rồi tất cả</td><td>Ring deployment (progressive exposure)</td><td>Blue-green chuyển 100% một lần</td></tr>
+<tr><td>App mới cần cột DB mới nhưng phải rollback được</td><td>Expand/contract: thêm cột trước, deploy app, xóa cột cũ sau</td><td>Đổi tên cột trong cùng release phá bản cũ khi rollback</td></tr>
+<tr><td>Lỗi nghiêm trọng trên prod do tính năng mới</td><td>Tắt feature flag (kill switch), sau đó hotfix qua fast lane</td><td>Bỏ qua mọi test để deploy nhanh tăng rủi ro</td></tr>
+<tr><td>Deploy DB schema Azure SQL từ dự án SSDT</td><td><code>SqlAzureDacpacDeployment@1</code> với DACPAC</td><td>Chạy script tay không có kiểm soát drift</td></tr>
+<tr><td>AKS canary 10% rồi promote/reject</td><td>Deployment job canary + <code>KubernetesManifest@1</code> (deploy/promote/reject)</td><td>Rolling update không giữ song song hai bản để so sánh</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Blue-green (chuyển 100%), canary (% traffic), ring (nhóm người dùng), rolling (từng instance), feature flag (tắt/bật không deploy), A/B (đo kinh doanh).</li>
+<li>Slot swap: Standard+, warm-up, sticky setting, swap with preview, auto swap, traffic %.</li>
+<li>App Configuration Feature Manager: Percentage, TimeWindow, Targeting, variant flag.</li>
+<li>Thứ tự: infra → DB (expand/contract) → backend → frontend; hotfix: kill switch, fast lane, cherry-pick.</li>
+<li>Task chính: Docker@2, KubernetesManifest@1, AzureWebApp@1, AzureCLI@2, SqlAzureDacpacDeployment@1.</li></ul></aside>

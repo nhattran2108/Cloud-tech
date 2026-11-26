@@ -1,0 +1,131 @@
+<details class="topic" data-track="AWS CloudTrail chuyên sâu">
+<summary><span class="t-title">AWS CloudTrail chuyên sâu</span></summary>
+<div class="body">
+<h3>Loại sự kiện</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Mặc định</th><th scope="col">Ví dụ / ghi chú</th></tr></thead><tbody>
+<tr><td>Management events</td><td>Ghi trong Event history 90 ngày (không cần trail)</td><td>CreateUser, PutBucketPolicy, RunInstances. Có thể tách read/write.</td></tr>
+<tr><td>Data events</td><td>Tắt, có phí, bật qua advanced event selectors</td><td>s3:GetObject, lambda:Invoke, dynamodb:GetItem. Lọc theo resource ARN, eventName.</td></tr>
+<tr><td>Network activity events</td><td>Tắt, bật theo eventSource</td><td>API gọi qua VPC endpoint; lọc errorCode <code>VpceAccessDenied</code> để thấy request bị endpoint policy chặn.</td></tr>
+<tr><td>Insights events</td><td>Tắt, có phí</td><td>Phát hiện bất thường về tần suất API hoặc tỉ lệ lỗi so với baseline.</td></tr></tbody></table></div>
+<h3>Organization trail</h3>
+<pre class="flow-diagram"><code class="language-text">Management account (hoặc delegated admin của CloudTrail)
+└── Organization trail, multi-Region
+    ├── S3 bucket ở Log Archive account (bucket policy cho cloudtrail.amazonaws.com,
+    │     điều kiện aws:SourceArn = ARN trail)
+    ├── SSE-KMS bằng customer managed key (key policy cho CloudTrail, điều kiện
+    │     kms:EncryptionContext:aws:cloudtrail:arn)
+    ├── Log file integrity validation (digest file mỗi giờ, SHA-256 + chữ ký)
+    └── (tùy chọn) CloudWatch Logs log group → metric filter → alarm</code></pre>
+<ul><li>Member account thấy trail nhưng không sửa/xóa được.</li>
+<li>Bảo vệ bằng chứng: S3 Object Lock / versioning + MFA delete trên bucket log, SCP deny <code>cloudtrail:StopLogging</code>, <code>cloudtrail:DeleteTrail</code>, <code>cloudtrail:UpdateTrail</code>.</li>
+<li>Kiểm tra toàn vẹn bằng <code>aws cloudtrail validate-logs</code>; phát hiện file bị sửa/xóa.</li>
+<li>Log đến S3 trung bình trong khoảng 5 phút sau API call; không phải realtime. Cần phản ứng nhanh hơn → EventBridge rule với detail-type "AWS API Call via CloudTrail" (yêu cầu có trail đang ghi; event chỉ đến default event bus; read-only events chỉ match khi rule ở trạng thái ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS).</li></ul>
+<h3>CloudTrail Lake</h3>
+<p><strong>[Không nhận khách hàng mới từ 31/05/2026]</strong> Event data store có retention dài, truy vấn SQL, có thể ingest event ngoài AWS. Khách hàng hiện tại vẫn dùng được; AWS đề xuất CloudWatch cho nhu cầu tương tự. Trail thường, Insights không bị ảnh hưởng. Đề thi SCS-C03 vẫn liệt kê CloudTrail Lake là in-scope, nên cần nhận diện use case: "truy vấn SQL trực tiếp trên CloudTrail mà không dựng Athena".</p>
+<h3>Troubleshooting CloudTrail</h3>
+<ul><li>Không có log trong bucket: bucket policy thiếu quyền <code>s3:PutObject</code> cho cloudtrail.amazonaws.com, sai prefix, hoặc KMS key policy thiếu.</li>
+<li>Không thấy GetObject: chưa bật S3 data events (management events không bao gồm).</li>
+<li>Thiếu sự kiện Region khác: trail single-Region. Global service events (IAM, STS global endpoint) ghi ở us-east-1.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="AWS Config recorder và lịch sử cấu hình">
+<summary><span class="t-title">AWS Config recorder và lịch sử cấu hình</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<ul><li><strong>Configuration recorder</strong>: ghi configuration item (CI) khi tài nguyên thay đổi. Chế độ continuous hoặc daily (periodic). Có thể chọn resource type hoặc loại trừ.</li>
+<li><strong>Delivery channel</strong>: S3 bucket (snapshot, history) + SNS (tùy chọn).</li>
+<li><strong>Resource timeline</strong>: xem cấu hình tại thời điểm bất kỳ, liên kết với CloudTrail event gây thay đổi — trả lời "ai đổi SG lúc nào".</li>
+<li><strong>Aggregator</strong>: gom dữ liệu config và compliance nhiều account/Region về một account (dùng Organizations để khỏi authorize từng account). Aggregator chỉ để xem, không triển khai rule.</li>
+<li><strong>Advanced query</strong>: SQL trên trạng thái cấu hình hiện tại (ví dụ liệt kê mọi EBS volume không mã hóa trong toàn org qua aggregator).</li></ul>
+<p>Rule, conformance pack, remediation: xem section compliance.</p>
+<h3>CloudTrail vs Config</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Dịch vụ</th></tr></thead><tbody>
+<tr><td>Ai gọi API gì, lúc nào, từ IP nào?</td><td>CloudTrail</td></tr>
+<tr><td>Tài nguyên trông như thế nào tại thời điểm X? Có đúng chuẩn không?</td><td>AWS Config</td></tr>
+<tr><td>Thay đổi cấu hình nào vừa xảy ra và có vi phạm?</td><td>Config rule (change-triggered) + CloudTrail để biết người thực hiện</td></tr></tbody></table></div>
+<h3>SSM Inventory và State Manager</h3>
+<p>SSM Inventory thu thập phần mềm/patch/cấu hình OS của managed node; có thể đẩy sang S3 (Resource Data Sync) để truy vấn bằng Athena. State Manager association đảm bảo agent (CloudWatch agent, SSM agent) và cấu hình được duy trì đúng trạng thái theo lịch.</p>
+</div>
+</details>
+<details class="topic" data-track="Nguồn log mạng và ứng dụng">
+<summary><span class="t-title">Nguồn log mạng và ứng dụng</span></summary>
+<div class="body">
+<h3>Chọn nguồn log theo mối đe dọa</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Thấy gì</th><th scope="col">Không thấy / lưu ý</th></tr></thead><tbody>
+<tr><td>VPC Flow Logs (VPC/subnet/ENI)</td><td>Metadata 5-tuple, ACCEPT/REJECT, bytes. Custom format: pkt-srcaddr, tcp-flags, flow-direction, traffic-path</td><td>Không có payload. Không ghi traffic tới Amazon DNS resolver, IMDS 169.254.169.254, Amazon Time Sync, DHCP, IP reserved của VPC router. Đích: CloudWatch Logs, S3, Firehose.</td></tr>
+<tr><td>Transit Gateway flow logs</td><td>Luồng đi qua TGW giữa các VPC/VPN/DX</td><td>Dùng cho kiến trúc hub-and-spoke, east-west.</td></tr>
+<tr><td>Route 53 Resolver query logs</td><td>Tên miền instance trong VPC truy vấn</td><td>Phát hiện DNS exfiltration/C&amp;C; chia sẻ cấu hình qua RAM.</td></tr>
+<tr><td>Network Firewall logs</td><td>Alert, flow, TLS logs</td><td>Gửi S3/CloudWatch Logs/Firehose.</td></tr>
+<tr><td>AWS WAF logs</td><td>Từng request, rule match, label, JA3/JA4</td><td>Tên đích phải bắt đầu bằng <code>aws-waf-logs-</code>. Có thể lọc/redact field.</td></tr>
+<tr><td>ELB access logs</td><td>Client IP, latency, TLS cipher, user agent</td><td>Tắt mặc định; bucket policy cho phép ELB ghi.</td></tr>
+<tr><td>CloudFront standard / real-time logs</td><td>Request ở edge</td><td>Real-time logs qua Kinesis Data Streams.</td></tr>
+<tr><td>API Gateway execution / access logs</td><td>Lỗi tích hợp, authorizer; access log format tùy biến</td><td>REST API cần đặt CloudWatch Logs role ARN ở account settings của API Gateway (mỗi Region).</td></tr>
+<tr><td>Lambda logs</td><td>stdout/stderr vào CloudWatch Logs</td><td>Execution role cần logs:CreateLogGroup, CreateLogStream, PutLogEvents.</td></tr>
+<tr><td>S3 server access logs</td><td>Request ở mức bucket, best effort</td><td>Muốn đầy đủ, gắn identity → CloudTrail data events.</td></tr>
+<tr><td>EKS control plane logs</td><td>api, audit, authenticator, controllerManager, scheduler</td><td>Tắt mặc định, bật từng loại, gửi CloudWatch Logs.</td></tr></tbody></table></div>
+<h3>CloudWatch agent</h3>
+<ul><li>Thu thập log file và metric OS (memory, disk) từ EC2/on-prem. Cấu hình JSON có thể lưu ở SSM Parameter Store và triển khai bằng SSM Run Command/State Manager.</li>
+<li>Quyền: instance profile có <code>CloudWatchAgentServerPolicy</code> (on-prem dùng credential riêng hoặc Roles Anywhere).</li>
+<li>Subnet private không NAT: cần interface VPC endpoint cho CloudWatch Logs (logs) và monitoring.</li></ul>
+<h3>Troubleshooting thiếu log (Skill 1.3)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Kiểm tra</th></tr></thead><tbody>
+<tr><td>CloudWatch agent chạy nhưng không có log</td><td>IAM role, đường dẫn file trong config, endpoint mạng, agent đã nạp config mới chưa (fetch-config)</td></tr>
+<tr><td>Lambda không có log group</td><td>Execution role thiếu quyền logs:*; log group mã hóa KMS mà key policy không cho logs.&lt;region&gt;.amazonaws.com</td></tr>
+<tr><td>API Gateway không có execution log</td><td>Chưa đặt CloudWatch role ARN ở account settings, chưa bật logging ở stage</td></tr>
+<tr><td>Flow logs đến S3 không xuất hiện</td><td>Bucket policy cho delivery.logs.amazonaws.com, aws:SourceAccount/aws:SourceArn</td></tr>
+<tr><td>Log group bị mã hóa, ứng dụng ghi lỗi</td><td>KMS key policy cần principal dịch vụ CloudWatch Logs với điều kiện kms:EncryptionContext:aws:logs:arn</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tập trung log, Security Lake và phân tích">
+<summary><span class="t-title">Tập trung log, Security Lake và phân tích</span></summary>
+<div class="body">
+<h3>Log Archive account</h3>
+<pre class="flow-diagram"><code class="language-text">Workload accounts
+├── CloudTrail (org trail) ─────────────┐
+├── Config delivery channel ────────────┤
+├── VPC Flow Logs / WAF / ELB → S3 ─────┼──→ Log Archive account (S3, Object Lock, CMK,
+└── CloudWatch Logs                      │     quyền đọc tối thiểu, chỉ SOC truy cập)
+     └── subscription filter → (cross-account destination) → Firehose → S3 / OpenSearch</code></pre>
+<ul><li>CloudWatch Logs subscription filter: stream gần realtime tới Lambda, Kinesis Data Streams, Firehose, OpenSearch; cross-account qua <em>destination</em> có resource policy.</li>
+<li>CloudWatch cross-account observability: monitoring account xem metric/log/trace của source account mà không copy dữ liệu.</li>
+<li>Retention: đặt retention cho log group (mặc định không hết hạn); lifecycle S3 sang Glacier cho log lâu năm.</li></ul>
+<h3>Amazon Security Lake</h3>
+<p>Data lake bảo mật trong S3 của bạn, chuẩn hóa sang <strong>OCSF</strong>, lưu dạng Apache Parquet, quản lý bằng Lake Formation và Glue Data Catalog.</p>
+<ul><li>Nguồn AWS native: CloudTrail management và data events (S3, Lambda), VPC Flow Logs, Route 53 Resolver query logs, Security Hub findings, EKS audit logs, AWS WAF logs.</li>
+<li>Custom source: ứng dụng/partner ghi dữ liệu OCSF vào S3 của Security Lake.</li>
+<li>Rollup Region: gom dữ liệu từ nhiều Region về một Region; delegated admin trong Organizations.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu subscriber</th><th scope="col">Cơ chế</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Data access</td><td>Nhận thông báo object mới (SQS/HTTPS endpoint), đọc trực tiếp S3</td><td>SIEM bên thứ ba cần ingest toàn bộ dữ liệu</td></tr>
+<tr><td>Query access</td><td>Lake Formation chia sẻ bảng, truy vấn bằng Athena (hoặc engine tương thích)</td><td>Analyst truy vấn tại chỗ, không copy dữ liệu</td></tr></tbody></table></div>
+<h3>Công cụ phân tích</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Phù hợp</th></tr></thead><tbody>
+<tr><td>CloudWatch Logs Insights</td><td>Truy vấn nhanh log group gần đây, ad-hoc, nhiều log group</td></tr>
+<tr><td>Amazon Athena</td><td>SQL trên S3 (CloudTrail, Flow Logs, ALB logs, Security Lake); dùng partition projection để giảm chi phí</td></tr>
+<tr><td>Amazon OpenSearch Service</td><td>Tìm kiếm full-text, dashboard, correlation gần realtime; Security Analytics</td></tr>
+<tr><td>Lambda</td><td>Parse/chuẩn hóa/enrich log trong pipeline (ví dụ Firehose transformation)</td></tr>
+<tr><td>Amazon Managed Grafana</td><td>Dashboard đa nguồn (CloudWatch, OpenSearch, Athena), xác thực qua IAM Identity Center</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Ghi mọi API call của mọi account, account mới tự động có, member không tắt được</td><td>Organization trail multi-Region → S3 ở Log Archive account</td><td>Bẫy: tạo trail riêng ở từng account bằng StackSets (member vẫn tắt được).</td></tr>
+<tr><td>Chứng minh log CloudTrail không bị sửa sau khi giao</td><td>Bật log file integrity validation, kiểm bằng validate-logs; kết hợp Object Lock</td><td>SSE-KMS chỉ bảo mật, không chứng minh toàn vẹn.</td></tr>
+<tr><td>Cần biết ai đã tải object nhạy cảm từ bucket</td><td>Bật CloudTrail data events cho bucket đó</td><td>Management events không có GetObject; S3 server access logs best effort.</td></tr>
+<tr><td>Nghi ngờ instance exfiltrate dữ liệu qua DNS tunneling</td><td>Route 53 Resolver query logs (và GuardDuty DNS findings)</td><td>VPC Flow Logs không ghi traffic tới Amazon DNS resolver.</td></tr>
+<tr><td>Thấy request qua VPC endpoint bị từ chối do endpoint policy</td><td>CloudTrail network activity events, lọc errorCode VpceAccessDenied</td><td>Flow Logs không thấy quyết định của endpoint policy.</td></tr>
+<tr><td>SIEM bên thứ ba cần dữ liệu bảo mật chuẩn hóa từ toàn org, ít ETL</td><td>Security Lake (OCSF) + data access subscriber</td><td>Bẫy: tự dựng Firehose + Lambda chuyển đổi định dạng cho từng nguồn.</td></tr>
+<tr><td>Analyst muốn SQL trên dữ liệu Security Lake mà không copy</td><td>Query access subscriber (Lake Formation) + Athena</td><td>Data access subscriber là để ingest, không phải truy vấn tại chỗ.</td></tr>
+<tr><td>Lambda chạy được nhưng không có log trong CloudWatch</td><td>Thêm quyền logs:CreateLogStream/PutLogEvents cho execution role</td><td>Không phải resource-based policy của Lambda.</td></tr>
+<tr><td>Instance private subnet không có internet, CloudWatch agent không đẩy log</td><td>Interface VPC endpoint cho CloudWatch Logs</td><td>Bẫy: mở SG inbound (agent chỉ cần outbound HTTPS).</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-logging" class="exam-tips"><h3 id="exam-tips-logging">Tóm tắt</h3><div class="body">
+<ul><li>CloudTrail: management (mặc định 90 ngày Event history), data events, network activity events, Insights. Organization trail + Log Archive + CMK + integrity validation + SCP chống tắt.</li>
+<li>CloudTrail Lake không nhận khách hàng mới từ 31/05/2026; vẫn có thể xuất hiện trong đề.</li>
+<li>Config ghi trạng thái cấu hình (ai đổi → CloudTrail, trông thế nào → Config); aggregator để xem tập trung.</li>
+<li>Nhớ giới hạn Flow Logs (không DNS Amazon, không IMDS, không payload) và tiền tố aws-waf-logs-.</li>
+<li>Security Lake = OCSF + Parquet + Lake Formation; subscriber data access vs query access.</li>
+<li>Thiếu log: gần như luôn là IAM role/bucket policy/KMS key policy hoặc chưa bật tính năng log.</li></ul>
+</div></aside>

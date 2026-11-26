@@ -1,0 +1,130 @@
+<details class="topic" data-track="Azure Policy: definition, initiative, assignment">
+<summary><span class="t-title">Azure Policy: definition, initiative, assignment</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td><strong>Policy definition</strong></td><td>Điều kiện (<code>if</code>) + hành động (<code>then.effect</code>); built-in hoặc custom (JSON)</td></tr>
+<tr><td><strong>Initiative</strong> (policy set definition)</td><td>Nhóm nhiều definition để gán một lần (vd. Microsoft cloud security benchmark, ISO 27001)</td></tr>
+<tr><td><strong>Assignment</strong></td><td>Gán definition/initiative vào scope: management group, subscription, RG (resource chỉ qua exclusion/selector)</td></tr>
+<tr><td>Parameters</td><td>Tái sử dụng definition (vd. danh sách region cho phép)</td></tr>
+<tr><td>Exclusion (<code>notScopes</code>)</td><td>Loại trừ scope con khỏi assignment</td></tr>
+<tr><td><strong>Exemption</strong></td><td>Miễn trừ có lý do (Waiver / Mitigated), có thể đặt ngày hết hạn; vẫn hiển thị trong compliance</td></tr>
+<tr><td>Enforcement mode</td><td><em>Default</em> (enforce) hoặc <em>DoNotEnforce</em> (chỉ đánh giá, không deny/không remediation tự động) — dùng thử tác động</td></tr></tbody></table></div>
+<h3>Định nghĩa mẫu</h3>
+<pre><code class="language-json">{
+  "properties": {
+    "displayName": "Allowed locations (custom)",
+    "mode": "Indexed",
+    "parameters": {
+      "allowedLocations": { "type": "Array", "metadata": { "strongType": "location" } }
+    },
+    "policyRule": {
+      "if": {
+        "allOf": [
+          { "field": "location", "notIn": "[parameters('allowedLocations')]" },
+          { "field": "location", "notEquals": "global" }
+        ]
+      },
+      "then": { "effect": "deny" }
+    }
+  }
+}</code></pre>
+<ul><li><code>mode</code>: <strong>All</strong> (đánh giá cả RG, subscription và mọi resource type) hoặc <strong>Indexed</strong> (chỉ resource hỗ trợ tag và location) — policy về tag/location trên resource thường dùng Indexed.</li>
+<li>Built-in hay gặp: <em>Allowed locations</em>, <em>Allowed locations for resource groups</em>, <em>Allowed virtual machine size SKUs</em>, <em>Require a tag and its value on resources</em>, <em>Require a tag on resource groups</em>, <em>Inherit a tag from the resource group if missing</em>, <em>Not allowed resource types</em>, <em>Audit VMs that do not use managed disks</em>.</li></ul>
+<pre><code class="language-bash">az policy definition list --query "[?displayName=='Allowed locations'].name" -o tsv
+az policy assignment create --name allowed-loc --display-name "Allowed locations" \
+  --policy e56962a6-4747-49cd-b67b-bf8b01975c4c \
+  --scope /subscriptions/&lt;sub-id&gt; \
+  --params '{ "listOfAllowedLocations": { "value": ["southeastasia","eastasia"] } }'
+az policy state summarize --subscription &lt;sub-id&gt;
+az policy state trigger-scan --resource-group rg-web    # đánh giá lại ngay</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Effect và remediation">
+<summary><span class="t-title">Effect và remediation</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Effect</th><th scope="col">Hành vi</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Deny</strong></td><td>Chặn request tạo/sửa không tuân thủ; resource cũ chỉ bị đánh dấu non-compliant</td><td>Cấm region/SKU</td></tr>
+<tr><td><strong>Audit</strong></td><td>Cho phép nhưng ghi non-compliant (activity log warning)</td><td>Theo dõi trước khi enforce</td></tr>
+<tr><td><strong>Append</strong></td><td>Thêm field khi tạo/cập nhật (vd. IP rule)</td><td>Bổ sung thuộc tính đơn giản</td></tr>
+<tr><td><strong>Modify</strong></td><td>Thêm/sửa/xóa tag hoặc một số thuộc tính; resource cũ sửa qua <strong>remediation task</strong></td><td>Tag inheritance, bật thuộc tính</td></tr>
+<tr><td><strong>AuditIfNotExists</strong></td><td>Audit nếu thiếu resource liên quan (vd. VM chưa có extension)</td><td>Kiểm tra cấu hình phụ</td></tr>
+<tr><td><strong>DeployIfNotExists</strong> (DINE)</td><td>Deploy template nếu thiếu resource liên quan (vd. diagnostic setting, AMA); resource cũ qua remediation</td><td>Tự động cấu hình</td></tr>
+<tr><td><strong>DenyAction</strong></td><td>Chặn một hành động (hiện tại: DELETE) trên resource khớp</td><td>Chống xóa theo điều kiện</td></tr>
+<tr><td>Manual</td><td>Đánh dấu compliance thủ công (attestation)</td><td>Kiểm soát không tự động hóa được</td></tr>
+<tr><td>Disabled</td><td>Tắt policy (thường qua parameter)</td><td>Tạm tắt</td></tr></tbody></table></div>
+<ul><li>Thứ tự đánh giá khi request đến: Disabled → Append/Modify → Deny → Audit; DINE/AuditIfNotExists chạy sau khi resource được tạo thành công.</li>
+<li><strong>Modify và DeployIfNotExists cần managed identity</strong> trên assignment (system- hoặc user-assigned) có role đủ quyền (vd. Contributor, Tag Contributor) để remediate.</li>
+<li>Assignment mới: không tự sửa resource đã tồn tại — phải tạo <strong>remediation task</strong>. Đánh giá compliance: khi tạo/sửa resource, khi có assignment mới (sau vài phút), và chu kỳ toàn bộ mỗi 24 giờ.</li>
+<li>Nhiều assignment: điều kiện chặt nhất (Deny) thắng; policy kế thừa từ scope cha không gỡ được ở scope con (chỉ exclusion/exemption tại assignment).</li></ul>
+<pre><code class="language-bash">az policy assignment create --name inherit-env --policy &lt;definition-id&gt; \
+  --scope /subscriptions/&lt;sub-id&gt; --mi-system-assigned --location southeastasia \
+  --params '{ "tagName": { "value": "env" } }'
+az role assignment create --assignee &lt;principalId-của-assignment&gt; --role "Tag Contributor" --scope /subscriptions/&lt;sub-id&gt;
+az policy remediation create --name fix-env --policy-assignment inherit-env --resource-discovery-mode ReEvaluateCompliance</code></pre>
+<h3>Policy vs RBAC vs lock</h3>
+<p>Policy không quan tâm <em>ai</em> làm — kể cả Owner bị Deny. RBAC quyết định ai; lock chặn xóa/sửa bất kể policy.</p>
+</div>
+</details>
+<details class="topic" data-track="Cost Management: phân tích, budget, alert">
+<summary><span class="t-title">Cost Management: phân tích, budget, alert</span></summary>
+<div class="body">
+<h3>Công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Cost analysis</td><td>Xem chi phí theo scope, nhóm theo service, resource, RG, location, <strong>tag</strong>; actual vs amortized; forecast</td></tr>
+<tr><td><strong>Budget</strong></td><td>Ngưỡng chi phí hoặc usage theo tháng/quý/năm ở scope (MG, subscription, RG...) với alert theo % <strong>Actual</strong> hoặc <strong>Forecasted</strong></td></tr>
+<tr><td>Cost alert</td><td>Budget alert, credit alert (EA), department spending quota alert, <strong>anomaly alert</strong> (chi tiêu bất thường)</td></tr>
+<tr><td>Exports</td><td>Xuất dữ liệu chi phí định kỳ ra storage account (CSV/Parquet) để phân tích/Power BI</td></tr>
+<tr><td>Pricing calculator / TCO calculator</td><td>Ước tính trước khi triển khai / so sánh on-prem</td></tr></tbody></table></div>
+<ul><li><strong>Budget không tự dừng resource</strong>. Muốn hành động tự động: gắn <strong>action group</strong> vào budget (email, webhook, Automation runbook, Logic App, Function) để ví dụ deallocate VM.</li>
+<li>Dữ liệu chi phí có độ trễ (thường vài giờ đến một ngày) → alert không tức thời.</li>
+<li>Quyền: Cost Management Reader/Contributor, hoặc Reader/Contributor ở scope; billing role ở billing account.</li></ul>
+<pre><code class="language-bash">az consumption budget create --budget-name bud-rg-web --amount 500 --category cost \
+  --time-grain monthly --start-date 2026-12-01 --end-date 2027-11-30 --resource-group rg-web
+az costmanagement query --type ActualCost --timeframe MonthToDate \
+  --scope "/subscriptions/&lt;sub-id&gt;"</code></pre>
+<h3>Giảm chi phí</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Phù hợp</th></tr></thead><tbody><tr><td>Azure Reservations (1 hoặc 3 năm)</td><td>Tài nguyên ổn định, cụ thể (VM size/region, SQL, storage)</td></tr>
+<tr><td>Azure savings plan for compute</td><td>Cam kết $/giờ, linh hoạt family/region</td></tr>
+<tr><td>Azure Hybrid Benefit</td><td>Dùng license Windows Server/SQL Server có Software Assurance</td></tr>
+<tr><td>Spot VM</td><td>Workload chịu được bị thu hồi</td></tr>
+<tr><td>Deallocate VM / auto-shutdown, right-size</td><td>Dev/test, VM dư tài nguyên</td></tr>
+<tr><td>Storage lifecycle (cool/cold/archive), xóa disk/public IP mồ côi</td><td>Dữ liệu ít truy cập, tài nguyên quên xóa</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Azure Advisor">
+<summary><span class="t-title">Azure Advisor</span></summary>
+<div class="body">
+<ul><li>Dịch vụ miễn phí phân tích cấu hình và telemetry, đưa khuyến nghị theo <strong>5 nhóm</strong>: <strong>Cost</strong>, <strong>Security</strong> (lấy từ Microsoft Defender for Cloud), <strong>Reliability</strong>, <strong>Operational excellence</strong>, <strong>Performance</strong>.</li>
+<li><strong>Advisor score</strong> tổng hợp mức tuân thủ khuyến nghị theo Well-Architected Framework.</li>
+<li>Khuyến nghị Cost tiêu biểu: right-size/shutdown VM dùng thấp (ngưỡng CPU có thể cấu hình), mua reservation/savings plan, xóa public IP/ExpressRoute không dùng.</li>
+<li>Tùy chỉnh: chọn subscription/RG áp dụng, ngưỡng CPU cho rule VM; <strong>Postpone</strong> hoặc <strong>Dismiss</strong> khuyến nghị.</li>
+<li><strong>Advisor alerts</strong>: tạo alert (qua Azure Monitor action group) khi có khuyến nghị mới theo nhóm/impact. <strong>Digests</strong>: gửi tóm tắt định kỳ.</li>
+<li>Advisor cũng nhắc <em>default outbound access</em>, Service Retirement workbook (dịch vụ sắp retire).</li></ul>
+<pre><code class="language-bash">az advisor recommendation list --category Cost -o table
+az advisor configuration update --low-cpu-threshold 10</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Azure Policy</td><td>AWS Config rules + SCP</td><td>Organization Policy + Policy Controller</td></tr>
+<tr><td>Cost Management budget</td><td>AWS Budgets</td><td>Cloud Billing budget</td></tr>
+<tr><td>Azure Advisor</td><td>Trusted Advisor / Compute Optimizer</td><td>Active Assist / Recommender</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Chỉ cho tạo resource ở Southeast Asia và East Asia trên mọi subscription</td><td>Policy Allowed locations (Deny) gán ở management group</td><td>RBAC không giới hạn region; lock không liên quan</td></tr>
+<tr><td>Assignment Deny mới, nhưng VM cũ ở region cấm vẫn chạy</td><td>Đúng hành vi: Deny chỉ chặn request mới; resource cũ báo non-compliant</td><td>Remediation không áp cho Deny; phải tự xử lý resource cũ</td></tr>
+<tr><td>Tự gắn tag CostCenter từ RG cho resource cũ và mới</td><td>Modify policy + managed identity + remediation task</td><td>Append không remediate; Audit chỉ báo cáo</td></tr>
+<tr><td>Muốn xem tác động của policy trước khi chặn</td><td>Audit effect hoặc enforcement mode DoNotEnforce</td><td>Gán Deny ngay có thể làm hỏng pipeline</td></tr>
+<tr><td>Một RG cần được miễn policy tag trong 3 tháng</td><td>Policy exemption (Waiver) có expiration</td><td>Xóa assignment ảnh hưởng tất cả; exclusion không có hạn và không ghi lý do</td></tr>
+<tr><td>Gửi email khi chi phí RG dự báo vượt 80% ngân sách tháng</td><td>Budget ở RG với alert Forecasted 80%</td><td>Advisor không theo dõi ngân sách; Actual chỉ báo khi đã vượt</td></tr>
+<tr><td>Tự động tắt VM dev khi chi phí đạt 100% budget</td><td>Budget + action group gọi Automation runbook/Logic App</td><td>Budget không tự dừng resource</td></tr>
+<tr><td>Tìm VM dùng CPU thấp để giảm chi phí</td><td>Azure Advisor (Cost) — chỉnh ngưỡng CPU nếu cần</td><td>Cost analysis cho biết tiền, không gợi ý right-size</td></tr>
+<tr><td>Báo cáo chi phí theo dự án dùng tag</td><td>Cost analysis group by tag (gắn tag nhất quán bằng policy)</td><td>Tag trên RG không tự lên resource nếu không bật kế thừa</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-azure-policy-cost" class="exam-tips"><h3 id="exam-tips-azure-policy-cost">Tóm tắt</h3><div class="body">
+<ul><li>Definition → initiative → assignment tại MG/subscription/RG; parameter, exclusion, exemption, enforcement mode.</li>
+<li>Deny chặn mới, Audit báo cáo, Modify/DINE cần managed identity + remediation task cho resource cũ.</li>
+<li>Policy áp cho mọi người kể cả Owner; đánh giá định kỳ 24 giờ, <code>az policy state trigger-scan</code> để quét ngay.</li>
+<li>Budget (Actual/Forecasted) chỉ cảnh báo; tự động hóa qua action group. Anomaly alert, exports.</li>
+<li>Advisor: Cost, Security, Reliability, Operational excellence, Performance; Advisor score; alert/digest.</li>
+<li>Tiết kiệm: reservation, savings plan, Hybrid Benefit, Spot, deallocate, lifecycle storage.</li></ul>
+</div></aside>

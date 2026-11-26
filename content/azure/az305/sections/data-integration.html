@@ -1,0 +1,80 @@
+<details class="topic" data-track="Azure Data Factory: tích hợp dữ liệu">
+<summary><span class="t-title">Azure Data Factory: tích hợp dữ liệu</span></summary>
+<div class="body">
+<p>Azure Data Factory (ADF) là dịch vụ ETL/ELT serverless và orchestration: hơn 90 connector, pipeline, Copy activity, Mapping Data Flow (Spark được quản lý), trigger theo lịch/sự kiện/tumbling window.</p>
+<h3>Integration runtime (IR)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại IR</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Azure IR</td><td>Nguồn/đích là dịch vụ cloud công khai hoặc qua managed VNet + managed private endpoint</td></tr>
+<tr><td>Self-hosted IR</td><td>Nguồn on-prem hoặc trong VNet riêng/sau firewall (cài agent trên máy Windows, kết nối outbound); cài nhiều node để HA</td></tr>
+<tr><td>Azure-SSIS IR</td><td>Lift-and-shift package SSIS hiện có, chạy không cần sửa nhiều</td></tr></tbody></table></div>
+<ul><li>Data Factory trong <strong>Microsoft Fabric</strong> là thế hệ tiếp theo (pipeline + Dataflow Gen2) cho tổ chức dùng Fabric.</li>
+<li>Bảo mật: managed identity để truy cập nguồn, Key Vault linked service cho secret, managed VNet.</li>
+<li>CI/CD: Git integration (Azure Repos/GitHub), ARM template publish giữa môi trường.</li></ul>
+<pre class="flow-diagram"><code class="language-text">SQL Server on-prem ─ Self-hosted IR ─┐
+SaaS (Salesforce)  ─ Azure IR ───────┼─→ ADF pipeline (Copy) ─→ ADLS (raw/bronze)
+Blob event trigger ──────────────────┘          └─ Data Flow / Databricks ─→ curated (silver/gold)
+                                                                     └─→ Fabric Warehouse / Synapse SQL / Power BI</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Nền tảng phân tích: Fabric, Synapse, Databricks">
+<summary><span class="t-title">Nền tảng phân tích: Fabric, Synapse, Databricks</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Mô hình</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Microsoft Fabric</td><td>SaaS analytics hợp nhất trên <strong>OneLake</strong> (Delta/Parquet): Data Factory, Lakehouse, Warehouse, Real-Time Intelligence, Data Science, Power BI; capacity (F SKU)</td><td>Tổ chức muốn một nền tảng analytics end-to-end, ít quản trị hạ tầng, tích hợp Power BI; mirroring từ Azure SQL, Cosmos DB, Snowflake...</td></tr>
+<tr><td>Azure Synapse Analytics</td><td>PaaS: dedicated SQL pool (MPP data warehouse), serverless SQL pool (query file trong data lake), Spark pool, pipeline</td><td>Workload Synapse hiện có, data warehouse MPP đã đầu tư; dự án mới Microsoft hướng tới Fabric</td></tr>
+<tr><td>Azure Databricks</td><td>Nền tảng Apache Spark/lakehouse (Delta Lake, Unity Catalog) do Databricks và Microsoft vận hành</td><td>Data engineering/ML quy mô lớn với Spark, team đã quen Databricks, multicloud</td></tr>
+<tr><td>Azure HDInsight</td><td>Cluster Hadoop/Kafka/HBase quản lý</td><td>Chỉ khi cần đúng thành phần OSS đặc thù; ít được khuyến nghị cho thiết kế mới</td></tr></tbody></table></div>
+<h3>Kiến trúc medallion</h3>
+<div class="flow flow-h"><div class="node">Bronze (raw)</div><div class="arrow">→</div><div class="node">Silver (cleaned, conformed)</div><div class="arrow">→</div><div class="node">Gold (aggregate, business-ready)</div><div class="arrow">→</div><div class="node">Power BI / ML</div></div>
+<p>Lưu trên ADLS hoặc OneLake dạng Delta; tách compute (Spark, SQL) khỏi storage để scale và trả tiền độc lập.</p>
+</div>
+</details>
+<details class="topic" data-track="Streaming &amp; real-time analytics">
+<summary><span class="t-title">Streaming &amp; real-time analytics</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Vai trò</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Azure Event Hubs</td><td>Ingest hàng triệu event/giây, partition, consumer group, retention</td><td>Kafka endpoint (không cần chạy Kafka), <strong>Capture</strong> tự ghi Avro/Parquet vào ADLS/Blob</td></tr>
+<tr><td>Azure IoT Hub</td><td>Ingest từ thiết bị IoT + quản lý thiết bị, giao tiếp 2 chiều</td><td>Device twin, cloud-to-device message</td></tr>
+<tr><td>Azure Stream Analytics</td><td>Xử lý stream bằng SQL (window: tumbling, hopping, sliding, session)</td><td>Serverless, đầu ra Power BI, SQL, Cosmos DB, ADLS; phát hiện bất thường tích hợp</td></tr>
+<tr><td>Azure Data Explorer / Fabric Eventhouse (KQL)</td><td>Phân tích time-series, log, telemetry khối lượng lớn, truy vấn KQL nhanh</td><td>Phù hợp IoT, log analytics tùy biến</td></tr>
+<tr><td>Spark Structured Streaming (Databricks/Fabric)</td><td>Stream + batch cùng code, logic phức tạp, ML</td><td>Cần kỹ năng Spark</td></tr>
+<tr><td>Azure Functions</td><td>Xử lý từng event nhẹ, tích hợp</td><td>Không cho aggregation theo window phức tạp</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Thiết bị ─→ IoT Hub / Event Hubs ─┬─→ Stream Analytics (window 5 phút) ─→ Power BI real-time dashboard
+                                   ├─→ Capture ─→ ADLS (lưu trữ thô để batch/ML)
+                                   └─→ Data Explorer / Eventhouse (KQL, time-series)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Data governance &amp; chọn giải pháp">
+<summary><span class="t-title">Data governance &amp; chọn giải pháp</span></summary>
+<div class="body">
+<ul><li><strong>Microsoft Purview</strong>: Unified Catalog (data map, scan nguồn Azure/on-prem/multicloud), lineage từ ADF/Fabric, phân loại dữ liệu nhạy cảm, data quality, chính sách truy cập.</li>
+<li>Bảo mật data platform: private endpoint/managed VNet, Entra auth, Key Vault cho secret, CMK.</li></ul>
+<h3>Bảng chọn nhanh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>Copy dữ liệu theo lịch từ SQL Server on-prem lên data lake, không code</td><td>ADF Copy activity + self-hosted IR</td></tr>
+<tr><td>Chạy package SSIS hiện có trên cloud</td><td>ADF Azure-SSIS IR</td></tr>
+<tr><td>Query file Parquet/CSV trong data lake bằng T-SQL, trả theo dữ liệu quét</td><td>Synapse serverless SQL pool (hoặc Fabric SQL analytics endpoint)</td></tr>
+<tr><td>Data warehouse doanh nghiệp, BI tự phục vụ, ít quản trị</td><td>Microsoft Fabric (Warehouse/Lakehouse + Power BI)</td></tr>
+<tr><td>Transform Spark phức tạp, notebook, ML, Delta Lake</td><td>Azure Databricks (hoặc Fabric Spark)</td></tr>
+<tr><td>Phân tích stream SQL với window, kết quả ra dashboard</td><td>Stream Analytics</td></tr>
+<tr><td>Telemetry/log hàng TB mỗi ngày, query ad-hoc vài giây</td><td>Azure Data Explorer / Fabric Real-Time Intelligence</td></tr>
+<tr><td>Phân tích dữ liệu Cosmos DB/Azure SQL gần real-time không ảnh hưởng OLTP</td><td>Mirroring vào Fabric</td></tr>
+<tr><td>Catalog, lineage, phân loại dữ liệu toàn tổ chức</td><td>Microsoft Purview</td></tr></tbody></table></div>
+<p><strong>So với AWS/GCP</strong>: ADF ≈ AWS Glue + Step Functions ≈ Cloud Data Fusion/Dataflow + Composer; Fabric/Synapse ≈ Redshift + Lake Formation ≈ BigQuery; Event Hubs ≈ Kinesis Data Streams/MSK ≈ Pub/Sub; Stream Analytics ≈ Managed Service for Apache Flink ≈ Dataflow streaming; Purview ≈ DataZone/Glue Data Catalog ≈ Dataplex.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Hằng đêm copy dữ liệu từ Oracle on-prem (sau firewall) vào ADLS, không mở inbound</td><td>ADF + self-hosted IR (kết nối outbound)</td><td>Azure IR không với tới mạng on-prem; Data Box dành cho chuyển một lần offline.</td></tr>
+<tr><td>Công ty có 200 package SSIS, muốn chạy trên Azure nhanh nhất</td><td>Azure-SSIS IR trong ADF</td><td>Viết lại bằng Data Flow tốn công; SQL on VM tự quản lý SSIS tăng vận hành.</td></tr>
+<tr><td>Nhà máy gửi telemetry liên tục, cần tính trung bình mỗi 5 phút và cảnh báo gần real-time, ít code</td><td>Event Hubs/IoT Hub + Stream Analytics tumbling window</td><td>ADF là batch; Functions khó làm aggregation theo window.</td></tr>
+<tr><td>Lưu toàn bộ event thô vào data lake để phân tích sau, không viết consumer</td><td>Event Hubs Capture sang ADLS</td><td>Viết Functions consumer tốn công; Stream Analytics không cần thiết cho lưu thô.</td></tr>
+<tr><td>Analyst muốn query file Parquet trong data lake bằng T-SQL mà không dựng warehouse</td><td>Serverless SQL pool (Synapse) hoặc SQL analytics endpoint của Fabric Lakehouse</td><td>Dedicated SQL pool tốn chi phí thường trực; Azure SQL Database không đọc trực tiếp data lake hiệu quả.</td></tr>
+<tr><td>Tổ chức muốn nền tảng analytics SaaS hợp nhất, BI tự phục vụ, ít quản trị</td><td>Microsoft Fabric</td><td>Tự ghép Synapse + Databricks + Power BI tăng quản trị; HDInsight cũ và nặng vận hành.</td></tr>
+<tr><td>Cần biết báo cáo Power BI lấy dữ liệu từ bảng nguồn nào, qua pipeline nào</td><td>Microsoft Purview lineage</td><td>Log Analytics không cung cấp lineage dữ liệu; Defender không làm catalog.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-data-integration" class="exam-tips"><h3 id="exam-tips-data-integration">Tóm tắt</h3><div class="body">
+<ul><li>ADF: pipeline/Copy/Data Flow; IR: Azure, self-hosted (on-prem/private), Azure-SSIS (package SSIS).</li>
+<li>Fabric = SaaS analytics trên OneLake, hướng đi chính cho dự án mới; Synapse cho workload hiện có; Databricks cho Spark/ML.</li>
+<li>Stream: Event Hubs (Capture, Kafka endpoint) / IoT Hub → Stream Analytics (window SQL) / Data Explorer (KQL).</li>
+<li>Medallion bronze/silver/gold trên ADLS hoặc OneLake với Delta.</li>
+<li>Purview cho catalog, lineage, phân loại dữ liệu.</li></ul>
+</div></aside>

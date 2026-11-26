@@ -1,0 +1,168 @@
+<details class="topic" data-track="Xem inventory cluster: node, Pod, Service">
+<summary><span class="t-title">Xem inventory cluster: node, Pod, Service</span></summary>
+<div class="body">
+<h3>Lệnh hằng ngày</h3>
+<pre><code class="language-bash">gcloud container clusters list
+gcloud container clusters describe web-std --location=asia-southeast1 \
+    --format="value(currentMasterVersion,status,autopilot.enabled)"
+gcloud container node-pools list --cluster=web-std --location=asia-southeast1
+
+kubectl get nodes -o wide                      # node, zone, internal IP, version
+kubectl get pods -A -o wide                    # Pod mọi namespace, chạy trên node nào
+kubectl get svc,ingress,gateway -A             # cách ứng dụng được expose
+kubectl get deploy,statefulset,daemonset -n prod
+kubectl top nodes ; kubectl top pods -n prod   # CPU/RAM thực tế (metrics-server có sẵn trên GKE)
+kubectl get events -n prod --sort-by=.lastTimestamp</code></pre>
+<ul><li>Console: Kubernetes Engine → <strong>Workloads</strong>, <strong>Gateways, Services &amp; Ingress</strong>, Clusters (node pools, nâng cấp, cảnh báo).</li>
+<li>Phân biệt: <code>gcloud container</code> quản lý <em>hạ tầng cluster</em> (node pool, version, cấu hình); <code>kubectl</code> quản lý <em>object Kubernetes</em> bên trong.</li>
+<li>Muốn dùng kubectl với cluster khác: <code>gcloud container clusters get-credentials</code> rồi <code>kubectl config use-context</code>.</li></ul>
+<h3>Quyền truy cập cluster</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role IAM</th><th scope="col">Cho phép</th></tr></thead><tbody><tr><td>Kubernetes Engine Viewer</td><td>Xem cluster và object Kubernetes (read-only)</td></tr>
+<tr><td>Kubernetes Engine Developer</td><td>Tạo/sửa object Kubernetes trong cluster</td></tr>
+<tr><td>Kubernetes Engine Cluster Viewer</td><td>Chỉ lấy credential/xem cluster; quyền trong cluster cấp bằng Kubernetes RBAC</td></tr>
+<tr><td>Kubernetes Engine Admin</td><td>Toàn quyền cluster và object</td></tr></tbody></table></div>
+<p>IAM áp toàn project; muốn giới hạn theo <strong>namespace</strong> → dùng Kubernetes RBAC (Role/RoleBinding), có thể bind cho Google group.</p>
+</div>
+</details>
+<details class="topic" data-track="Node pool: thêm, sửa, xóa, autoscaling, nâng cấp">
+<summary><span class="t-title">Node pool: thêm, sửa, xóa, autoscaling, nâng cấp</span></summary>
+<div class="body">
+<h3>Node pool (GKE Standard)</h3>
+<ul><li>Nhóm node cùng cấu hình (machine type, disk, Spot, GPU, label/taint). Cluster có nhiều node pool cho các loại tải khác nhau.</li>
+<li>Cấu hình máy của node pool phần lớn <strong>không sửa tại chỗ</strong>: muốn đổi machine type → tạo pool mới, cordon/drain pool cũ, xóa pool cũ.</li>
+<li>Đưa Pod lên pool cụ thể: <code>nodeSelector</code>/affinity theo label <code>cloud.google.com/gke-nodepool</code> hoặc taint + toleration (ví dụ pool GPU).</li></ul>
+<pre><code class="language-bash"># Thêm pool Spot có autoscaling (tối thiểu 0)
+gcloud container node-pools create batch-spot --cluster=web-std --location=asia-southeast1 \
+    --machine-type=e2-standard-8 --spot --num-nodes=0 \
+    --enable-autoscaling --min-nodes=0 --max-nodes=10 \
+    --node-taints=workload=batch:NoSchedule --node-labels=workload=batch
+
+# Bật/sửa cluster autoscaler cho pool có sẵn
+gcloud container clusters update web-std --location=asia-southeast1 \
+    --node-pool=default-pool --enable-autoscaling --min-nodes=1 --max-nodes=6
+
+# Resize thủ công (khi không bật autoscaler)
+gcloud container clusters resize web-std --location=asia-southeast1 \
+    --node-pool=default-pool --num-nodes=4
+
+# Thay pool: drain rồi xóa
+kubectl cordon -l cloud.google.com/gke-nodepool=old-pool
+kubectl drain -l cloud.google.com/gke-nodepool=old-pool --ignore-daemonsets --delete-emptydir-data
+gcloud container node-pools delete old-pool --cluster=web-std --location=asia-southeast1</code></pre>
+<h3>Cluster autoscaler và node auto-provisioning</h3>
+<ul><li><strong>Cluster autoscaler</strong>: thêm node khi có Pod <em>Pending</em> do thiếu resource; bớt node khi node dư và Pod dời đi được. Dựa trên <strong>resource request</strong>, không dựa trên CPU thực tế.</li>
+<li>Regional cluster: min/max tính theo mỗi zone.</li>
+<li><strong>Node auto-provisioning</strong>: GKE tự tạo/xóa cả node pool phù hợp với Pod đang chờ, trong giới hạn CPU/RAM tổng đặt trước.</li>
+<li>Autoscaling profile <code>optimize-utilization</code> scale-in mạnh hơn để tiết kiệm.</li></ul>
+<h3>Nâng cấp</h3>
+<ul><li>Release channel tự nâng cấp control plane và node; dùng maintenance window và maintenance exclusion để tránh giờ cao điểm.</li>
+<li>Node pool nâng cấp theo <strong>surge upgrade</strong> (<code>max-surge</code>/<code>max-unavailable</code>) hoặc <strong>blue-green upgrade</strong> (giữ pool cũ để rollback nhanh).</li>
+<li>Dùng <strong>PodDisruptionBudget</strong> để drain không làm sập ứng dụng.</li></ul>
+<pre><code class="language-bash">gcloud container node-pools update default-pool --cluster=web-std --location=asia-southeast1 \
+    --max-surge-upgrade=1 --max-unavailable-upgrade=0
+gcloud container clusters upgrade web-std --location=asia-southeast1 --master
+gcloud container clusters upgrade web-std --location=asia-southeast1 --node-pool=default-pool</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Pod autoscaling: HPA, VPA, Autopilot resource requests">
+<summary><span class="t-title">Pod autoscaling: HPA, VPA, Autopilot resource requests</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Thay đổi gì</th><th scope="col">Dựa trên</th></tr></thead><tbody><tr><td>Horizontal Pod Autoscaler (HPA)</td><td>Số replica</td><td>CPU/RAM utilization so với request, custom/external metric (Pub/Sub backlog...)</td></tr>
+<tr><td>Vertical Pod Autoscaler (VPA)</td><td>CPU/RAM request của Pod</td><td>Lịch sử sử dụng; mode <code>Off</code> (chỉ gợi ý), <code>Initial</code>, <code>Auto</code>/<code>Recreate</code> (tạo lại Pod)</td></tr>
+<tr><td>Cluster autoscaler / NAP</td><td>Số node, node pool</td><td>Pod Pending do thiếu resource request</td></tr></tbody></table></div>
+<p>Không dùng HPA và VPA cùng điều khiển <em>CPU/RAM</em> trên cùng workload (xung đột). Kết hợp phổ biến: HPA theo CPU + cluster autoscaler; VPA ở mode <code>Off</code> để lấy khuyến nghị request.</p>
+<pre><code class="language-bash">kubectl autoscale deployment web -n prod --cpu-percent=60 --min=3 --max=20
+kubectl get hpa -n prod
+gcloud container clusters update web-std --location=asia-southeast1 --enable-vertical-pod-autoscaling</code></pre>
+<pre><code class="language-yaml">apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: web, namespace: prod }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: web }
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target: { type: Utilization, averageUtilization: 60 }
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata: { name: report, namespace: prod }
+spec:
+  targetRef: { apiVersion: apps/v1, kind: Deployment, name: report }
+  updatePolicy: { updateMode: "Off" }     # chỉ xem khuyến nghị: kubectl describe vpa report</code></pre>
+<h3>Autopilot: resource request quyết định chi phí và lịch</h3>
+<ul><li>Autopilot tính tiền chủ yếu theo CPU/RAM/ephemeral storage mà Pod <strong>request</strong> → đặt request sát thực tế (dùng VPA, có sẵn trên Autopilot, hoặc số liệu Cloud Monitoring).</li>
+<li>Pod không khai báo request được gán giá trị mặc định; request nằm ngoài khoảng/tỉ lệ cho phép sẽ được Autopilot <strong>tự điều chỉnh</strong> — kiểm tra lại bằng <code>kubectl get pod -o yaml</code>.</li>
+<li>Chọn loại phần cứng (Spot, GPU, Arm, hiệu năng cao) qua <strong>ComputeClass</strong> hoặc <code>nodeSelector</code>; Autopilot tự tạo node phù hợp.</li>
+<li>Không cần (và không thể) quản lý node pool hay cluster autoscaler trong Autopilot.</li></ul>
+<pre><code class="language-yaml">spec:
+  nodeSelector:
+    cloud.google.com/gke-spot: "true"      # Pod chạy trên Spot capacity trong Autopilot
+  containers:
+  - name: worker
+    image: asia-southeast1-docker.pkg.dev/a-prod-4821/web-repo/worker:v3
+    resources:
+      requests: { cpu: "500m", memory: "1Gi" }</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Artifact Registry, rollout và chia traffic trên GKE">
+<summary><span class="t-title">Artifact Registry, rollout và chia traffic trên GKE</span></summary>
+<div class="body">
+<h3>Cho GKE kéo image từ Artifact Registry</h3>
+<ul><li>Node kéo image bằng <strong>service account của node</strong> (không phải Workload Identity của Pod).</li>
+<li>Cùng project: node SA cần <code>roles/artifactregistry.reader</code>. Khác project: cấp role này trên repository ở project chứa image.</li>
+<li>Khuyến nghị node dùng SA riêng tối thiểu quyền (Logging/Monitoring writer + Artifact Registry Reader) thay cho default compute SA.</li></ul>
+<pre><code class="language-bash">gcloud artifacts repositories add-iam-policy-binding web-repo \
+    --location=asia-southeast1 --project=shared-artifacts \
+    --member="serviceAccount:gke-nodes@a-prod-4821.iam.gserviceaccount.com" \
+    --role="roles/artifactregistry.reader"
+gcloud artifacts docker images list asia-southeast1-docker.pkg.dev/shared-artifacts/web-repo</code></pre>
+<h3>Rollout phiên bản mới</h3>
+<pre><code class="language-bash">kubectl set image deployment/web web=asia-southeast1-docker.pkg.dev/a-prod-4821/web-repo/web:v2 -n prod
+kubectl rollout status deployment/web -n prod
+kubectl rollout history deployment/web -n prod
+kubectl rollout undo deployment/web -n prod --to-revision=3
+kubectl scale deployment/web --replicas=6 -n prod</code></pre>
+<p>Deployment mặc định là <strong>RollingUpdate</strong>, điều chỉnh bằng <code>maxSurge</code>/<code>maxUnavailable</code>; readinessProbe đảm bảo Pod mới chỉ nhận traffic khi sẵn sàng.</p>
+<h3>Chia traffic theo tỉ lệ (canary) với Gateway API</h3>
+<pre><code class="language-yaml">apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: web, namespace: prod }
+spec:
+  parentRefs: [{ name: external-gw }]
+  rules:
+  - backendRefs:
+    - { name: web-v1, port: 80, weight: 90 }
+    - { name: web-v2, port: 80, weight: 10 }</code></pre>
+<p>Hai Deployment/Service (v1, v2) sau một Gateway (Application Load Balancer); đổi weight để tăng dần. So sánh: Cloud Run chỉ cần <code>gcloud run services update-traffic</code>.</p>
+<h3>StatefulSet khi vận hành</h3>
+<ul><li>Pod có tên cố định (<code>db-0</code>, <code>db-1</code>), mỗi Pod một PVC riêng; scale và update theo thứ tự.</li>
+<li>Xóa StatefulSet không xóa PVC → dữ liệu còn; nhớ dọn PVC khi không cần để tránh phí disk.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Pod Pending vì không đủ CPU trên GKE Standard</td><td>Bật cluster autoscaler cho node pool (hoặc node auto-provisioning)</td><td>HPA chỉ tăng replica, làm Pending thêm nếu không có node</td></tr>
+<tr><td>Cần đổi machine type cho node đang chạy</td><td>Tạo node pool mới → cordon/drain pool cũ → xóa pool cũ</td><td>Không sửa machine type của pool tại chỗ</td></tr>
+<tr><td>Một số job cần GPU, phần còn lại không</td><td>Node pool GPU riêng + taint/toleration hoặc nodeSelector</td><td>Gắn GPU cho mọi node lãng phí</td></tr>
+<tr><td>Số replica phải tăng theo tải CPU</td><td>HPA (<code>kubectl autoscale</code>)</td><td>VPA thay đổi request, không thêm replica</td></tr>
+<tr><td>Không biết đặt request bao nhiêu, muốn gợi ý mà không restart Pod</td><td>VPA updateMode <code>Off</code></td><td>Mode Auto sẽ tạo lại Pod</td></tr>
+<tr><td>Hóa đơn Autopilot cao dù Pod dùng ít CPU</td><td>Giảm resource request cho sát thực tế (theo VPA/metrics)</td><td>Autopilot tính theo request; thêm node pool không áp dụng cho Autopilot</td></tr>
+<tr><td>Pod mới báo ImagePullBackOff, image ở project khác</td><td>Cấp Artifact Registry Reader cho node SA trên repo ở project đó</td><td>Cấp quyền cho KSA/Workload Identity không giúp kubelet kéo image</td></tr>
+<tr><td>Rollback nhanh sau khi deploy image lỗi</td><td><code>kubectl rollout undo</code></td><td>Không cần build lại image cũ</td></tr>
+<tr><td>Chuyển 10% traffic sang phiên bản mới trên GKE</td><td>Gateway API HTTPRoute với weight (hoặc tỉ lệ replica qua cùng Service)</td><td>Service LoadBalancer không có trọng số theo phiên bản</td></tr>
+<tr><td>Nâng cấp node không được làm gián đoạn ứng dụng nhạy cảm</td><td>Surge upgrade max-unavailable 0 hoặc blue-green upgrade + PodDisruptionBudget + maintenance window</td><td>Tắt auto-upgrade lâu dài làm cluster lỗi thời, mất hỗ trợ</td></tr>
+<tr><td>Dev team chỉ được thao tác trong namespace của mình</td><td>Kubernetes RBAC RoleBinding theo namespace (bind Google group)</td><td>IAM Kubernetes Engine Developer áp toàn cluster/project</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-gke-operations" class="exam-tips"><h3 id="exam-tips-gke-operations">Tóm tắt</h3><div class="body">
+<ul><li><code>gcloud container</code> cho hạ tầng cluster/node pool; <code>kubectl</code> cho object Kubernetes.</li>
+<li>Node pool: đổi cấu hình bằng pool mới + drain; cluster autoscaler theo resource request, min/max mỗi zone với regional cluster.</li>
+<li>HPA = số replica; VPA = request (mode Off để gợi ý); không chồng HPA+VPA trên cùng CPU/RAM.</li>
+<li>Autopilot tính tiền theo request, tự áp/điều chỉnh request, chọn phần cứng qua ComputeClass/nodeSelector.</li>
+<li>Kéo image: node SA cần Artifact Registry Reader. Rollout/undo bằng kubectl; canary bằng Gateway API weight.</li></ul>
+</div></aside>

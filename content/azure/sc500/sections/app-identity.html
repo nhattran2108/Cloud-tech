@@ -1,0 +1,101 @@
+<details class="topic" data-track="App registration và enterprise application">
+<summary><span class="t-title">App registration và enterprise application</span></summary>
+<div class="body">
+<h3>Application object vs service principal</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Ở đâu</th><th scope="col">Vai trò</th></tr></thead><tbody>
+<tr><td>Application object (App registrations)</td><td>Chỉ ở tenant "home" của app</td><td>Định nghĩa toàn cục: redirect URI, credential, API exposed (scopes), app roles, required permissions</td></tr>
+<tr><td>Service principal (Enterprise applications)</td><td>Mỗi tenant dùng app có 1 service principal</td><td>Danh tính cục bộ để gán quyền, consent, user assignment, CA, SSO</td></tr>
+<tr><td>Managed identity</td><td>Service principal đặc biệt do Azure quản lý credential</td><td>Danh tính cho tài nguyên Azure, không có secret cho bạn quản lý</td></tr></tbody></table></div>
+<ul><li>Supported account types: single tenant (khuyến nghị cho LOB), multitenant, multitenant + personal Microsoft account.</li>
+<li>Enterprise app settings bảo mật: <strong>Assignment required = Yes</strong> (chỉ user/group được gán mới đăng nhập), <strong>Visible to users</strong>, owners, SSO (SAML/OIDC), provisioning.</li>
+<li><strong>App instance property lock</strong>: khóa credential/property của service principal trong tenant khác với multitenant app.</li>
+<li><strong>App management policies</strong>: chặn password credential, giới hạn thời hạn secret/certificate cho mọi app trong tenant.</li></ul>
+<h3>Credential cho app (từ yếu đến mạnh)</h3>
+<div class="flow flow-h"><div class="node">Client secret</div><div class="arrow">→</div><div class="node">Certificate</div><div class="arrow">→</div><div class="node">Federated identity credential (workload identity federation)</div><div class="arrow">→</div><div class="node">Managed identity</div></div>
+<ul><li>Federated identity credential: tin token OIDC từ GitHub Actions, Azure DevOps, Kubernetes, Google/AWS — không cần secret dài hạn.</li>
+<li>Secret/certificate lưu trong Key Vault, đặt hạn ngắn, alert khi sắp hết hạn.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Permission scope: delegated và application">
+<summary><span class="t-title">Permission scope: delegated và application</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ai đang hành động</th><th scope="col">Quyền thực tế</th><th scope="col">Consent</th></tr></thead><tbody>
+<tr><td>Delegated permission (scope, <code>scp</code> claim)</td><td>App thay mặt user đã đăng nhập</td><td>Giao của quyền app và quyền user</td><td>User (nếu cho phép) hoặc admin</td></tr>
+<tr><td>Application permission (app role, <code>roles</code> claim)</td><td>App tự chạy (client credentials)</td><td>Toàn bộ quyền được cấp, không giới hạn bởi user</td><td>Luôn cần admin consent</td></tr></tbody></table></div>
+<ul><li><strong>Expose an API</strong>: định nghĩa scope (ví dụ <code>api://orders/Orders.Read</code>), chọn "Admins and users" hay "Admins only" consent.</li>
+<li><strong>App roles</strong>: định nghĩa role cho user/group hoặc cho app (application permission của API mình).</li>
+<li>Least privilege: <code>User.Read</code> thay vì <code>Directory.Read.All</code>; <code>Sites.Selected</code> thay vì <code>Sites.ReadWrite.All</code> cho SharePoint; Exchange RBAC for Applications thay vì <code>Mail.Read</code> toàn tenant.</li>
+<li>.default scope: yêu cầu mọi permission đã cấu hình tĩnh.</li></ul>
+<pre><code class="language-json">{
+  "appRoles": [{
+    "allowedMemberTypes": ["Application"],
+    "description": "Đọc đơn hàng từ job nền",
+    "displayName": "Orders.Read.All",
+    "id": "00000000-0000-0000-0000-000000000001",
+    "isEnabled": true,
+    "value": "Orders.Read.All"
+  }]
+}</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Consent settings và OAuth permission grants">
+<summary><span class="t-title">Consent settings và OAuth permission grants</span></summary>
+<div class="body">
+<h3>User consent settings (Enterprise applications → Consent and permissions)</h3>
+<ul><li><strong>Do not allow user consent</strong> — mọi app cần admin.</li>
+<li><strong>Allow user consent for apps from verified publishers, for selected permissions</strong> (khuyến nghị, Microsoft-recommended) — chỉ các permission được phân loại "low impact" (permission classifications).</li>
+<li>Group owner consent cho dữ liệu group; cài đặt riêng cho consent app truy cập dữ liệu group.</li></ul>
+<h3>Admin consent workflow</h3>
+<div class="flow"><div class="node">User gặp app cần consent</div><div class="arrow">↓</div><div class="node">Gửi request kèm justification</div><div class="arrow">↓</div><div class="node">Reviewer (Global Admin / Cloud App Admin / Application Admin) nhận email</div><div class="arrow">↓</div><div class="node">Approve (grant tenant-wide) hoặc Deny/Block</div></div>
+<h3>Rà soát grants (chống consent phishing)</h3>
+<ul><li>Enterprise app → Permissions: xem admin consent và user consent; Revoke.</li>
+<li>Graph: <code>oauth2PermissionGrants</code> (delegated) và <code>appRoleAssignments</code> (application).</li>
+<li>Defender for Cloud Apps <strong>app governance</strong>: phát hiện app OAuth bất thường, quyền cao, publisher chưa xác minh.</li>
+<li>Ứng phó app độc hại: disable sign-in của service principal, revoke grants, revoke refresh token của user bị ảnh hưởng.</li></ul>
+<pre><code class="language-bash"># Liệt kê delegated grants của một service principal (thay &lt;sp-object-id&gt;)
+az rest --method GET \
+  --url "https://graph.microsoft.com/v1.0/servicePrincipals/&lt;sp-object-id&gt;/oauth2PermissionGrants"
+
+# Tắt đăng nhập cho service principal nghi ngờ
+az ad sp update --id &lt;sp-object-id&gt; --set accountEnabled=false</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Managed identities">
+<summary><span class="t-title">Managed identities</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">System-assigned</th><th scope="col">User-assigned</th></tr></thead><tbody>
+<tr><td>Vòng đời</td><td>Gắn với 1 resource, xóa resource là xóa identity</td><td>Resource Azure độc lập, tái sử dụng</td></tr>
+<tr><td>Chia sẻ</td><td>Không</td><td>Gắn cho nhiều resource</td></tr>
+<tr><td>Dùng khi</td><td>Workload đơn lẻ, quyền riêng</td><td>Nhiều VM/VMSS cùng quyền, cần gán quyền trước khi tạo resource, tránh giới hạn tạo/xóa liên tục</td></tr></tbody></table></div>
+<ul><li>Lấy token qua endpoint IMDS <code>http://169.254.169.254/metadata/identity/oauth2/token</code> (VM) hoặc biến môi trường <code>IDENTITY_ENDPOINT</code> (App Service/Functions). SDK dùng <code>DefaultAzureCredential</code>/<code>ManagedIdentityCredential</code>.</li>
+<li>Quyền: gán Azure RBAC (ví dụ Key Vault Secrets User, Storage Blob Data Reader) hoặc Graph app role cho managed identity (qua Graph/PowerShell, không qua portal app registration).</li>
+<li>Managed identity có thể làm federated credential cho app registration (truy cập tenant khác).</li>
+<li>Rủi ro: ai chạy được code trên resource sẽ dùng được identity → giới hạn quyền tối thiểu và quyền "Managed Identity Operator"/Contributor trên VM.</li></ul>
+<pre><code class="language-bash">az identity create -g rg-app -n id-orders
+az vm identity assign -g rg-app -n vm-orders --identities id-orders
+az role assignment create --assignee-object-id &lt;principal-id&gt; \
+  --assignee-principal-type ServicePrincipal \
+  --role "Key Vault Secrets User" \
+  --scope /subscriptions/&lt;sub-id&gt;/resourceGroups/rg-app/providers/Microsoft.KeyVault/vaults/kv-orders</code></pre>
+<p>So với AWS/GCP: managed identity ≈ IAM role cho EC2/Lambda; workload identity federation ≈ IAM OIDC provider của AWS / Workload Identity Federation của Google Cloud.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Chỉ nhóm Finance được đăng nhập app SaaS tích hợp SSO</td><td>Enterprise app: Assignment required = Yes, gán group Finance</td><td>Ẩn app khỏi My Apps (Visible=No) không chặn đăng nhập.</td></tr>
+<tr><td>Giảm rủi ro consent phishing nhưng vẫn cho user tự dùng app có quyền thấp</td><td>User consent cho verified publishers + permission low impact; bật admin consent workflow</td><td>Cho phép user consent mọi app là rủi ro; chặn hoàn toàn làm tăng ticket.</td></tr>
+<tr><td>GitHub Actions deploy vào Azure không lưu secret</td><td>Federated identity credential (OIDC) trên app registration/user-assigned MI</td><td>Client secret trong GitHub Secrets vẫn là secret dài hạn.</td></tr>
+<tr><td>20 VM trong VMSS cần cùng quyền đọc Key Vault, quyền phải có trước khi scale</td><td>User-assigned managed identity</td><td>System-assigned tạo mới mỗi instance, phải gán quyền lại.</td></tr>
+<tr><td>Daemon đọc lịch của mọi phòng họp nhưng không được đọc mailbox nhân viên</td><td>Application permission + giới hạn phạm vi (Exchange RBAC for Applications/application access policy)</td><td>Calendars.Read application không giới hạn sẽ áp toàn tenant.</td></tr>
+<tr><td>Phát hiện app OAuth lạ có Mail.ReadWrite được cấp bởi nhiều user</td><td>Disable service principal, revoke grants, revoke session; điều tra bằng app governance</td><td>Xóa app registration ở tenant mình không ảnh hưởng app multitenant của bên ngoài.</td></tr>
+<tr><td>Muốn cấm mọi app trong tenant dùng client secret</td><td>App management policy (tenant default) chặn password credentials</td><td>Azure Policy không quản lý object trong Entra ID.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Application object = định nghĩa (home tenant); service principal = instance trong từng tenant (Enterprise applications).</li>
+<li>Delegated (scp, giao với quyền user) vs application (roles, cần admin consent).</li>
+<li>User consent: verified publisher + low impact; admin consent workflow; revoke grants khi nghi ngờ.</li>
+<li>Credential ưu tiên: managed identity → federated credential → certificate → secret.</li>
+<li>System-assigned theo vòng đời resource; user-assigned dùng chung, tạo trước.</li></ul></aside>

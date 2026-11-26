@@ -1,0 +1,144 @@
+<details class="topic" data-track="Mô hình mua: On-Demand, Savings Plans, RI, Spot">
+<summary><span class="t-title">Mô hình mua: On-Demand, Savings Plans, RI, Spot</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Cam kết</th><th scope="col">Mức giảm tối đa (theo AWS)</th><th scope="col">Linh hoạt</th><th scope="col">Phạm vi</th></tr></thead><tbody><tr><td>Compute Savings Plans</td><td>$/giờ, 1 hoặc 3 năm</td><td>Đến 66%</td><td>Mọi family, size, Region, OS, tenancy</td><td>EC2, Fargate, Lambda</td></tr>
+<tr><td>EC2 Instance Savings Plans</td><td>$/giờ cho một family trong một Region</td><td>Đến 72%</td><td>Đổi size, OS, AZ trong family</td><td>EC2</td></tr>
+<tr><td>Database Savings Plans (12/2025)</td><td>$/giờ, 1 năm</td><td>Đến 35% (tùy loại: serverless cao hơn instance)</td><td>Giữa engine, instance family thế hệ mới, Region</td><td>Aurora, RDS, DynamoDB, ElastiCache (Valkey), DocumentDB, Neptune, Keyspaces, Timestream for InfluxDB, DMS, OpenSearch...</td></tr>
+<tr><td>SageMaker Savings Plans</td><td>$/giờ</td><td>Theo bảng giá SageMaker</td><td>Instance SageMaker AI</td><td>SageMaker AI</td></tr>
+<tr><td>Standard RI</td><td>Instance attribute, 1 hoặc 3 năm</td><td>Đến 72%</td><td>Đổi AZ/size (regional, Linux); bán trên Marketplace</td><td>EC2; RDS, ElastiCache, OpenSearch, Redshift có reserved riêng</td></tr>
+<tr><td>Convertible RI</td><td>1 hoặc 3 năm</td><td>Thấp hơn Standard</td><td>Đổi sang family/OS khác giá trị tương đương</td><td>EC2</td></tr>
+<tr><td>Spot</td><td>Không</td><td>Đến 90%</td><td>Có thể bị thu hồi với thông báo 2 phút</td><td>EC2, Fargate Spot, EMR, Batch</td></tr>
+<tr><td>On-Demand Capacity Reservation</td><td>Không kỳ hạn</td><td>Không giảm giá (kết hợp SP/RI để giảm)</td><td>Đảm bảo capacity ở AZ cụ thể</td><td>EC2</td></tr></tbody></table></div>
+<h3>Chiến lược mua theo lớp</h3>
+<pre class="flow-diagram"><code class="language-text">Tải nền ổn định 24/7 ───────→ Savings Plans / RI (cover ~ mức thấp nhất của đồ thị usage)
+Tải biến động trong ngày ─────→ On-Demand + Auto Scaling
+Tải chịu được gián đoạn ───────→ Spot (batch, CI, stateless worker, EMR task node)
+Sự kiện cần chắc chắn capacity → On-Demand Capacity Reservation (+ SP để có giá giảm)</code></pre>
+<ul><li>Mua commitment sau khi đã rightsizing; mua theo bậc (layering) thay vì một lần lớn; theo dõi utilization và coverage trong Cost Explorer/Budgets.</li>
+<li>Savings Plans áp tự động cho usage có tỷ lệ giảm cao nhất trước; RI regional không đảm bảo capacity, RI zonal có reservation capacity.</li>
+<li>Spot: đa dạng instance type và AZ, dùng <code>price-capacity-optimized</code>, xử lý rebalance recommendation và thông báo 2 phút (checkpoint, drain).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Rightsizing &amp; tìm tài nguyên lãng phí">
+<summary><span class="t-title">Rightsizing &amp; tìm tài nguyên lãng phí</span></summary>
+<div class="body">
+<h3>Công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Phát hiện</th></tr></thead><tbody><tr><td>AWS Compute Optimizer</td><td>Over/under-provisioned EC2, Auto Scaling group, EBS, Lambda (memory), ECS trên Fargate, RDS/Aurora, license thương mại; tài nguyên idle; gợi ý Graviton. Bật memory metric (CloudWatch agent) để khuyến nghị chính xác hơn.</td></tr>
+<tr><td>Cost Optimization Hub</td><td>Gom và ưu tiên khuyến nghị toàn tổ chức, ước tính tiết kiệm đã khử trùng lặp.</td></tr>
+<tr><td>Trusted Advisor</td><td>EC2 utilization thấp, EBS không gắn, Elastic IP không dùng, load balancer idle, RI sắp hết hạn.</td></tr>
+<tr><td>S3 Storage Lens</td><td>Bucket không có lifecycle, incomplete multipart upload, tỷ lệ noncurrent version, xu hướng tăng trưởng toàn tổ chức.</td></tr>
+<tr><td>Cost Explorer rightsizing / Data Exports</td><td>Phân tích theo resource ID, theo giờ.</td></tr></tbody></table></div>
+<h3>Danh sách kiểm tra lãng phí phổ biến</h3>
+<ul><li>EBS unattached, snapshot cũ không còn dùng (EBS Snapshots Archive cho snapshot giữ lâu, ít khôi phục); Recycle Bin để tránh xóa nhầm.</li>
+<li>Elastic IP không gắn, public IPv4 không cần thiết (public IPv4 tính phí theo giờ).</li>
+<li>NAT Gateway xử lý traffic tới S3/DynamoDB (đổi sang gateway endpoint).</li>
+<li>Môi trường dev/test chạy 24/7 → lập lịch tắt ngoài giờ (Instance Scheduler, EventBridge Scheduler + SSM).</li>
+<li>CloudWatch Logs giữ vô thời hạn → đặt retention, chuyển log cũ sang S3; dùng log class Infrequent Access cho log ít truy vấn.</li>
+<li>Instance thế hệ cũ → thế hệ mới/Graviton cho cùng hiệu năng giá thấp hơn.</li>
+<li>Over-provision database → Aurora Serverless v2, giảm instance class, gỡ replica không dùng.</li></ul>
+<h3>Quy trình</h3>
+<div class="flow"><div class="node">Thu thập metric đủ dài (CPU, memory, network, I/O)</div>
+<div class="arrow">↓</div>
+<div class="node">Compute Optimizer / Cost Optimization Hub đề xuất</div>
+<div class="arrow">↓</div>
+<div class="node">Kiểm thử hiệu năng trên instance mới</div>
+<div class="arrow">↓</div>
+<div class="node">Áp dụng, sau đó mới điều chỉnh commitment</div></div>
+</div>
+</details>
+<details class="topic" data-track="Storage tiering">
+<summary><span class="t-title">Storage tiering</span></summary>
+<div class="body">
+<h3>S3 storage class</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Truy cập</th><th scope="col">Thời gian lưu tối thiểu tính phí</th><th scope="col">Lấy dữ liệu</th></tr></thead><tbody><tr><td>S3 Standard</td><td>Thường xuyên</td><td>Không</td><td>Ngay</td></tr>
+<tr><td>S3 Intelligent-Tiering</td><td>Không biết trước / thay đổi</td><td>Không (phí giám sát mỗi object; object dưới 128 KB không tự chuyển tier)</td><td>Ngay ở các tier tự động; tier archive tùy chọn cần restore</td></tr>
+<tr><td>S3 Standard-IA</td><td>Ít, cần ngay khi đọc</td><td>30 ngày</td><td>Ngay, có phí truy xuất</td></tr>
+<tr><td>S3 One Zone-IA</td><td>Ít, dữ liệu tái tạo được</td><td>30 ngày</td><td>Ngay; một AZ</td></tr>
+<tr><td>S3 Glacier Instant Retrieval</td><td>Khoảng một lần mỗi quý, cần mili giây</td><td>90 ngày</td><td>Mili giây</td></tr>
+<tr><td>S3 Glacier Flexible Retrieval</td><td>Hiếm, chờ phút-giờ được</td><td>90 ngày</td><td>Expedited vài phút, Standard vài giờ, Bulk 5–12 giờ</td></tr>
+<tr><td>S3 Glacier Deep Archive</td><td>Lưu trữ dài hạn</td><td>180 ngày</td><td>Standard trong 12 giờ, Bulk trong 48 giờ</td></tr></tbody></table></div>
+<ul><li>Lifecycle rule chuyển class và expire object/noncurrent version; dọn incomplete multipart upload.</li>
+<li>Object nhỏ: chi phí transition theo request và overhead metadata có thể vượt lợi ích → gom thành file lớn trước khi archive.</li>
+<li>Mẫu truy cập không đoán được → Intelligent-Tiering thay vì tự viết lifecycle.</li></ul>
+<h3>Storage khác</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Service</th><th scope="col">Tối ưu</th></tr></thead><tbody><tr><td>EBS</td><td>gp2 → gp3 (rẻ hơn, IOPS độc lập); st1/sc1 cho dữ liệu tuần tự/lạnh; xóa volume thừa; snapshot archive.</td></tr>
+<tr><td>EFS</td><td>Lifecycle sang Infrequent Access và Archive; Elastic throughput tránh trả cho provisioned throughput dư.</td></tr>
+<tr><td>FSx</td><td>Data deduplication/compression (Windows, ONTAP), capacity pool tiering (ONTAP), SSD vs HDD.</td></tr>
+<tr><td>DynamoDB</td><td>Table class Standard-IA cho bảng lưu trữ lớn ít truy cập; TTL xóa dữ liệu hết hạn.</td></tr>
+<tr><td>Backup</td><td>Retention theo yêu cầu thật, chuyển cold storage cho backup giữ lâu.</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Chi phí data transfer &amp; mạng">
+<summary><span class="t-title">Chi phí data transfer &amp; mạng</span></summary>
+<div class="body">
+<h3>Bản đồ chi phí (nguyên tắc chung)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Luồng</th><th scope="col">Tính phí</th><th scope="col">Cách giảm</th></tr></thead><tbody><tr><td>Internet → AWS</td><td>Thường miễn phí</td><td>—</td></tr>
+<tr><td>AWS → Internet</td><td>Tính theo GB, giảm theo bậc</td><td>CloudFront (data transfer từ origin AWS tới CloudFront không tính phí, giá edge thường thấp hơn), nén dữ liệu.</td></tr>
+<tr><td>Trong cùng AZ (private IP)</td><td>Thường miễn phí</td><td>Đặt thành phần trao đổi nhiều cùng AZ khi phù hợp với HA.</td></tr>
+<tr><td>Giữa AZ</td><td>Tính mỗi chiều</td><td>Tránh chatty cross-AZ; dùng AZ-affinity routing; cân nhắc với nhu cầu HA.</td></tr>
+<tr><td>Giữa Region</td><td>Tính theo GB</td><td>Chỉ replicate dữ liệu cần thiết; nén; chọn Region gần.</td></tr>
+<tr><td>NAT Gateway</td><td>Theo giờ + theo GB xử lý</td><td>Gateway endpoint cho S3/DynamoDB (miễn phí); interface endpoint cho service gọi nhiều.</td></tr>
+<tr><td>Transit Gateway</td><td>Theo attachment/giờ + theo GB xử lý</td><td>Peering cho cặp VPC trao đổi lớn; VPC sharing giảm số attachment.</td></tr>
+<tr><td>PrivateLink interface endpoint</td><td>Theo giờ mỗi AZ + theo GB</td><td>Endpoint tập trung khi số VPC lớn (cân nhắc thêm phí TGW).</td></tr>
+<tr><td>Direct Connect</td><td>Phí port/giờ + data transfer out với giá thấp hơn Internet</td><td>Lưu lượng ra on-prem lớn và ổn định → DX rẻ hơn VPN qua Internet.</td></tr></tbody></table></div>
+<h3>Mẫu tối ưu thường gặp</h3>
+<pre class="flow-diagram"><code class="language-text">Trước: EC2 private → NAT Gateway → Internet → S3   (phí NAT xử lý mỗi GB)
+Sau  : EC2 private → S3 gateway endpoint → S3      (không phí endpoint)
+
+Trước: User → ALB → EC2 trả file 5 GB trực tiếp    (DTO Internet từ Region)
+Sau  : User → CloudFront → S3 (OAC)                 (cache tại edge, origin fetch miễn phí)</code></pre>
+<ul><li>Mô hình hóa data transfer trước khi chọn kiến trúc: active-active đa Region nhân đôi phí replication; egress tập trung tăng phí TGW.</li>
+<li>Kinesis/MSK consumer ở AZ khác broker cũng phát sinh phí cross-AZ; một số service (ví dụ MSK, RDS Multi-AZ replication) có quy tắc riêng, đọc kỹ trang giá khi tính.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Lựa chọn kiến trúc tối ưu chi phí">
+<summary><span class="t-title">Lựa chọn kiến trúc tối ưu chi phí</span></summary>
+<div class="body">
+<h3>Compute theo hồ sơ tải</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hồ sơ tải</th><th scope="col">Lựa chọn tiết kiệm</th></tr></thead><tbody><tr><td>Sự kiện thưa, spiky</td><td>Lambda (Graviton/arm64, tinh chỉnh memory bằng Lambda Power Tuning)</td></tr>
+<tr><td>Container chạy liên tục, utilization cao</td><td>ECS/EKS trên EC2 + Savings Plans, Spot cho phần stateless</td></tr>
+<tr><td>Container tải biến động, ít vận hành</td><td>Fargate (+ Fargate Spot cho task chịu gián đoạn, Compute SP)</td></tr>
+<tr><td>Batch lớn, không gấp</td><td>AWS Batch / EMR với Spot, Step Functions điều phối</td></tr>
+<tr><td>Orchestration khối lượng lớn ngắn</td><td>Step Functions Express thay Standard</td></tr></tbody></table></div>
+<h3>Database</h3>
+<ul><li>DynamoDB on-demand cho tải khó đoán; provisioned + auto scaling + reserved capacity cho tải ổn định.</li>
+<li>Aurora I/O-Optimized khi I/O chiếm tỷ trọng lớn; Serverless v2 cho tải dao động; tắt cluster dev ngoài giờ.</li>
+<li>Read replica thay vì scale up writer; cache giảm số đọc tốn kém.</li>
+<li>License: chuyển engine thương mại sang Aurora PostgreSQL/MySQL; BYOL với Dedicated Host khi license tính theo socket/core; AWS License Manager theo dõi.</li></ul>
+<h3>Managed service giảm chi phí tổng</h3>
+<p>TCO gồm cả công vận hành: managed service (Fargate, Aurora, DynamoDB, OpenSearch Serverless) có đơn giá cao hơn nhưng loại bỏ patch, scaling, HA tự làm. Đề thi thường ưu tiên đáp án "most cost-effective" <em>và</em> đáp ứng đủ yêu cầu; đáp án rẻ nhất nhưng thiếu HA hoặc tăng vận hành thường sai.</p>
+<h3>Observability tiết kiệm</h3>
+<ul><li><strong>Lọc</strong>: bỏ log debug ở production, mức log cấu hình động; chỉ subscription những log group cần chuyển đi.</li>
+<li><strong>Gộp metric</strong>: dùng EMF/metric thay vì ghi và truy vấn từng dòng log khi chỉ cần số liệu; tránh dimension cardinality cao (mỗi tổ hợp dimension là một metric tính phí); sampling trace X-Ray/ADOT.</li>
+<li><strong>Retention</strong>: đặt retention cho mọi log group (mặc định là giữ vĩnh viễn); log ít đọc dùng log class Essentials (trước đây là Infrequent Access: ingest rẻ hơn, vẫn query bằng Logs Insights, nhưng không có metric filter, subscription filter, Live Tail; không đổi class sau khi tạo); lưu dài hạn ở S3 + lifecycle sang Glacier, truy vấn bằng Athena.</li>
+<li>Điều chỉnh tỷ lệ lấy mẫu RUM, tần suất canary, số alarm/dashboard không dùng.</li></ul>
+<h3>Workload AI/ML</h3>
+<p>Đòn bẩy chính: Flex tier hoặc batch inference cho việc không gấp (rẻ hơn khoảng 50%), prompt caching cho ngữ cảnh lặp lại, model nhỏ nhất đạt chất lượng, global cross-Region inference (rẻ hơn khoảng 10%, không phí định tuyến) khi không bị ràng buộc data residency, SageMaker async/serverless scale về 0. Chi tiết: nhóm Bảo mật, quản trị &amp; chi phí AI.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Tải EC2 ổn định nhưng sẽ chuyển dần sang Fargate và Lambda trong 2 năm</td><td>Compute Savings Plans</td><td>Áp cho EC2, Fargate, Lambda, mọi Region/family. Bẫy: EC2 Instance SP/Standard RI khóa vào family.</td></tr>
+<tr><td>Tải m-family ổn định 3 năm ở một Region, muốn giảm tối đa</td><td>EC2 Instance Savings Plans 3 năm (all upfront nếu có vốn)</td><td>Mức giảm cao nhất cho EC2. Bẫy: Compute SP linh hoạt hơn nhưng giảm ít hơn.</td></tr>
+<tr><td>Cần chắc chắn có 50 instance trong một AZ cho sự kiện 2 tuần</td><td>On-Demand Capacity Reservation (kết hợp SP sẵn có)</td><td>Đảm bảo capacity, không cam kết dài. Bẫy: regional RI không đảm bảo capacity.</td></tr>
+<tr><td>Xử lý video batch hằng đêm, có thể chạy lại</td><td>Spot (đa instance type, price-capacity-optimized) qua AWS Batch</td><td>Giảm đến 90%. Bẫy: On-Demand hoặc RI cho tải không liên tục.</td></tr>
+<tr><td>Log S3 truy cập nhiều 30 ngày đầu, sau đó hiếm, giữ 7 năm cho audit</td><td>Lifecycle: Standard → Standard-IA (30 ngày) → Glacier Flexible/Deep Archive → expire</td><td>Mẫu truy cập biết trước. Bẫy: Intelligent-Tiering tốn phí giám sát khi đã biết mẫu.</td></tr>
+<tr><td>Dataset dùng bởi nhiều team, mẫu truy cập không đoán được</td><td>S3 Intelligent-Tiering</td><td>Tự chuyển tier, không phí truy xuất. Bẫy: Standard-IA bị phí truy xuất khi truy cập thường.</td></tr>
+<tr><td>Hóa đơn NAT Gateway cao, phần lớn traffic tới S3</td><td>S3 gateway endpoint</td><td>Miễn phí, bỏ qua NAT. Bẫy: thêm NAT Gateway mỗi AZ (chỉ tăng chi phí).</td></tr>
+<tr><td>File tải về lớn cho người dùng toàn cầu, chi phí DTO cao</td><td>CloudFront trước S3/ALB</td><td>Cache, origin fetch miễn phí. Bẫy: S3 Transfer Acceleration (tăng tốc upload, tốn thêm phí).</td></tr>
+<tr><td>Lambda tốn nhiều, chạy x86, memory đặt tùy ý</td><td>Chuyển arm64 (Graviton), tinh chỉnh memory bằng Power Tuning</td><td>Giảm đơn giá và thời gian chạy. Bẫy: giảm memory tối thiểu có thể làm chạy lâu hơn và đắt hơn.</td></tr>
+<tr><td>Hàng trăm EBS volume gp2</td><td>Chuyển gp3 (Elastic Volumes, không downtime)</td><td>Rẻ hơn, IOPS độc lập. Bẫy: snapshot rồi tạo lại volume.</td></tr>
+<tr><td>Hóa đơn CloudWatch Logs tăng mạnh: log debug ingest hàng TB, giữ vĩnh viễn, hiếm khi đọc</td><td>Giảm mức log, đặt retention cho log group, log ít đọc dùng log class Essentials hoặc chuyển S3 + Glacier, truy vấn bằng Athena</td><td>Cắt cả phí ingest và lưu trữ. Bẫy: chỉ export sang S3 nhưng vẫn ingest và giữ toàn bộ trong CloudWatch.</td></tr>
+<tr><td>Ứng dụng phân loại email bằng LLM, xử lý trong 24 giờ là đủ, cần giảm chi phí</td><td>Bedrock batch inference hoặc Flex tier</td><td>Rẻ hơn khoảng 50% so với on-demand Standard. Bẫy: Provisioned Throughput cho tải không liên tục.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cost-optimization" class="exam-tips"><h3 id="exam-tips-cost-optimization">Tóm tắt</h3><div class="body">
+<ul><li>Compute SP (đến 66%, EC2/Fargate/Lambda) vs EC2 Instance SP / Standard RI (đến 72%, khóa family) vs Spot (đến 90%, thu hồi sau 2 phút). Database SP (1 năm, đến 35%). Capacity Reservation đảm bảo capacity, không giảm giá.</li>
+<li>Rightsizing trước, commitment sau: Compute Optimizer, Cost Optimization Hub, Trusted Advisor, S3 Storage Lens.</li>
+<li>S3: lifecycle khi biết mẫu truy cập, Intelligent-Tiering khi không biết; nhớ thời gian lưu tối thiểu 30/90/180 ngày.</li>
+<li>Data transfer: gateway endpoint thay NAT, CloudFront thay DTO trực tiếp, tránh chatty cross-AZ/Region, cân nhắc phí TGW.</li>
+<li>Đáp án đúng là rẻ nhất <em>trong số</em> các phương án đáp ứng đủ yêu cầu.</li>
+<li>Observability: lọc log, gộp metric (EMF, tránh cardinality cao), retention cho mọi log group, log class Essentials, S3 + Glacier. AI: Flex/batch, prompt caching, model nhỏ, global CRIS.</li></ul>
+</div></aside>

@@ -1,0 +1,163 @@
+<details class="topic" data-track="Chọn load balancer">
+<summary><span class="t-title">Chọn load balancer</span></summary>
+<div class="body">
+<h3>Ba họ load balancer</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Họ</th><th scope="col">Mode</th><th scope="col">Phạm vi</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Application Load Balancer (L7, HTTP/HTTPS)</td><td>Global external</td><td>Global (Premium Tier)</td><td>Một anycast IP toàn cầu, backend nhiều region, Cloud CDN, Cloud Armor, managed SSL</td></tr>
+<tr><td>Application Load Balancer</td><td>Regional external / Regional internal / Cross-region internal</td><td>Regional hoặc cross-region</td><td>Regional external dùng được Standard Tier; internal cho microservice nội bộ</td></tr>
+<tr><td>Proxy Network Load Balancer (L4 TCP, SSL offload tùy chọn)</td><td>Global/Regional external, Regional/Cross-region internal</td><td>Global hoặc regional</td><td>TCP không phải HTTP, cần proxy; không giữ client IP</td></tr>
+<tr><td>Passthrough Network Load Balancer (L4)</td><td>External (regional), Internal (regional)</td><td>Regional</td><td>TCP/UDP/ICMP/ESP..., <strong>giữ nguyên client IP</strong>, backend trả lời trực tiếp; internal dùng làm next hop</td></tr></tbody></table></div>
+<h3>Cây quyết định</h3>
+<pre class="flow-diagram"><code class="language-text">Traffic HTTP(S)?
+├─ Có → Application Load Balancer
+│       ├─ người dùng Internet toàn cầu / nhiều region / CDN / WAF → Global external
+│       ├─ chỉ một region, cần Standard Tier hoặc residency          → Regional external
+│       └─ client trong VPC/hybrid                                   → Internal (regional / cross-region)
+└─ Không (TCP/UDP)
+        ├─ cần giữ client IP, UDP, protocol khác TCP                 → Passthrough NLB (external/internal)
+        └─ TCP cần proxy/SSL offload, toàn cầu                       → Proxy NLB (global external)</code></pre>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Global external Application LB</td><td>CloudFront + ALB (AWS ALB là regional; Google có một IP anycast toàn cầu)</td></tr>
+<tr><td>Passthrough NLB</td><td>NLB</td></tr>
+<tr><td>Cloud Armor</td><td>AWS WAF + Shield</td></tr>
+<tr><td>Cloud DNS</td><td>Route 53 (hosted zone public/private)</td></tr>
+<tr><td>Cloud NAT</td><td>NAT Gateway (Cloud NAT là cấu hình phần mềm trên Cloud Router, không có máy NAT)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Triển khai External Application Load Balancer">
+<summary><span class="t-title">Triển khai External Application Load Balancer</span></summary>
+<div class="body">
+<h3>Thành phần</h3>
+<div class="flow"><div class="node">Forwarding rule (IP + port 443)</div>
+<div class="arrow">↓</div>
+<div class="node">Target HTTPS proxy (SSL certificate)</div>
+<div class="arrow">↓</div>
+<div class="node">URL map (host/path → backend)</div>
+<div class="arrow">↓</div>
+<div class="node">Backend service (health check, Cloud CDN, Cloud Armor, session affinity) / backend bucket</div>
+<div class="arrow">↓</div>
+<div class="node">Backend: MIG, NEG (zonal, serverless cho Cloud Run, Internet NEG), Cloud Storage bucket</div></div>
+<pre><code class="language-bash">gcloud compute instance-groups managed set-named-ports web-mig --region=asia-southeast1 \
+    --named-ports=http:80
+gcloud compute health-checks create http hc-web --port=80 --request-path=/healthz
+gcloud compute backend-services create web-bes --global --protocol=HTTP --port-name=http \
+    --health-checks=hc-web --load-balancing-scheme=EXTERNAL_MANAGED
+gcloud compute backend-services add-backend web-bes --global \
+    --instance-group=web-mig --instance-group-region=asia-southeast1
+gcloud compute url-maps create web-map --default-service=web-bes
+gcloud compute ssl-certificates create web-cert --domains=www.example.com --global
+gcloud compute target-https-proxies create web-proxy --url-map=web-map --ssl-certificates=web-cert
+gcloud compute addresses create web-ip --global
+gcloud compute forwarding-rules create web-fr --global --load-balancing-scheme=EXTERNAL_MANAGED \
+    --address=web-ip --target-https-proxy=web-proxy --ports=443
+
+# Cloud Run làm backend: serverless NEG
+gcloud compute network-endpoint-groups create run-neg --region=asia-southeast1 \
+    --network-endpoint-type=serverless --cloud-run-service=web</code></pre>
+<ul><li>Firewall phải cho phép health check/proxy từ <code>35.191.0.0/16</code> và <code>130.211.0.0/22</code> tới backend VM.</li>
+<li>Google-managed SSL certificate chỉ cấp khi DNS của domain trỏ về IP của LB.</li>
+<li>Thêm Cloud CDN (cache nội dung tĩnh) và Cloud Armor security policy (WAF, chặn IP/geo, rate limit) trên backend service.</li>
+<li>URL map định tuyến <code>/api/*</code> → backend API, <code>/static/*</code> → backend bucket.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Network Service Tiers và địa chỉ IP">
+<summary><span class="t-title">Network Service Tiers và địa chỉ IP</span></summary>
+<div class="body">
+<h3>Premium vs Standard Tier</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Premium (mặc định)</th><th scope="col">Standard</th></tr></thead><tbody><tr><td>Đường đi</td><td>Đi trên mạng riêng của Google tới PoP gần người dùng nhất</td><td>Rời mạng Google gần region của resource, đi qua Internet công cộng</td></tr>
+<tr><td>Hiệu năng</td><td>Độ trễ thấp, ổn định</td><td>Tương đương ISP thông thường</td></tr>
+<tr><td>Load balancer</td><td>Hỗ trợ global external LB (IP global)</td><td>Chỉ LB regional (IP regional), backend một region</td></tr>
+<tr><td>Chi phí egress</td><td>Cao hơn</td><td>Thấp hơn</td></tr>
+<tr><td>Khác</td><td>Cloud CDN, Cloud VPN chỉ dùng Premium</td><td>—</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud compute project-info update --default-network-tier=STANDARD    # mặc định cho project
+gcloud compute addresses create web-std-ip --region=asia-southeast1 --network-tier=STANDARD</code></pre>
+<p>Tier đặt ở cấp project (mặc định) hoặc từng resource (VM, forwarding rule, template); cấp resource ghi đè cấp project.</p>
+<h3>Địa chỉ IP tĩnh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>External regional</td><td>VM, regional LB, Cloud NAT (IP thủ công)</td></tr>
+<tr><td>External global</td><td>Global external Application/Proxy LB</td></tr>
+<tr><td>Internal (subnet)</td><td>Giữ IP nội bộ cố định cho VM/ILB (DB, DNS server)</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud compute addresses create web-ip --region=asia-southeast1
+gcloud compute addresses create db-ip --region=asia-southeast1 --subnet=web-sg --addresses=10.10.0.50
+# Giữ lại IP ephemeral đang dùng thành static (promote)
+gcloud compute addresses create keep-ip --region=asia-southeast1 --addresses=34.87.10.20
+gcloud compute instances create api-1 --zone=asia-southeast1-b --address=web-ip --private-network-ip=10.10.0.50
+gcloud compute addresses list --filter="status=RESERVED"   # IP đã giữ nhưng chưa gắn (vẫn tính phí)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Route và mở rộng subnet">
+<summary><span class="t-title">Route và mở rộng subnet</span></summary>
+<div class="body">
+<h3>Các loại route</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Tạo bởi</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Subnet route</td><td>Hệ thống khi tạo subnet</td><td>Không xóa được khi subnet còn</td></tr>
+<tr><td>Default route <code>0.0.0.0/0</code></td><td>Hệ thống, next hop default Internet gateway</td><td>Xóa được để cô lập VPC khỏi Internet (cẩn thận Private Google Access)</td></tr>
+<tr><td>Custom static route</td><td>Bạn tạo</td><td>Next hop: instance (appliance), IP, internal passthrough NLB, VPN tunnel, Internet gateway; có priority, giới hạn theo network tag</td></tr>
+<tr><td>Dynamic route</td><td>Cloud Router (BGP)</td><td>Từ VPN/Interconnect; regional hoặc global dynamic routing</td></tr></tbody></table></div>
+<p>Chọn route: prefix dài nhất (cụ thể nhất) trước, cùng prefix thì priority số nhỏ hơn thắng.</p>
+<pre><code class="language-bash">gcloud compute routes create via-fw --network=prod-vpc --destination-range=0.0.0.0/0 \
+    --next-hop-ilb=fw-ilb-fr --next-hop-ilb-region=asia-southeast1 --priority=800 --tags=egress-inspect
+gcloud compute routes create to-lab --network=prod-vpc --destination-range=192.168.50.0/24 \
+    --next-hop-instance=router-vm --next-hop-instance-zone=asia-southeast1-b --priority=1000
+gcloud compute routes list --filter="network:prod-vpc"</code></pre>
+<p>VM làm next hop phải bật <code>--can-ip-forward</code> khi tạo.</p>
+<h3>Mở rộng subnet IPv4</h3>
+<ul><li>Chỉ <strong>mở rộng</strong> primary range (giảm prefix length, ví dụ /24 → /20); <strong>không thu nhỏ</strong>, không hoàn tác.</li>
+<li>Không gián đoạn traffic; dải mới không được trùng subnet khác/peer.</li>
+<li>Subnet auto mode chỉ mở rộng tối đa tới /16. Subnet chỉ dùng cho proxy của load balancer không mở rộng được.</li>
+<li>Nhớ cập nhật firewall rule hoặc authorized networks đang tham chiếu dải cũ.</li></ul>
+<pre><code class="language-bash">gcloud compute networks subnets expand-ip-range web-sg --region=asia-southeast1 --prefix-length=19</code></pre>
+<p>Hết IP cho GKE Pod: thêm secondary range mới cho Pod (discontiguous multi-Pod CIDR) thay vì đổi range cũ.</p>
+</div>
+</details>
+<details class="topic" data-track="Cloud DNS và Cloud NAT">
+<summary><span class="t-title">Cloud DNS và Cloud NAT</span></summary>
+<div class="body">
+<h3>Cloud DNS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại zone / tính năng</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Public zone</td><td>Domain công khai trên Internet; bật DNSSEC; đổi NS ở registrar sang Cloud DNS</td></tr>
+<tr><td>Private zone</td><td>Tên nội bộ chỉ resolve trong các VPC được chọn</td></tr>
+<tr><td>Forwarding zone</td><td>Chuyển truy vấn domain on-prem (<code>corp.local</code>) tới DNS server on-prem</td></tr>
+<tr><td>Peering zone</td><td>Dùng DNS của VPC khác (ví dụ Shared VPC host/hub)</td></tr>
+<tr><td>Server policy inbound forwarding</td><td>On-prem resolve được private zone của Google Cloud qua VPN/Interconnect</td></tr></tbody></table></div>
+<pre><code class="language-bash">gcloud dns managed-zones create example-pub --dns-name=example.com. --description="public"
+gcloud dns record-sets create www.example.com. --zone=example-pub --type=A --ttl=300 \
+    --rrdatas=203.0.113.10
+gcloud dns managed-zones create corp-int --dns-name=corp.internal. --visibility=private \
+    --networks=prod-vpc --description="private"
+gcloud dns managed-zones create onprem-fwd --dns-name=corp.local. --visibility=private \
+    --networks=prod-vpc --forwarding-targets=192.168.1.53 --description="to on-prem"
+gcloud dns policies create allow-inbound --networks=prod-vpc --enable-inbound-forwarding \
+    --description="on-prem resolves GCP"
+gcloud dns record-sets list --zone=example-pub</code></pre>
+<h3>Cloud NAT</h3>
+<ul><li>Cho VM/GKE node <strong>không có external IP</strong> đi ra Internet (cập nhật OS, gọi API bên ngoài). Chỉ chiều <strong>outbound</strong>; Internet không kết nối vào được.</li>
+<li>Cấu hình theo <strong>region + VPC</strong>, gắn với Cloud Router; không có VM NAT để quản lý.</li>
+<li>IP NAT: tự cấp (auto-allocate) hoặc chọn IP tĩnh thủ công (khi bên ngoài cần allowlist IP cố định).</li>
+<li>Bật logging để debug lỗi cạn port; điều chỉnh min ports per VM / dynamic port allocation khi nhiều kết nối.</li>
+<li>Gọi Google API không cần NAT nếu bật Private Google Access.</li></ul>
+<pre><code class="language-bash">gcloud compute routers create nat-router --network=prod-vpc --region=asia-southeast1
+gcloud compute addresses create nat-ip-1 --region=asia-southeast1
+gcloud compute routers nats create nat-sg --router=nat-router --region=asia-southeast1 \
+    --nat-all-subnet-ip-ranges --nat-external-ip-pool=nat-ip-1 --enable-logging</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Web HTTPS cho người dùng nhiều châu lục, một IP, backend ở 2 region</td><td>Global external Application Load Balancer (Premium Tier)</td><td>Regional LB không dùng chung IP cho nhiều region</td></tr>
+<tr><td>Game server UDP cần thấy IP thật của client</td><td>External passthrough Network Load Balancer</td><td>Proxy LB không giữ client IP và không hỗ trợ UDP như vậy</td></tr>
+<tr><td>Microservice nội bộ gọi nhau qua HTTP, route theo path</td><td>Internal Application Load Balancer</td><td>External LB phơi ra Internet</td></tr>
+<tr><td>Giảm chi phí egress, chấp nhận hiệu năng Internet thường, chỉ một region</td><td>Standard Tier + regional LB</td><td>Global LB yêu cầu Premium</td></tr>
+<tr><td>Đối tác cần allowlist IP cố định cho traffic ra từ VM private</td><td>Cloud NAT với IP tĩnh chỉ định thủ công</td><td>Auto-allocate có thể đổi IP khi scale</td></tr>
+<tr><td>Subnet /24 sắp hết IP, không được downtime</td><td><code>expand-ip-range</code> sang prefix ngắn hơn</td><td>Không thu nhỏ lại được; tạo subnet mới phải di chuyển VM</td></tr>
+<tr><td>VM on-prem cần resolve <code>db.corp.internal</code> của private zone</td><td>DNS server policy inbound forwarding + DNS on-prem forward tới IP inbound</td><td>Forwarding zone là chiều ngược lại (GCP → on-prem)</td></tr>
+<tr><td>VM Google Cloud cần resolve domain on-prem</td><td>Cloud DNS forwarding zone</td><td>Sửa <code>/etc/hosts</code> trên từng VM không quản lý được</td></tr>
+<tr><td>Ép mọi traffic ra Internet qua firewall appliance</td><td>Custom static route <code>0.0.0.0/0</code> next hop internal passthrough NLB/VM appliance, priority cao hơn default route</td><td>VM appliance phải bật can-ip-forward</td></tr>
+<tr><td>VM bị đổi external IP sau khi stop/start, DNS hỏng</td><td>Promote IP thành static (hoặc reserve và gán)</td><td>Ephemeral IP có thể thay đổi</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-services" class="exam-tips"><h3 id="exam-tips-network-services">Tóm tắt</h3><div class="body">
+<ul><li>HTTP(S) → Application LB (global external cho toàn cầu, regional, internal); TCP proxy → Proxy NLB; giữ client IP/UDP → Passthrough NLB.</li>
+<li>LB: forwarding rule → target proxy → URL map → backend service → MIG/NEG/bucket; firewall cho 35.191.0.0/16, 130.211.0.0/22.</li>
+<li>Premium (mặc định, global LB, mạng Google) vs Standard (rẻ hơn, regional).</li>
+<li>Static IP: regional/global/internal; promote ephemeral; IP reserved không dùng vẫn tính phí.</li>
+<li>Route: prefix dài nhất rồi priority; subnet chỉ mở rộng, không thu nhỏ.</li>
+<li>Cloud DNS public/private/forwarding/peering, inbound server policy; Cloud NAT outbound-only theo region qua Cloud Router.</li></ul>
+</div></aside>

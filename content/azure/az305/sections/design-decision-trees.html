@@ -1,0 +1,97 @@
+<details class="topic" data-track="Cách đọc đề AZ-305">
+<summary><span class="t-title">Cách đọc đề AZ-305</span></summary>
+<div class="body">
+<p>Đề AZ-305 thường gồm case study (mô tả hiện trạng, yêu cầu nghiệp vụ, yêu cầu kỹ thuật) và câu hỏi "You need to recommend...". Gạch chân các từ khóa ràng buộc rồi loại đáp án vi phạm bất kỳ ràng buộc nào.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Từ khóa trong đề</th><th scope="col">Hướng đáp án</th></tr></thead><tbody><tr><td>"minimize administrative effort", "minimize management overhead"</td><td>PaaS/serverless/managed: App Service, Container Apps, SQL Database/MI, Azure Policy ở MG, accelerator</td></tr>
+<tr><td>"minimize cost"</td><td>Tier thấp nhất đạt yêu cầu: LRS/ZRS thay GRS nếu không cần region, serverless, Spot, reservation, Archive, geo-restore thay geo-replication</td></tr>
+<tr><td>"must remain available if a zone fails"</td><td>Zone-redundant (ZRS, SQL zone redundancy, VM trải zone)</td></tr>
+<tr><td>"if a region fails"</td><td>Multi-region: GZRS, failover group, ASR, Front Door/Traffic Manager</td></tr>
+<tr><td>"without code changes" / "minimal changes"</td><td>Rehost/replatform: SQL MI, App Service, AVS, Cosmos DB API tương thích</td></tr>
+<tr><td>"least privilege"</td><td>Role hẹp nhất, scope hẹp nhất, managed identity, PIM</td></tr>
+<tr><td>"must not traverse the internet"</td><td>ExpressRoute, private endpoint, Private Link</td></tr>
+<tr><td>"data residency", "must remain in country X"</td><td>Policy allowed locations, chọn region/redundancy trong cùng geography, workspace theo region</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Cây quyết định compute">
+<summary><span class="t-title">Cây quyết định compute</span></summary>
+<div class="body">
+<div class="flow"><div class="node">Migrate nguyên trạng (lift-and-shift)?</div><div class="arrow">↓ Có</div><div class="node">Môi trường VMware, cần giữ công cụ → Azure VMware Solution; còn lại → Azure VM / VMSS</div><div class="arrow">↓ Không (xây mới / modernize)</div><div class="node">Cần toàn quyền OS, phần mềm không container hóa được? → VM</div><div class="arrow">↓ Không</div><div class="node">Web app/API HTTP đơn giản, không container? → App Service</div><div class="arrow">↓ Container</div><div class="node">Cần Kubernetes API/CRD/kiểm soát cluster? → AKS (Automatic để giảm vận hành). Không → Container Apps. Task ngắn đơn lẻ → ACI</div><div class="arrow">↓ Event-driven, đoạn code ngắn</div><div class="node">Azure Functions (Flex Consumption); workflow tích hợp connector → Logic Apps</div><div class="arrow">↓ Hàng nghìn task song song/HPC</div><div class="node">Azure Batch (Spot pool) / CycleCloud</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VM</th><th scope="col">App Service</th><th scope="col">AKS</th><th scope="col">Container Apps</th><th scope="col">Functions</th></tr></thead><tbody><tr><td>Kiểm soát</td><td>Cao nhất</td><td>Thấp</td><td>Cao</td><td>Trung bình</td><td>Thấp nhất</td></tr>
+<tr><td>Vận hành</td><td>Cao</td><td>Thấp</td><td>Trung bình–cao</td><td>Thấp</td><td>Thấp nhất</td></tr>
+<tr><td>Scale to zero</td><td>Không</td><td>Không</td><td>Node pool user có thể về 0</td><td>Có</td><td>Có (Flex/Consumption)</td></tr>
+<tr><td>Đơn vị triển khai</td><td>Image/VM</td><td>Code/container</td><td>Container</td><td>Container</td><td>Code</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Cây quyết định storage &amp; database">
+<summary><span class="t-title">Cây quyết định storage &amp; database</span></summary>
+<div class="body">
+<h3>Database</h3>
+<div class="flow"><div class="node">Dữ liệu quan hệ, cần ACID/SQL?</div><div class="arrow">↓ Có</div><div class="node">Engine SQL Server? → cần tính năng instance/lift-and-shift: SQL MI; cần OS: SQL on VM; app mới: SQL Database (Hyperscale nếu rất lớn). PostgreSQL/MySQL → Flexible Server</div><div class="arrow">↓ Không (JSON, key-value, graph, wide-column)</div><div class="node">Global distribution, độ trễ ms, scale không giới hạn → Cosmos DB (chọn API theo app); key-value đơn giản rẻ → Table Storage; cache → Azure Managed Redis</div><div class="arrow">↓ Analytics</div><div class="node">Data warehouse/lakehouse → Fabric (hoặc Synapse hiện có); Spark → Databricks; time-series/log → Data Explorer</div></div>
+<h3>Storage phi cấu trúc và file</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Chọn</th></tr></thead><tbody><tr><td>Object (ảnh, video, backup, log)</td><td>Blob Storage (tier Hot/Cool/Cold/Archive)</td></tr>
+<tr><td>Data lake cho analytics</td><td>ADLS (GPv2 + hierarchical namespace)</td></tr>
+<tr><td>File share SMB/NFS lift-and-shift</td><td>Azure Files (+ File Sync cho hybrid)</td></tr>
+<tr><td>NAS hiệu năng cao, SAP/Oracle/HPC</td><td>Azure NetApp Files</td></tr>
+<tr><td>Disk cho VM</td><td>Managed Disks (Ultra/Premium SSD v2 cho IO cao)</td></tr>
+<tr><td>Queue đơn giản dung lượng lớn</td><td>Queue Storage</td></tr></tbody></table></div>
+<h3>Redundancy</h3>
+<div class="flow flow-h"><div class="node">Chỉ cần chống lỗi phần cứng → LRS</div><div class="arrow">→</div><div class="node">Mất zone → ZRS</div><div class="arrow">→</div><div class="node">Mất region → GRS</div><div class="arrow">→</div><div class="node">Cả hai → GZRS; đọc secondary → RA-</div></div>
+</div>
+</details>
+<details class="topic" data-track="Cây quyết định networking, messaging &amp; identity">
+<summary><span class="t-title">Cây quyết định networking, messaging &amp; identity</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Quyết định</th><th scope="col">Nếu...</th><th scope="col">Thì chọn</th></tr></thead><tbody><tr><td>Load balancer</td><td>HTTP global / HTTP regional / L4 regional / L4 global (DNS)</td><td>Front Door / Application Gateway / Standard LB / Traffic Manager hoặc cross-region LB</td></tr>
+<tr><td>Hybrid connectivity</td><td>Nhanh, rẻ, chấp nhận internet / riêng, ổn định, băng thông lớn / nhiều chi nhánh + region</td><td>VPN Gateway / ExpressRoute / Virtual WAN</td></tr>
+<tr><td>Truy cập PaaS riêng tư</td><td>Từ on-prem hoặc chống exfiltration / chỉ từ VNet, miễn phí</td><td>Private endpoint / service endpoint</td></tr>
+<tr><td>Outbound internet</td><td>Mặc định / cần kiểm tra FQDN, IDPS</td><td>NAT Gateway / Azure Firewall</td></tr>
+<tr><td>Messaging</td><td>Lệnh nghiệp vụ, FIFO, transaction / event trạng thái rời rạc / stream lớn, replay / queue đơn giản rẻ</td><td>Service Bus / Event Grid / Event Hubs / Queue Storage</td></tr>
+<tr><td>Xác thực hybrid</td><td>Mặc định / cấm hash trên cloud / IdP đặc thù</td><td>PHS / PTA / federation</td></tr>
+<tr><td>Danh tính bên ngoài</td><td>Partner / khách hàng (CIAM)</td><td>B2B collaboration / External ID external tenant</td></tr>
+<tr><td>Quản lý khóa</td><td>Secret+key thông thường / HSM single-tenant cho PaaS / HSM cho app IaaS PKCS#11</td><td>Key Vault / Managed HSM / Cloud HSM</td></tr>
+<tr><td>Backup vs DR</td><td>Chống xóa/ransomware / chạy lại ở region khác trong phút–giờ</td><td>Azure Backup (immutable vault) / Site Recovery</td></tr>
+<tr><td>Monitoring guest OS</td><td>Mọi VM/Arc server</td><td>AMA + DCR (không dùng MMA)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Mẫu kiến trúc tham chiếu">
+<summary><span class="t-title">Mẫu kiến trúc tham chiếu</span></summary>
+<div class="body">
+<h3>Web app zone-redundant, multi-region (baseline)</h3>
+<pre class="flow-diagram"><code class="language-text">Users ─→ Front Door Premium (WAF, cache) ──Private Link──┬─→ Region A (active)
+                                                        │     App Service P1v3 zone-redundant (VNet integration)
+                                                        │     Azure SQL BC zone-redundant ── failover group ──┐
+                                                        │     Azure Managed Redis, Key Vault, App Config      │
+                                                        └─→ Region B (passive/active) ←──────────────────────┘
+Identity: Entra ID + managed identity │ Monitor: App Insights + Log Analytics │ Deploy: Bicep + GitHub Actions (OIDC)</code></pre>
+<h3>Event-driven ingestion</h3>
+<pre class="flow-diagram"><code class="language-text">Devices ─→ IoT Hub/Event Hubs ─┬─→ Stream Analytics ─→ Cosmos DB (hot path, dashboard)
+                                ├─→ Capture ─→ ADLS ─→ Fabric/Databricks (cold path)
+                                └─→ Functions (alert) ─→ Service Bus ─→ hệ thống xử lý đơn</code></pre>
+<h3>Enterprise landing zone hybrid</h3>
+<pre class="flow-diagram"><code class="language-text">On-prem ═ ExpressRoute (2 circuit) + VPN backup ═→ Hub (Connectivity sub): ER/VPN gateway AZ,
+     Azure Firewall Premium, DNS Private Resolver, Bastion
+     ├─ Spoke Corp (MG Corp): workload private, private endpoint, UDR → Firewall
+     └─ Spoke Online (MG Online): App Gateway WAF / Front Door
+Management sub: Log Analytics + Sentinel │ Identity sub: AD DS DC │ Policy + RBAC ở management group</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Startup cần API container scale theo request, về 0 ban đêm, đội nhỏ không biết Kubernetes</td><td>Azure Container Apps</td><td>AKS tốn vận hành; VMSS không scale to zero và phải quản lý OS.</td></tr>
+<tr><td>Hệ thống lưu ảnh người dùng, truy cập nhiều tuần đầu rồi hiếm, chịu được mất một zone, chi phí thấp</td><td>Blob ZRS + lifecycle Hot → Cool → Cold</td><td>GZRS đắt hơn mức yêu cầu; Archive không dùng được với ZRS và cần rehydrate.</td></tr>
+<tr><td>Ứng dụng SQL Server dùng SQL Agent, linked server, cần PaaS, không đổi code</td><td>Azure SQL Managed Instance</td><td>SQL Database thiếu tính năng instance; VM tăng quản trị.</td></tr>
+<tr><td>Game toàn cầu lưu trạng thái người chơi, ghi độ trễ thấp ở mọi châu lục</td><td>Cosmos DB multi-region writes</td><td>Azure SQL chỉ ghi một primary; Table Storage không multi-region write.</td></tr>
+<tr><td>Ứng dụng web hai region cần một endpoint toàn cầu với WAF và failover tự động</td><td>Front Door + WAF</td><td>Traffic Manager không có WAF; Application Gateway là regional.</td></tr>
+<tr><td>Kết nối 3 VNet spoke và on-prem; spoke phải đi qua firewall khi nói chuyện với nhau; một region</td><td>Hub-spoke với Azure Firewall + UDR, gateway transit</td><td>Virtual WAN chạy được nhưng đắt và thừa cho một region với ít VNet; mesh peering không đi qua firewall.</td></tr>
+<tr><td>SLA tổng ≥ 99,99% cho web (App Service 99,95%) + DB (SQL 99,99%)</td><td>Triển khai hai region + Front Door (song song) hoặc zone redundancy cho cả hai tầng</td><td>Một region nối tiếp chỉ ≈ 99,94%; tăng SKU không đổi SLA cơ bản.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-design-decision-trees" class="exam-tips"><h3 id="exam-tips-design-decision-trees">Tóm tắt</h3><div class="body">
+<ul><li>Đọc từ khóa ràng buộc: minimize cost / admin effort / no code change / zone vs region / least privilege / no internet.</li>
+<li>Compute: VM → App Service → AKS / Container Apps → Functions; AVS cho VMware giữ nguyên; Batch cho HPC.</li>
+<li>Database: SQL DB / SQL MI / SQL on VM / Flexible Server / Cosmos DB / Fabric.</li>
+<li>Redundancy: LRS → ZRS → GRS → GZRS, RA- để đọc secondary.</li>
+<li>LB: Front Door / App Gateway / Standard LB / Traffic Manager; messaging: Service Bus / Event Grid / Event Hubs / Queue Storage.</li>
+<li>SLA nối tiếp nhân nhau; thêm region/zone song song để tăng SLA.</li></ul>
+</div></aside>

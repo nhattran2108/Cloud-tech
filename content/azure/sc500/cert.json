@@ -1,0 +1,36 @@
+{
+  "code": "SC-500",
+  "name": "Cloud and AI Security Engineer",
+  "level": "Associate",
+  "heading": "Sổ tay Microsoft Cloud and AI Security Engineer (SC-500)",
+  "guide": "https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/sc-500",
+  "notice": {
+    "badge": "Thay AZ-500",
+    "text": "SC-500 thay thế AZ-500 (ngừng ngày 31/8/2026). Chứng chỉ AZ-500 đã đạt vẫn hiệu lực tới khi hết hạn nhưng không thể gia hạn; SC-500 đã có lịch thi qua Pearson VUE.",
+    "url": "https://techcommunity.microsoft.com/blog/skills-hub-blog/the-ai-job-boom-is-here-are-you-ready-to-showcase-your-skills/4494128"
+  },
+  "domains": [
+    { "id": "identity", "label": "Manage identity, access & governance", "weight": [20, 25] },
+    { "id": "data-network", "label": "Secure storage, databases & networking", "weight": [25, 30] },
+    { "id": "compute", "label": "Secure compute", "weight": [20, 25] },
+    { "id": "posture", "label": "Manage & monitor security posture", "weight": [20, 25] }
+  ],
+  "sections": [
+    { "hash": "entra-access", "name": "Entra ID: PIM, Conditional Access & phương thức xác thực", "domain": "identity", "desc": "PIM eligible/active, Conditional Access, MFA, passwordless, passkey, authentication strength" },
+    { "hash": "app-identity", "name": "App registration, enterprise app, consent & managed identity", "domain": "identity", "desc": "Application object vs service principal, permission, consent, credential, managed identity" },
+    { "hash": "key-vault", "name": "Azure Key Vault, Defender for Key Vault & secret scanning", "domain": "identity", "desc": "SKU, RBAC vs access policy, firewall, rotation, backup, Defender CSPM secret scanning" },
+    { "hash": "governance", "name": "Azure Policy, RBAC, resource lock, Backup & IaC", "domain": "identity", "desc": "Policy effect, custom role Azure/Entra, quyền dư thừa, lock, bảo vệ backup, IaC" },
+    { "hash": "storage-security", "name": "Bảo mật Storage account", "domain": "data-network", "desc": "Shared key, SAS, RBAC dữ liệu, firewall, Azure Files, Defender for Storage, bảo vệ dữ liệu" },
+    { "hash": "sql-security", "name": "Azure SQL & Defender for Databases", "domain": "data-network", "desc": "Entra auth, firewall, TDE, Always Encrypted, DDM, auditing, SQL MI, Defender for Databases" },
+    { "hash": "network-security", "name": "NSG, AVNM, Virtual WAN, VPN & Azure Firewall", "domain": "data-network", "desc": "NSG/ASG, security admin rule, secured hub, VPN, Azure Firewall, Network Watcher" },
+    { "hash": "private-access", "name": "Private Endpoint, Private Link & Entra Private Access", "domain": "data-network", "desc": "Service endpoint vs private endpoint, private DNS, Private Link service, ZTNA thay VPN" },
+    { "hash": "ai-data-m365", "name": "AI trong Microsoft 365: oversharing, DSPM, Copilot Studio & agent", "domain": "compute", "desc": "SharePoint oversharing, Purview DSPM, real-time protection, Agent Registry trong M365 admin" },
+    { "hash": "ai-agents-foundry", "name": "Entra Agent ID, Foundry guardrails, AI gateway & Defender for AI", "domain": "compute", "desc": "Conditional Access cho agent, blast radius, guardrail, APIM AI gateway, Data & AI dashboard" },
+    { "hash": "vm-security", "name": "VM & server: mã hóa đĩa, Bastion, JIT, Arc & Defender for Servers", "domain": "compute", "desc": "ADE vs encryption at host, Trusted launch, Bastion, JIT, Arc, agentless, Machine Configuration" },
+    { "hash": "containers-aks", "name": "Defender for Containers, AKS, ACR, ACI & Container Apps", "domain": "compute", "desc": "Runtime/misconfig, AKS network & auth, ACR access, ACI/ACA isolation và giám sát" },
+    { "hash": "app-services-waf", "name": "App Service, Functions, Logic Apps, WAF & API Management", "domain": "compute", "desc": "Easy Auth, access restriction, VNet integration, WAF App Gateway/Front Door, APIM policy" },
+    { "hash": "defender-cspm", "name": "Defender for Cloud: CSPM, compliance, workload plan & EASM", "domain": "posture", "desc": "Secure score, attack path, standards, AWS/GCP connector, MDVM, plan, Defender EASM" },
+    { "hash": "sentinel", "name": "Microsoft Sentinel: thu thập dữ liệu, automation & retention", "domain": "posture", "desc": "Workspace, role, content hub, connector, Syslog/CEF, DCR, custom table, playbook, tier" },
+    { "hash": "security-copilot", "name": "Microsoft Security Copilot", "domain": "posture", "desc": "SCU, workspace, role Copilot owner/contributor, plugin, Microsoft agent & Security Store" }
+  ]
+}

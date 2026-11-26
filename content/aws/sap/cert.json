@@ -1,0 +1,32 @@
+{
+  "code": "SAP-C03",
+  "name": "Solutions Architect – Professional",
+  "level": "Professional",
+  "heading": "Sổ tay AWS Solutions Architect – Professional (SAP-C03)",
+  "guide": "https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-professional-03/solutions-architect-professional-03.html",
+  "domains": [
+    { "id": "arch", "label": "Architecture Design & Implementation", "weight": 25 },
+    { "id": "security", "label": "Security, Compliance & Governance", "weight": 25 },
+    { "id": "cost", "label": "Cost-Optimized Architecture", "weight": 15 },
+    { "id": "resilience", "label": "Resilience, Migration & Continuity", "weight": 15 },
+    { "id": "ops", "label": "Operational Excellence & Automation", "weight": 20 }
+  ],
+  "sections": [
+    { "hash": "serverless-event", "name": "Serverless & event-driven", "domain": "arch", "icon": "Arch_AWS-Lambda_48.svg", "desc": "Lambda, durable functions, SQS/SNS, EventBridge, Kinesis, Step Functions, WebSocket" },
+    { "hash": "performance", "name": "Hiệu năng & mở rộng", "domain": "arch", "icon": "Arch_Amazon-EC2_48.svg", "desc": "Instance, placement group, Auto Scaling, EBS/FSx/S3, CloudFront vs Global Accelerator, ELB" },
+    { "hash": "ai-ml-integration", "name": "Tích hợp AI/ML vào kiến trúc", "domain": "arch", "icon": "Arch-Category_Artificial-Intelligence_64.svg", "desc": "Bedrock, inference profile, RAG với Knowledge Bases, AgentCore, SageMaker AI inference" },
+    { "hash": "hybrid-network", "name": "Mạng hybrid & đa VPC", "domain": "arch", "icon": "Arch_Amazon-Virtual-Private-Cloud_48.svg", "desc": "Transit Gateway, Cloud WAN, Direct Connect, VPN, PrivateLink, DNS hybrid, inspection, IPv6" },
+    { "hash": "data-strategy", "name": "Chiến lược dữ liệu", "domain": "arch", "icon": "Arch-Category_Databases_64.svg", "desc": "Purpose-built DB, Aurora, DynamoDB, cache, lakehouse, Lake Formation, Redshift, streaming" },
+    { "hash": "cross-account-security", "name": "Identity & bảo mật đa account", "domain": "security", "icon": "Arch_AWS-Identity-and-Access-Management_48.svg", "desc": "Identity Center, Cognito, Pod Identity, multi-tenant, cross-account role/KMS, log" },
+    { "hash": "security-improvement", "name": "Mã hóa & bảo vệ workload", "domain": "security", "icon": "Arch_AWS-Key-Management-Service_48.svg", "desc": "KMS, CloudHSM, ACM, post-quantum, Secrets Manager, WAF, Shield, GuardDuty, Inspector" },
+    { "hash": "multi-account", "name": "Quản trị đa account & tuân thủ", "domain": "security", "icon": "Arch_AWS-Organizations_48.svg", "desc": "Organizations, SCP/RCP, Control Tower, RAM, data residency, Artifact, threat modeling" },
+    { "hash": "ai-governance", "name": "Bảo mật, quản trị & chi phí AI", "domain": "security", "icon": "Arch-Category_Artificial-Intelligence_64.svg", "desc": "Guardrails, AgentCore Identity/Policy, phê duyệt người, invocation log, đánh giá, chi phí" },
+    { "hash": "cost-optimization", "name": "Tối ưu chi phí", "domain": "cost", "icon": "Arch-Category_Management-Tools_64.svg", "desc": "Savings Plans, RI, Spot, rightsizing, S3 tiering, data transfer, observability, chi phí AI" },
+    { "hash": "cost-governance", "name": "Quản trị chi phí", "domain": "cost", "desc": "Consolidated billing, RI/SP sharing, tagging, Cost Categories, Budgets, CUR, chargeback AI" },
+    { "hash": "migration-strategy", "name": "Chiến lược 7R & công cụ di chuyển", "domain": "resilience", "desc": "7R, AWS Transform, Transform MGN, DMS/Schema Conversion, DataSync, Transfer Family" },
+    { "hash": "modernization", "name": "Hiện đại hóa ứng dụng", "domain": "resilience", "icon": "Arch_Amazon-Elastic-Container-Service_48.svg", "desc": "ECS/EKS/Fargate, ingress, strangler fig, VPC Lattice, Babelfish, FSx/Storage Gateway" },
+    { "hash": "ha-dr", "name": "Thiết kế HA & DR", "domain": "resilience", "icon": "Arch_AWS-Elastic-Disaster-Recovery_48.svg", "desc": "RPO/RTO, chiến lược DR, Aurora Global, Global Tables, ARC, DRS, Backup, container, FIS" },
+    { "hash": "operational-excellence", "name": "IaC, CI/CD & DevSecOps", "domain": "ops", "icon": "Arch_Amazon-CloudWatch_48.svg", "desc": "CloudFormation/CDK, Hooks, StackSets, pipeline đa account, quét lỗ hổng, ký image, deploy" },
+    { "hash": "observability", "name": "Observability & vận hành tự động", "domain": "ops", "icon": "Arch-Category_Management-Tools_64.svg", "desc": "CloudWatch, ADOT, SLO, Synthetics/RUM, log đa account, alarm, runbook, remediation an toàn" }
+  ]
+}

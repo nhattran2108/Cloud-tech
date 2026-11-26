@@ -1,0 +1,95 @@
+<details class="topic">
+<summary><span class="t-title">Chiến lược branch</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cách làm</th><th scope="col">Ưu</th><th scope="col">Nhược / khi không hợp</th></tr></thead><tbody><tr><td>Trunk-based</td><td>Mọi người merge vào main nhiều lần/ngày qua branch rất ngắn (hoặc commit thẳng); tính năng dở dang ẩn bằng feature flag</td><td>Ít conflict, CI/CD thật sự, phản hồi nhanh</td><td>Cần test tự động tốt, feature flag, kỷ luật</td></tr>
+<tr><td>Feature branch</td><td>Mỗi tính năng một branch, merge bằng PR khi xong</td><td>Cô lập, review rõ ràng</td><td>Branch sống lâu → merge hell, tích hợp muộn</td></tr>
+<tr><td>Release branch</td><td>Cắt <code>release/x.y</code> từ main để ổn định/phát hành; main tiếp tục phát triển</td><td>Hỗ trợ nhiều version song song, hotfix cho bản cũ</td><td>Phải đưa fix về main (cherry-pick) — dễ quên</td></tr>
+<tr><td>Git Flow</td><td>main + develop + feature + release + hotfix</td><td>Phát hành theo version cố định</td><td>Nặng, chậm cho continuous delivery</td></tr></tbody></table></div>
+<h3>Release Flow (cách Microsoft dùng)</h3>
+<pre class="flow-diagram"><code class="language-text">main ──●──●──●──●──●──●──●──●──►    (topic branch ngắn → PR → main)
+            \              \
+             release/M130   release/M131 ──► deploy theo ring
+                 ▲
+                 └── hotfix: sửa trên main trước, rồi cherry-pick sang release</code></pre>
+<ul><li>Quy tắc hotfix: <strong>fix vào main trước</strong>, cherry-pick sang release branch → tránh regression ở bản sau.</li>
+<li>Release branch không merge ngược vào main; chỉ cherry-pick commit cụ thể.</li>
+<li>Đặt tên branch có cấu trúc (<code>feature/</code>, <code>bugfix/</code>, <code>release/</code>, <code>users/alias/</code>) để áp policy và quyền theo pattern.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Azure Repos: branch policy &amp; pull request</span></summary>
+<div class="body">
+<h3>Branch policy (Repos → Branches → Branch policies)</h3>
+<ul><li><strong>Require a minimum number of reviewers</strong>: cho phép/không cho người tạo PR tự approve; <em>prohibit the most recent pusher from approving</em>; reset vote khi có push mới.</li>
+<li><strong>Check for linked work items</strong>, <strong>Check for comment resolution</strong> (Required/Optional).</li>
+<li><strong>Limit merge types</strong>: Basic merge (no fast-forward), Squash merge, Rebase and fast-forward, Rebase with merge commit (semi-linear).</li>
+<li><strong>Build validation</strong>: chạy pipeline trên kết quả merge của PR; trigger automatic/manual; policy expiration (hết hạn khi main thay đổi hoặc sau N giờ); path filter.</li>
+<li><strong>Status checks</strong>: dịch vụ ngoài (hoặc GHAS) post trạng thái lên PR; đặt Required.</li>
+<li><strong>Automatically included reviewers</strong>: thêm reviewer/nhóm theo path (tương đương CODEOWNERS), Required hoặc Optional.</li>
+<li>Có thể đặt policy cho nhiều repo/branch pattern ở cấp project (cross-repo policy), ví dụ <code>main</code> và <code>release/*</code> của mọi repo.</li></ul>
+<div class="flow"><div class="node">Push branch + tạo PR (draft được)</div><div class="arrow">↓</div><div class="node">Policy: reviewer, work item, comment, build validation, status check</div><div class="arrow">↓</div><div class="node">Auto-complete khi đủ điều kiện (chọn merge type, xóa source branch)</div><div class="arrow">↓</div><div class="node">CI trên main → deploy</div></div>
+<h3>Hạn chế merge &amp; bypass</h3>
+<ul><li>Khi branch có <strong>bất kỳ policy bắt buộc</strong>, không ai push trực tiếp được — phải qua PR (trừ người có quyền bypass).</li>
+<li>Quyền branch: <code>Bypass policies when completing pull requests</code>, <code>Bypass policies when pushing</code>, <code>Force push (rewrite history and delete branches)</code> — chỉ cấp cho nhóm nhỏ, mọi bypass được audit.</li>
+<li><strong>Lock branch</strong>: đặt branch read-only (ví dụ release đã đóng băng).</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">GitHub: branch protection rule &amp; ruleset</span></summary>
+<div class="body">
+<h3>Branch protection rule</h3>
+<ul><li>Require a pull request before merging: số approval, <em>dismiss stale approvals</em> khi có commit mới, <em>require review from Code Owners</em>, <em>require approval of the most recent reviewable push</em>.</li>
+<li>Require status checks to pass (tùy chọn "branch must be up to date" — strict).</li>
+<li>Require conversation resolution, signed commits, linear history (cấm merge commit), deployments to succeed.</li>
+<li>Require merge queue: gom PR, test trên kết quả kết hợp trước khi merge — cho repo đông người.</li>
+<li>Restrict who can push, do not allow bypassing (áp cả admin), lock branch, chặn force push / deletion.</li></ul>
+<h3>Ruleset (mới, linh hoạt hơn)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đặc điểm</th><th scope="col">Branch protection</th><th scope="col">Ruleset</th></tr></thead><tbody><tr><td>Số rule áp cùng lúc</td><td>Một rule khớp pattern cho một branch</td><td>Nhiều ruleset xếp lớp, rule chặt nhất thắng</td></tr>
+<tr><td>Đối tượng</td><td>Branch</td><td>Branch và tag; ruleset cấp org áp cho nhiều repo (tùy gói)</td></tr>
+<tr><td>Bypass</td><td>Hạn chế</td><td>Bypass list rõ ràng (role, team, GitHub App)</td></tr>
+<tr><td>Trạng thái</td><td>Bật/tắt</td><td>Active, Disabled, Evaluate (thử nghiệm, ghi log không chặn — Enterprise)</td></tr>
+<tr><td>Xem</td><td>Chỉ admin</td><td>Người có quyền read thấy rule đang áp</td></tr></tbody></table></div>
+<h3>CODEOWNERS</h3>
+<pre><code class="language-text"># .github/CODEOWNERS (hoặc CODEOWNERS ở root, docs/)
+*                  @contoso/platform-team
+/infra/            @contoso/cloud-ops
+*.bicep            @contoso/cloud-ops
+/src/payments/     @contoso/payments @alice-dev</code></pre>
+<p>Dòng khớp <strong>sau cùng</strong> thắng. CODEOWNERS chỉ tự request review; muốn bắt buộc phải bật "Require review from Code Owners".</p>
+<h3>Merge method trên GitHub</h3>
+<ul><li>Create a merge commit, Squash and merge, Rebase and merge — bật/tắt ở Settings → General; kết hợp "require linear history" thì chỉ còn squash/rebase.</li>
+<li>Auto-merge: PR tự merge khi đủ review và check.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Thiết kế PR workflow</span></summary>
+<div class="body">
+<ul><li>PR nhỏ, sống ngắn; dùng <strong>draft PR</strong> để xin góp ý sớm (Azure Repos và GitHub đều có).</li>
+<li>PR template: <code>.github/pull_request_template.md</code> (GitHub) hoặc <code>.azuredevops/pull_request_template.md</code> / <code>docs/</code> (Azure Repos).</li>
+<li>Build validation/required check chạy: build, unit test, lint, coverage gate, security scan (CodeQL, dependency review).</li>
+<li>Squash merge giữ lịch sử main gọn (mỗi PR một commit); merge commit giữ toàn bộ lịch sử; rebase giữ commit riêng nhưng tuyến tính.</li>
+<li>PR từ fork (GitHub): workflow <code>pull_request</code> chạy với token chỉ đọc và không có secret; cần approval cho contributor mới — xem phần bảo mật.</li>
+<li>Monorepo: build validation với path filter, CODEOWNERS/auto reviewer theo thư mục.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Merge type</th><th scope="col">Lịch sử main</th><th scope="col">Khi nào</th></tr></thead><tbody><tr><td>Merge (no-ff)</td><td>Giữ mọi commit + merge commit</td><td>Cần truy vết chi tiết từng commit</td></tr>
+<tr><td>Squash</td><td>Một commit/PR</td><td>Commit nháp nhiều, muốn main sạch</td></tr>
+<tr><td>Rebase + fast-forward</td><td>Tuyến tính, giữ commit</td><td>Commit đã được chỉnh gọn</td></tr>
+<tr><td>Semi-linear</td><td>Rebase rồi tạo merge commit</td><td>Vừa tuyến tính vừa thấy ranh giới PR</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Hotfix cho bản đang chạy trên <code>release/2.3</code>, tránh lỗi tái xuất ở bản sau</td><td>Sửa trên main, cherry-pick sang release/2.3</td><td>Chỉ sửa trên release sẽ mất fix ở bản tiếp theo</td></tr>
+<tr><td>Muốn tích hợp liên tục, giấu tính năng chưa xong</td><td>Trunk-based + feature flag</td><td>Feature branch sống lâu trì hoãn tích hợp</td></tr>
+<tr><td>Lịch sử main phải tuyến tính, mỗi PR một commit (Azure Repos)</td><td>Limit merge types: chỉ Squash merge</td><td>Basic merge tạo merge commit</td></tr>
+<tr><td>Thay đổi trong <code>/infra</code> phải được team Cloud Ops duyệt (GitHub)</td><td>CODEOWNERS + bật Require review from Code Owners</td><td>Chỉ CODEOWNERS thì chỉ request review, không bắt buộc</td></tr>
+<tr><td>Approval cũ không còn hiệu lực khi có commit mới</td><td>GitHub: dismiss stale approvals; Azure Repos: reset votes on new pushes</td><td>Tăng số reviewer không giải quyết</td></tr>
+<tr><td>PR chỉ được merge khi build và test pass trên kết quả merge</td><td>Build validation policy (Azure Repos) / required status check (GitHub)</td><td>CI trigger trên branch không chặn merge</td></tr>
+<tr><td>Áp cùng bộ rule cho main của hàng trăm repo GitHub, thử trước khi chặn</td><td>Org ruleset ở chế độ Evaluate rồi chuyển Active</td><td>Branch protection phải cấu hình từng repo</td></tr>
+<tr><td>Nhiều PR merge cùng lúc làm main hỏng dù từng PR pass</td><td>Merge queue</td><td>Strict status check buộc rebase liên tục, chậm</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Trunk-based + feature flag cho CI/CD; release branch cho nhiều version; hotfix: main trước, cherry-pick sau.</li>
+<li>Azure Repos policy: reviewers, linked work items, comment resolution, merge types, build validation, status check, auto reviewers.</li>
+<li>GitHub: branch protection hoặc ruleset (xếp lớp, bypass list, Evaluate); CODEOWNERS + require code owner review.</li>
+<li>Bypass policy là quyền riêng; lock branch để đóng băng; merge queue cho repo đông.</li></ul></aside>

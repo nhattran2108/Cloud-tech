@@ -1,0 +1,161 @@
+<details class="topic" data-track="Resource hierarchy: Organization, Folder, Project">
+<summary><span class="t-title">Resource hierarchy: Organization, Folder, Project</span></summary>
+<div class="body">
+<h3>Cấu trúc phân cấp</h3>
+<pre class="flow-diagram"><code class="language-text">Organization (example.com)          ← gốc, gắn với Cloud Identity / Google Workspace (hoặc standalone org)
+├── Folder: Shared
+│   └── Project: net-host-prod     ← Shared VPC host
+├── Folder: Prod
+│   ├── Folder: Team-A
+│   │   └── Project: a-prod        ← VM, bucket, GKE... (resource)
+│   └── Project: data-prod
+└── Folder: Dev
+    └── Project: a-dev</code></pre>
+<ul><li><strong>Organization</strong>: node gốc, sở hữu mọi folder/project của công ty; IAM policy và Org Policy đặt ở đây kế thừa xuống toàn bộ.</li>
+<li><strong>Folder</strong>: nhóm project theo phòng ban/môi trường; lồng nhau được. Dùng để gán quyền và Org Policy theo nhóm.</li>
+<li><strong>Project</strong>: đơn vị cơ bản để bật API, gắn billing account, quản lý quota và IAM. Mọi resource thuộc đúng một project.</li>
+<li>Một resource chỉ có một parent; quyền hiệu lực = hợp (union) các allow policy từ resource lên tới organization (deny policy là ngoại lệ, xem section IAM).</li></ul>
+<h3>Định danh project</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Project ID</td><td>Duy nhất toàn cầu, do bạn chọn khi tạo, <strong>không đổi được</strong>; dùng trong gcloud/API</td></tr>
+<tr><td>Project name</td><td>Tên hiển thị, đổi được, không cần duy nhất</td></tr>
+<tr><td>Project number</td><td>Do Google sinh; xuất hiện trong email default service account và service agent</td></tr></tbody></table></div>
+<h3>Thao tác thường gặp</h3>
+<pre><code class="language-bash"># Tạo folder và project dưới folder
+gcloud resource-manager folders create --display-name="Prod" --organization=123456789012
+gcloud projects create a-prod-4821 --name="A Prod" --folder=987654321098
+
+# Xem tổ tiên của project (để debug kế thừa IAM / Org Policy)
+gcloud projects get-ancestors a-prod-4821
+
+# Gắn label để lọc chi phí, tìm kiếm
+gcloud projects update a-prod-4821 --update-labels=env=prod,team=a</code></pre>
+<h3>Label vs Tag</h3>
+<ul><li><strong>Label</strong>: cặp key/value gắn trên resource, chủ yếu để tổ chức và lọc chi phí trong billing export.</li>
+<li><strong>Tag</strong> (Resource Manager tag, secure tag): resource riêng có IAM; dùng làm điều kiện trong IAM conditions, Org Policy và Cloud NGFW policy. Tag kế thừa theo hierarchy.</li></ul>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS gần tương đương</th><th scope="col">Khác biệt chính</th></tr></thead><tbody><tr><td>Organization</td><td>AWS Organizations (root)</td><td>Org Google gắn với domain Cloud Identity/Workspace</td></tr>
+<tr><td>Folder</td><td>Organizational Unit</td><td>IAM allow policy gắn được trực tiếp lên folder</td></tr>
+<tr><td>Project</td><td>Account</td><td>Project nhẹ hơn nhiều, tạo/xóa nhanh; thường mỗi app × môi trường một project</td></tr>
+<tr><td>Org Policy</td><td>SCP</td><td>Org Policy giới hạn <em>cấu hình resource</em> (location, external IP...), không phải quyền API</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="gcloud CLI, Cloud Shell và bật API">
+<summary><span class="t-title">gcloud CLI, Cloud Shell và bật API</span></summary>
+<div class="body">
+<h3>Thiết lập gcloud</h3>
+<ul><li><strong>Cloud Shell</strong>: VM tạm trong trình duyệt, cài sẵn gcloud, kubectl, terraform; đã xác thực theo user đang đăng nhập console; thư mục <code>$HOME</code> được giữ giữa các phiên.</li>
+<li>Máy cá nhân: cài Google Cloud CLI rồi chạy <code>gcloud init</code> (đăng nhập + chọn project + region/zone mặc định).</li>
+<li><strong>Configuration</strong>: tập thuộc tính có tên (account, project, region) — chuyển nhanh giữa dev/prod.</li></ul>
+<pre><code class="language-bash">gcloud init
+gcloud auth login                          # credential cho chính gcloud
+gcloud auth application-default login      # ADC cho code/SDK chạy local
+
+gcloud config configurations create prod
+gcloud config set project a-prod-4821
+gcloud config set compute/region asia-southeast1
+gcloud config set compute/zone asia-southeast1-b
+gcloud config configurations activate dev
+gcloud config list
+
+# Thành phần bổ sung
+gcloud components install kubectl gke-gcloud-auth-plugin</code></pre>
+<p>Hai loại credential dễ nhầm: <code>gcloud auth login</code> dùng cho lệnh gcloud; <code>gcloud auth application-default login</code> tạo Application Default Credentials để thư viện client (Python, Go, Terraform...) dùng khi chạy trên máy dev.</p>
+<h3>Bật API</h3>
+<p>Mỗi dịch vụ phải được <strong>enable trong từng project</strong> trước khi dùng (gọi API chưa bật sẽ báo lỗi dạng SERVICE_DISABLED). Bật API cần quyền <code>serviceusage.services.enable</code> (ví dụ role Service Usage Admin).</p>
+<pre><code class="language-bash">gcloud services list --enabled
+gcloud services list --available --filter="name:container"
+gcloud services enable compute.googleapis.com container.googleapis.com run.googleapis.com
+gcloud services disable pubsub.googleapis.com</code></pre>
+<ul><li>Bật một số API (Compute Engine...) tự tạo default service account và service agent tương ứng.</li>
+<li>Filter và format hữu ích: <code>--filter</code>, <code>--format="value(name)"</code>, <code>--format=json</code> — đề hay hỏi cách liệt kê nhanh resource.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Organization Policy Service">
+<summary><span class="t-title">Organization Policy Service</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul><li><strong>Constraint</strong>: điều kiện giới hạn cấu hình resource. Loại <em>boolean</em> (bật/tắt) hoặc <em>list</em> (allow/deny danh sách giá trị). Ngoài constraint có sẵn còn có <strong>managed constraint</strong> và <strong>custom constraint</strong> (tự viết điều kiện CEL trên trường resource).</li>
+<li><strong>Organization policy</strong>: gắn constraint vào organization, folder hoặc project; mặc định kế thừa xuống dưới, node con có thể merge hoặc thay thế (override) nếu được phép.</li>
+<li>Org Policy không cấp hay thu quyền IAM; nó chặn <em>cấu hình</em> vi phạm, kể cả với Owner.</li>
+<li>Quản trị cần role <strong>Organization Policy Administrator</strong> (<code>roles/orgpolicy.policyAdmin</code>) ở cấp organization.</li>
+<li>Thường không hồi tố: resource đã tồn tại không bị xóa, nhưng thao tác mới vi phạm bị chặn.</li></ul>
+<h3>Constraint hay gặp trong đề</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Constraint</th><th scope="col">Tác dụng</th></tr></thead><tbody><tr><td><code>gcp.resourceLocations</code></td><td>Chỉ cho tạo resource ở location được phép (data residency)</td></tr>
+<tr><td><code>compute.vmExternalIpAccess</code></td><td>Giới hạn VM nào được có external IP</td></tr>
+<tr><td><code>iam.allowedPolicyMemberDomains</code></td><td>Domain restricted sharing: chỉ principal thuộc customer ID cho phép mới được thêm vào IAM policy</td></tr>
+<tr><td><code>compute.skipDefaultNetworkCreation</code></td><td>Project mới không tự tạo VPC <code>default</code></td></tr>
+<tr><td><code>compute.requireOsLogin</code></td><td>Bắt buộc OS Login trên VM</td></tr>
+<tr><td><code>storage.uniformBucketLevelAccess</code></td><td>Bắt buộc uniform bucket-level access cho bucket</td></tr>
+<tr><td><code>iam.disableServiceAccountKeyCreation</code></td><td>Chặn tạo service account key</td></tr>
+<tr><td><code>iam.automaticIamGrantsForDefaultServiceAccounts</code></td><td>Không tự cấp Editor cho default service account</td></tr></tbody></table></div>
+<p>Organization tạo từ ngày 03/05/2024 trở đi được <strong>enforce mặc định</strong> các constraint secure-by-default như <code>iam.disableServiceAccountKeyCreation</code>, <code>iam.disableServiceAccountKeyUpload</code>, <code>iam.automaticIamGrantsForDefaultServiceAccounts</code>. Hệ quả hay gặp: không tạo được SA key, default compute SA không có Editor.</p>
+<h3>Áp policy bằng gcloud</h3>
+<pre><code class="language-yaml"># policy.yaml — chỉ cho phép location châu Á
+name: projects/a-prod-4821/policies/gcp.resourceLocations
+spec:
+  rules:
+  - values:
+      allowedValues:
+      - in:asia-locations</code></pre>
+<pre><code class="language-bash">gcloud org-policies set-policy policy.yaml
+gcloud org-policies describe gcp.resourceLocations --project=a-prod-4821 --effective
+gcloud org-policies list --organization=123456789012</code></pre>
+<p>Dùng <code>--effective</code> để xem policy hiệu lực sau khi kế thừa. Có thể thử policy ở chế độ dry-run (<code>dryRunSpec</code>) để xem vi phạm trong log trước khi enforce.</p>
+</div>
+</details>
+<details class="topic" data-track="Quota, region/zone, Cloud Asset Inventory">
+<summary><span class="t-title">Quota, region/zone, Cloud Asset Inventory</span></summary>
+<div class="body">
+<h3>Quota</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ý nghĩa</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>Allocation quota</td><td>Lượng resource giữ cùng lúc; xóa resource để giải phóng</td><td>Số vCPU, số IP tĩnh trong region</td></tr>
+<tr><td>Rate quota</td><td>Số request trong một khoảng thời gian; tự reset</td><td>Request API mỗi phút</td></tr>
+<tr><td>Concurrent quota</td><td>Số long-running operation chạy đồng thời</td><td>Thao tác tạo đồng thời</td></tr>
+<tr><td>System limit</td><td>Giới hạn cố định, <strong>không xin tăng được</strong></td><td>Kích thước tối đa, giới hạn schema</td></tr></tbody></table></div>
+<ul><li>Xem và xin tăng: console <strong>IAM &amp; Admin → Quotas &amp; System Limits</strong> (Cloud Quotas), chọn quota → Edit, hoặc qua Cloud Quotas API. Đa số yêu cầu được duyệt tự động; một số cần người review.</li>
+<li><strong>Quota adjuster</strong>: tự gửi yêu cầu tăng khi usage tiến gần giới hạn (cần lịch sử sử dụng).</li>
+<li>Có thể tạo alert khi usage gần quota.</li>
+<li>Lỗi kiểu <code>QUOTA_EXCEEDED</code> khi tạo VM/GPU ở region → xin tăng quota region đó, hoặc chọn region khác.</li></ul>
+<pre><code class="language-bash">gcloud compute project-info describe --project=a-prod-4821   # quota cấp project
+gcloud compute regions describe asia-southeast1               # quota theo region (CPUS, SSD...)</code></pre>
+<h3>Region, zone và tính sẵn có của sản phẩm</h3>
+<ul><li>Region gồm nhiều zone. Resource zonal (VM, zonal PD), regional (subnet, regional MIG, Cloud SQL HA, Cloud Run), multi-region/global (Cloud Storage multi-region, global LB, BigQuery US/EU).</li>
+<li>Không phải machine type, GPU/TPU hay sản phẩm nào cũng có ở mọi region/zone — kiểm tra trước khi thiết kế.</li></ul>
+<pre><code class="language-bash">gcloud compute regions list
+gcloud compute zones list --filter="region:asia-southeast1"
+gcloud compute machine-types list --filter="zone:asia-southeast1-b AND name~^c3"
+gcloud compute accelerator-types list --filter="zone:us-central1-a"</code></pre>
+<h3>Cloud Asset Inventory</h3>
+<ul><li>Kho metadata toàn cục: tìm kiếm resource và IAM allow policy, export ra BigQuery/Cloud Storage, theo dõi thay đổi qua feed, lịch sử create/update/delete tối đa 35 ngày.</li>
+<li>Phân tích IAM: ai có quyền gì trên resource nào; xem policy hiệu lực.</li>
+<li>Không phải nguồn real-time (eventual consistency); cần dữ liệu tức thời thì gọi API của dịch vụ.</li></ul>
+<pre><code class="language-bash">gcloud services enable cloudasset.googleapis.com
+gcloud asset search-all-resources --scope=organizations/123456789012 \
+    --asset-types="compute.googleapis.com/Instance" --query="state:RUNNING"
+gcloud asset search-all-iam-policies --scope=projects/a-prod-4821 --query="policy:roles/owner"
+gcloud asset export --project=a-prod-4821 --content-type=resource \
+    --output-path=gs://inventory-bkt/assets.json</code></pre>
+<p><strong>Gemini Cloud Assist</strong> (panel AI trong console) có thể trả lời câu hỏi ngôn ngữ tự nhiên về resource, chi phí, log/metric — dùng để phân tích nhanh, nhưng kết quả cần được kiểm chứng.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Nhiều team, mỗi team có dev/prod; cần gán quyền và chính sách theo team</td><td>Folder cho mỗi team (hoặc môi trường), project riêng cho từng app × môi trường</td><td>Gán IAM/Org Policy ở folder để kế thừa. Bẫy: gom tất cả vào một project rồi phân quyền theo resource</td></tr>
+<tr><td>Bắt buộc mọi resource chỉ tạo trong EU</td><td>Org Policy <code>gcp.resourceLocations</code> ở organization/folder</td><td>IAM không giới hạn location. Bẫy: viết script kiểm tra sau khi tạo</td></tr>
+<tr><td>Chỉ cho phép người trong công ty được thêm vào IAM policy</td><td>Org Policy <code>iam.allowedPolicyMemberDomains</code></td><td>IAM deny policy không lọc theo domain theo cách này</td></tr>
+<tr><td>Gọi API báo lỗi API chưa được bật dù user là Owner</td><td><code>gcloud services enable &lt;api&gt;</code> trong đúng project</td><td>Quyền IAM đủ nhưng API phải bật theo từng project</td></tr>
+<tr><td>Admin cần chạy lệnh cho nhiều project/môi trường mà không gõ <code>--project</code> mỗi lần</td><td>gcloud configurations (<code>configurations create/activate</code>)</td><td>Bẫy: sửa biến môi trường thủ công hoặc dùng nhiều máy</td></tr>
+<tr><td>Tạo VM GPU thất bại với lỗi vượt quota ở region</td><td>Xin tăng quota GPU của region tại Quotas &amp; System Limits (hoặc chọn region còn quota)</td><td>Quota tính theo region/project; nâng support plan không tự tăng quota</td></tr>
+<tr><td>Cần liệt kê mọi VM đang chạy trong toàn tổ chức, kèm export định kỳ để phân tích</td><td>Cloud Asset Inventory (<code>search-all-resources</code>, <code>export</code> ra BigQuery)</td><td>Chạy <code>gcloud compute instances list</code> từng project không mở rộng được</td></tr>
+<tr><td>Project mới không được có VPC <code>default</code> với firewall mở</td><td>Org Policy <code>compute.skipDefaultNetworkCreation</code></td><td>Xóa VPC thủ công sau khi tạo project dễ sót</td></tr>
+<tr><td>Org mới tạo không tạo được service account key</td><td>Do constraint secure-by-default <code>iam.disableServiceAccountKeyCreation</code>; ưu tiên Workload Identity Federation/impersonation</td><td>Chỉ tắt constraint khi thật sự cần key, ở phạm vi hẹp nhất</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-resource-hierarchy" class="exam-tips"><h3 id="exam-tips-resource-hierarchy">Tóm tắt</h3><div class="body">
+<ul><li>Organization → Folder → Project → Resource; IAM allow policy và Org Policy kế thừa từ trên xuống.</li>
+<li>Project ID duy nhất toàn cầu, không đổi; project number dùng trong email service account.</li>
+<li>API phải được enable theo từng project: <code>gcloud services enable</code>.</li>
+<li>Org Policy giới hạn cấu hình (location, external IP, domain, SA key), không cấp quyền; org mới (từ 05/2024) có constraint secure-by-default.</li>
+<li>Quota theo project/region, xin tăng ở Quotas &amp; System Limits; system limit không tăng được.</li>
+<li>Cloud Asset Inventory: search/export/feed metadata và IAM policy toàn tổ chức.</li></ul>
+</div></aside>

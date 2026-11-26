@@ -1,0 +1,99 @@
+<details class="topic" data-track="Storage account: loại, redundancy, durability">
+<summary><span class="t-title">Storage account: loại, redundancy, durability</span></summary>
+<div class="body">
+<h3>Loại storage account</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Dịch vụ</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Standard general-purpose v2</td><td>Blob (gồm Data Lake Storage), Files, Queue, Table</td><td>Mặc định cho hầu hết kịch bản; hỗ trợ mọi redundancy và access tier</td></tr>
+<tr><td>Premium block blobs</td><td>Block/append blob trên SSD</td><td>Giao dịch nhiều, độ trễ thấp (IoT, analytics tương tác, AI)</td></tr>
+<tr><td>Premium file shares</td><td>Azure Files (SMB, NFS)</td><td>File share hiệu năng cao, NFS cho Linux</td></tr>
+<tr><td>Premium page blobs</td><td>Page blob</td><td>Trường hợp đặc biệt (disk không managed)</td></tr></tbody></table></div>
+<p>General-purpose v1 và BlobStorage account là loại cũ; thiết kế mới luôn chọn GPv2 hoặc premium.</p>
+<h3>Redundancy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn</th><th scope="col">Bản sao</th><th scope="col">Durability (năm)</th><th scope="col">Chịu được</th></tr></thead><tbody><tr><td>LRS</td><td>3 bản trong một datacenter</td><td>≥ 11 số 9</td><td>Lỗi ổ đĩa/rack</td></tr>
+<tr><td>ZRS</td><td>3 availability zone đồng bộ</td><td>≥ 12 số 9</td><td>Mất một zone (vẫn đọc/ghi)</td></tr>
+<tr><td>GRS / RA-GRS</td><td>LRS ở primary + async sang region phụ (LRS)</td><td>≥ 16 số 9</td><td>Mất region (sau failover); RA- cho phép đọc secondary bất cứ lúc nào</td></tr>
+<tr><td>GZRS / RA-GZRS</td><td>ZRS ở primary + async sang region phụ</td><td>≥ 16 số 9</td><td>Mất zone (không gián đoạn) và mất region</td></tr></tbody></table></div>
+<ul><li>Replication sang secondary là <strong>async</strong>: RPO thường dưới 15 phút nhưng không cam kết SLA (xem <em>Last Sync Time</em>). Failover có thể do khách hàng chủ động (customer-managed failover) hoặc Microsoft.</li>
+<li>Premium storage và Azure Files premium chỉ LRS/ZRS.</li>
+<li>Bẫy: GRS không đọc được secondary trước failover; cần <strong>RA-</strong>GRS/RA-GZRS nếu đề yêu cầu "read from secondary region during outage".</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Blob: access tier, lifecycle, bảo vệ dữ liệu">
+<summary><span class="t-title">Blob: access tier, lifecycle, bảo vệ dữ liệu</span></summary>
+<div class="body">
+<h3>Access tier</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Thời gian lưu tối thiểu</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Hot</td><td>Không</td><td>Lưu đắt nhất, truy cập rẻ nhất</td></tr>
+<tr><td>Cool</td><td>30 ngày</td><td>Online, truy cập không thường xuyên</td></tr>
+<tr><td>Cold</td><td>90 ngày</td><td>Online, truy cập hiếm, lưu rẻ hơn Cool</td></tr>
+<tr><td>Archive</td><td>180 ngày</td><td><strong>Offline</strong>: phải rehydrate (standard đến 15 giờ; high priority nhanh hơn với blob nhỏ) trước khi đọc; chỉ ở mức blob, không cho ZRS/GZRS</td></tr></tbody></table></div>
+<ul><li><strong>Lifecycle management policy</strong>: chuyển tier hoặc xóa theo số ngày kể từ lần sửa/lần truy cập cuối (cần bật last access time tracking), áp cả cho version/snapshot.</li>
+<li>Xóa/chuyển tier sớm hơn thời gian tối thiểu → bị tính phí early deletion.</li></ul>
+<h3>Bảo vệ dữ liệu</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Rủi ro</th><th scope="col">Tính năng</th></tr></thead><tbody><tr><td>Xóa nhầm blob/container</td><td>Blob soft delete, container soft delete</td></tr>
+<tr><td>Ghi đè nhầm</td><td>Blob versioning, snapshot</td></tr>
+<tr><td>Khôi phục cả container về thời điểm trước</td><td>Point-in-time restore (block blob; cần versioning, change feed, soft delete)</td></tr>
+<tr><td>WORM, tuân thủ SEC 17a-4, chống ransomware</td><td><strong>Immutable storage</strong>: time-based retention (locked policy không rút ngắn được) hoặc legal hold, ở mức container hoặc version-level</td></tr>
+<tr><td>Xóa nhầm cả storage account</td><td>Resource lock CanNotDelete</td></tr>
+<tr><td>Backup tập trung, tách khỏi account</td><td>Azure Backup cho blob: operational (cục bộ, PITR) và vaulted (copy sang Backup vault)</td></tr>
+<tr><td>Bản sao async sang account khác/region khác theo container</td><td>Object replication</td></tr></tbody></table></div>
+<h3>Truy cập an toàn</h3>
+<ul><li>Ưu tiên Entra ID + RBAC data-plane; nếu cần SAS → <strong>user delegation SAS</strong> (ký bằng Entra), stored access policy để thu hồi; có thể tắt shared key.</li>
+<li>Private endpoint (theo sub-resource blob/dfs/file), tắt public access, CMK với Key Vault, infrastructure encryption (mã hóa kép).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Azure Cosmos DB cho dữ liệu bán cấu trúc">
+<summary><span class="t-title">Azure Cosmos DB cho dữ liệu bán cấu trúc</span></summary>
+<div class="body">
+<ul><li>API: <strong>NoSQL</strong> (native, tính năng mới nhất, vector search), MongoDB, Apache Cassandra, Apache Gremlin (graph), Table, PostgreSQL (distributed relational). Chọn API theo ứng dụng hiện có; app mới → NoSQL.</li>
+<li><strong>Partition key</strong>: cardinality cao, phân bố đều đọc/ghi, có trong hầu hết query (tránh hot partition và cross-partition query). Không đổi được sau khi tạo container (phải migrate).</li>
+<li>Throughput: provisioned manual, <strong>autoscale</strong> (scale từ 10% đến max RU/s), <strong>serverless</strong> (trả theo RU tiêu thụ, cho tải thấp/không đều, dev). Provisioned ở database (chia sẻ) hoặc container (dành riêng).</li>
+<li>Global distribution: thêm region bất kỳ; <strong>multi-region writes</strong> cho ghi độ trễ thấp toàn cầu (cần conflict resolution: last-writer-wins hoặc custom).</li></ul>
+<h3>Consistency level</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mức</th><th scope="col">Bảo đảm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Strong</td><td>Linearizable, luôn đọc bản mới nhất</td><td>Tài chính; không dùng được với multi-region writes; độ trễ ghi cao</td></tr>
+<tr><td>Bounded staleness</td><td>Trễ tối đa K version hoặc T giây</td><td>Gần strong nhưng có độ trễ giới hạn, nhiều region</td></tr>
+<tr><td>Session (mặc định)</td><td>Read-your-writes trong một session</td><td>Hầu hết ứng dụng user-centric</td></tr>
+<tr><td>Consistent prefix</td><td>Không thấy thứ tự ghi bị đảo</td><td>Feed, timeline</td></tr>
+<tr><td>Eventual</td><td>Cuối cùng sẽ nhất quán, rẻ nhất về RU đọc</td><td>Đếm like, dữ liệu không quan trọng thứ tự</td></tr></tbody></table></div>
+<ul><li>Backup: periodic (mặc định, khoảng thời gian/retention cấu hình) hoặc <strong>continuous</strong> (PITR 7 hoặc 30 ngày).</li>
+<li>Analytics không ảnh hưởng OLTP: <strong>mirroring vào Microsoft Fabric</strong> (thay cho cách cũ Azure Synapse Link).</li>
+<li>Change feed: kích hoạt Functions, event sourcing, materialized view.</li></ul>
+<h3>Lựa chọn khác</h3>
+<ul><li><strong>Azure Table Storage</strong>: key-value rẻ, đơn giản, một region (theo redundancy của account); nâng lên Cosmos DB for Table khi cần global distribution, SLA latency, index phụ.</li>
+<li><strong>Azure Managed Redis</strong>: key-value in-memory (cache, session), không phải store chính.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="File, disk &amp; data lake">
+<summary><span class="t-title">File, disk &amp; data lake</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Đặc điểm</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Azure Data Lake Storage (GPv2 + hierarchical namespace)</td><td>Thư mục thật, POSIX ACL, rename atomic, ABFS</td><td>Data lake cho Spark, Databricks, Fabric, Synapse; bật HNS lúc tạo</td></tr>
+<tr><td>Azure Files</td><td>SMB 3.x và NFS 4.1, Standard (HDD) / Premium (SSD), identity-based auth (AD DS, Entra Kerberos)</td><td>Lift-and-shift file share, thay file server; <strong>Azure File Sync</strong> để cache tại chi nhánh (cloud tiering)</td></tr>
+<tr><td>Azure NetApp Files</td><td>NAS doanh nghiệp, NFS/SMB/dual-protocol, độ trễ dưới mili giây, service level Standard/Premium/Ultra/Flexible</td><td>SAP HANA, Oracle, HPC, VDI lớn, app cần NFS hiệu năng cao</td></tr>
+<tr><td>Managed Disks</td><td>Ultra Disk, Premium SSD v2, Premium SSD, Standard SSD, Standard HDD; ZRS cho Premium/Standard SSD</td><td>Disk VM; Ultra/Premium SSD v2 cho DB IO cao, IOPS/throughput chỉnh độc lập</td></tr>
+<tr><td>Azure Elastic SAN</td><td>SAN iSCSI quản lý, chia sẻ dung lượng cho nhiều VM/AKS</td><td>Hợp nhất SAN on-prem lên cloud</td></tr>
+<tr><td>Azure Managed Lustre</td><td>File system song song</td><td>HPC/AI training cần throughput rất cao</td></tr></tbody></table></div>
+<ul><li>Shared disk (Premium SSD/Ultra) cho cluster failover (SQL FCI, WSFC).</li>
+<li>Cân bằng chi phí/hiệu năng: tier blob theo tần suất truy cập, Premium SSD v2 trả theo dung lượng + IOPS/throughput thực cần, reserved capacity cho blob/disk/Files.</li></ul>
+<p><strong>So với AWS/GCP</strong>: Blob ≈ S3 ≈ Cloud Storage; Archive tier ≈ S3 Glacier Deep Archive ≈ Archive class; Azure Files ≈ FSx for Windows/EFS ≈ Filestore; NetApp Files ≈ FSx for NetApp ONTAP ≈ NetApp Volumes; Cosmos DB ≈ DynamoDB ≈ Firestore/Bigtable.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Dữ liệu phải sống sót khi mất zone không gián đoạn, và khi mất region phải đọc được ở region phụ</td><td>RA-GZRS</td><td>ZRS không qua region; GRS không đọc secondary trước failover; RA-GRS gián đoạn khi mất zone primary.</td></tr>
+<tr><td>Hồ sơ y tế phải giữ 7 năm không ai sửa/xóa được, kể cả admin</td><td>Immutable storage time-based retention ở trạng thái locked + lifecycle sang Cold/Archive</td><td>Soft delete có thể bị tắt; resource lock không bảo vệ từng blob; RBAC bị admin vượt qua.</td></tr>
+<tr><td>Log truy cập nhiều trong 30 ngày, hiếm sau 90 ngày, xóa sau 3 năm, chi phí thấp nhất</td><td>Lifecycle policy: Hot → Cool (30 ngày) → Archive (90 ngày) → xóa (1.095 ngày)</td><td>Chuyển tier thủ công tốn công; để Hot cả đời đắt.</td></tr>
+<tr><td>Catalog sản phẩm JSON, người dùng toàn cầu, độ trễ ghi thấp ở mọi châu lục</td><td>Cosmos DB for NoSQL multi-region writes, consistency Session</td><td>Strong không dùng được với multi-region writes; Azure SQL geo-replica chỉ ghi ở primary.</td></tr>
+<tr><td>App MongoDB hiện có cần chuyển lên Azure, sửa code ít nhất</td><td>Cosmos DB for MongoDB</td><td>NoSQL API phải viết lại truy vấn; Table API không tương thích.</td></tr>
+<tr><td>Tải Cosmos DB thấp, không đều, nhiều giờ không có request</td><td>Serverless (hoặc autoscale nếu cần multi-region)</td><td>Manual provisioned trả phí cho RU không dùng.</td></tr>
+<tr><td>Spark/Databricks cần data lake với ACL cấp thư mục và rename nhanh</td><td>Storage GPv2 bật hierarchical namespace (Data Lake Storage)</td><td>Blob flat namespace không có ACL thư mục; Azure Files không tối ưu cho analytics.</td></tr>
+<tr><td>Chi nhánh cần truy cập file share trung tâm với độ trễ thấp, giữ file server nhỏ tại chỗ</td><td>Azure Files + Azure File Sync (cloud tiering)</td><td>Mount SMB qua internet có độ trễ cao; DFS-R tự quản phức tạp.</td></tr>
+<tr><td>Đối tác cần upload file trong 24 giờ, không cấp account key</td><td>User delegation SAS có thời hạn, quyền write tối thiểu</td><td>Account key cho toàn quyền; anonymous public container không an toàn.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-nonrelational-storage" class="exam-tips"><h3 id="exam-tips-nonrelational-storage">Tóm tắt</h3><div class="body">
+<ul><li>LRS (11 số 9) → ZRS (12) → GRS/GZRS (16); RA- để đọc region phụ; replication cross-region là async.</li>
+<li>Tier Hot/Cool (30)/Cold (90)/Archive (180, offline, rehydrate đến 15 giờ); lifecycle policy tự động.</li>
+<li>Bảo vệ: soft delete, versioning, PITR, immutable (locked time-based, legal hold), Azure Backup cho blob.</li>
+<li>Cosmos DB: chọn API theo app, partition key cardinality cao, 5 consistency (Session mặc định), autoscale/serverless, continuous backup.</li>
+<li>Data Lake = GPv2 + HNS; Azure Files + File Sync; NetApp Files cho NAS hiệu năng cao; Ultra/Premium SSD v2 cho IO cao.</li>
+<li>Truy cập: Entra RBAC, user delegation SAS, private endpoint, tắt shared key.</li></ul>
+</div></aside>

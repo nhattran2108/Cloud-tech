@@ -1,0 +1,128 @@
+<details class="topic">
+<summary><span class="t-title">Chọn GitHub Actions hay Azure Pipelines</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">GitHub Actions</th><th scope="col">Azure Pipelines</th></tr></thead><tbody><tr><td>Nguồn code</td><td>GitHub (tốt nhất)</td><td>Azure Repos, GitHub, GitHub Enterprise Server, Bitbucket Cloud, Git chung, TFVC</td></tr>
+<tr><td>Định nghĩa</td><td>YAML trong <code>.github/workflows/</code>, Marketplace action</td><td>YAML (khuyến nghị) hoặc classic UI; task Marketplace</td></tr>
+<tr><td>Môi trường &amp; phê duyệt</td><td>Environment: required reviewers, wait timer, branch, custom protection rule</td><td>Environment với nhiều loại check (approval, business hours, Azure Monitor, REST, Function, required template, exclusive lock)</td></tr>
+<tr><td>Tái sử dụng</td><td>Reusable workflow, composite action</td><td>Template (stage/job/step/variable), <code>extends</code>, task group (classic)</td></tr>
+<tr><td>Tích hợp hệ sinh thái</td><td>Issues, Projects, GHAS, Packages, Copilot</td><td>Boards, Test Plans, Artifacts, deployment group, classic release</td></tr>
+<tr><td>Tính phí</td><td>Phút chạy (public repo free); self-hosted không tính phút</td><td>Parallel job (Microsoft-hosted/self-hosted), free tier cho private project</td></tr></tbody></table></div>
+<ul><li>Code ở GitHub + team muốn một nền tảng → GitHub Actions. Đã có đầu tư Azure DevOps, cần check phong phú, Test Plans, release governance → Azure Pipelines (repo có thể vẫn ở GitHub).</li>
+<li>Hai nền tảng có thể kết hợp: GitHub repo + Azure Pipelines; Azure Boards + GitHub Actions.</li></ul>
+<p><strong>So với AWS/GCP</strong>: Azure Pipelines/GitHub Actions ≈ CodePipeline + CodeBuild / Cloud Build + Cloud Deploy; self-hosted agent ≈ CodeBuild trong VPC / private pool.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Hạ tầng agent của Azure Pipelines</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ưu</th><th scope="col">Nhược</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Microsoft-hosted</td><td>Không bảo trì, VM mới mỗi job, image cập nhật sẵn</td><td>Không vào được mạng riêng, giới hạn thời gian job, không giữ cache giữa job</td><td>Mặc định cho build/test thông thường</td></tr>
+<tr><td>Self-hosted (VM/máy vật lý/container)</td><td>Toàn quyền tool, mạng nội bộ, cache, không giới hạn thời gian job</td><td>Tự vá OS, tự scale, rủi ro bảo mật nếu dùng chung</td><td>Deploy on-prem, phần mềm có license, phần cứng đặc biệt</td></tr>
+<tr><td>Azure VM Scale Set agents</td><td>Autoscale trong subscription của bạn, image riêng</td><td>Tự quản VMSS</td><td>Hệ thống đang dùng, chưa chuyển</td></tr>
+<tr><td><strong>Managed DevOps Pools</strong></td><td>Dịch vụ managed (bước tiến của VMSS agents): VNet injection, image tùy chỉnh hoặc giống Microsoft-hosted, standby agent, stateful tối đa 7 ngày, job tới 2 ngày, data disk, Key Vault cert</td><td>Trả tiền Azure compute + vẫn cần parallel job</td><td>Cần mạng riêng + scale lớn mà không muốn tự vận hành agent</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Cài self-hosted agent Linux (outbound HTTPS 443 tới Azure DevOps, không cần inbound)
+mkdir myagent &amp;&amp; cd myagent
+tar zxvf ~/Downloads/vsts-agent-linux-x64-*.tar.gz
+./config.sh --unattended --url https://dev.azure.com/contoso \
+  --auth pat --token "$AZP_TOKEN" --pool onprem-linux --agent build01 --replace
+sudo ./svc.sh install &amp;&amp; sudo ./svc.sh start</code></pre>
+<ul><li>Agent pool ở cấp org, dùng trong project; job chọn agent qua <code>pool</code> + <code>demands</code> (khớp capability).</li>
+<li>Token đăng ký agent chỉ dùng lúc cấu hình (đặt qua biến môi trường, không hardcode); có thể đăng ký bằng service principal thay cho PAT.</li>
+<li>Kết nối: agent chỉ cần outbound 443 tới các domain Azure DevOps (proxy được hỗ trợ) → không mở cổng inbound tường lửa.</li>
+<li>Bảo mật: agent riêng cho prod, không chạy PR từ fork trên self-hosted agent dùng chung; agent ephemeral/container giảm rò rỉ giữa job.</li></ul>
+<pre><code class="language-yaml">pool:
+  name: mdp-contoso-vnet          # Managed DevOps Pool
+  demands:
+  - ImageOverride -equals ubuntu-24.04
+# hoặc: pool: { vmImage: ubuntu-latest }  # Microsoft-hosted</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">GitHub runner</span></summary>
+<div class="body">
+<ul><li><strong>GitHub-hosted runner</strong>: ubuntu/windows/macos, VM sạch mỗi job; <em>larger runners</em> (nhiều CPU/RAM, GPU, ARM, static IP) và <em>Azure private networking</em> để runner do GitHub quản lý nằm trong VNet của bạn (gói Team/Enterprise).</li>
+<li><strong>Self-hosted runner</strong>: đăng ký ở repo/org/enterprise; <strong>label</strong> để chọn (<code>runs-on: [self-hosted, linux, gpu]</code>); <strong>runner group</strong> giới hạn repo/workflow nào được dùng.</li>
+<li>Autoscale trên Kubernetes bằng <strong>Actions Runner Controller (ARC)</strong> với runner scale set; dùng runner <strong>ephemeral</strong> (<code>--ephemeral</code>) — mỗi job một runner mới.</li>
+<li>Không dùng self-hosted runner cho <strong>public repo</strong>: PR từ fork có thể chạy code độc hại trên máy của bạn.</li>
+<li>Chi phí: phút GitHub-hosted tính theo hệ số OS (Windows/macOS đắt hơn Linux), có phút miễn phí theo gói; self-hosted không tính phút nhưng bạn trả hạ tầng.</li></ul>
+<pre><code class="language-yaml">jobs:
+  deploy-onprem:
+    runs-on: [self-hosted, linux, onprem]   # label
+  build:
+    runs-on: ubuntu-latest
+  big-build:
+    runs-on:
+      group: large-runners                 # runner group
+      labels: ubuntu-22.04-16core</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tích hợp GitHub repo với Azure Pipelines &amp; license</span></summary>
+<div class="body">
+<h3>Kết nối GitHub ↔ Azure Pipelines</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách xác thực</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td><strong>Azure Pipelines GitHub App</strong> (khuyến nghị)</td><td>Danh tính của app (không phải cá nhân), post <strong>check run</strong> lên PR, chọn repo được phép</td></tr>
+<tr><td>OAuth</td><td>Dùng danh tính người tạo; status chứ không phải check run</td></tr>
+<tr><td>PAT</td><td>Gắn với cá nhân, phải rotate; tránh dùng</td></tr></tbody></table></div>
+<ul><li>YAML <code>trigger</code> (CI) và <code>pr</code> trigger áp dụng cho GitHub repo; GitHub branch protection dùng check của Azure Pipelines làm required status check.</li>
+<li>PR từ fork: mặc định secret <strong>không</strong> được cấp cho build; có tùy chọn "Require a team member's comment before building a pull request"; <code>/azp run</code> comment để kích hoạt.</li>
+<li>Repo GitHub khác trong cùng pipeline: <code>resources.repositories</code> với <code>type: github</code> + <code>endpoint</code>.</li></ul>
+<h3>License &amp; parallel job</h3>
+<ul><li>Microsoft-hosted free tier (private project, phải bật bằng cách liên kết billing): <strong>1 job, tối đa 60 phút/lần, 1.800 phút/tháng</strong>; bản trả phí: 360 phút/job, không giới hạn tháng.</li>
+<li>Self-hosted: 1 parallel job miễn phí + 1 job cho mỗi Visual Studio Enterprise subscriber; không giới hạn thời gian job; số agent đăng ký không giới hạn — tính tiền theo số job chạy đồng thời.</li>
+<li>Parallel job dùng chung toàn org, không chia riêng cho project/pool. Run đang chờ approval không chiếm parallel job; server job (agentless) không chiếm.</li>
+<li>Public project của Azure DevOps đã ngừng tạo mới và sẽ chuyển sang private trong 2027 — dự án mã nguồn mở nên chuyển lên GitHub.</li>
+<li>Đo nhu cầu: Pool consumption report (tab Analytics của agent pool) — nếu job queue luôn chạm giới hạn → mua thêm parallel job.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Pipeline phức tạp: hybrid, VM template, self-hosted</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Hybrid pipeline:
+  Stage Build (Microsoft-hosted) ──► Stage Deploy Azure (MDP trong VNet) ──► Stage Deploy on-prem
+                                                                             (self-hosted agent trong DC
+                                                                              hoặc environment VM resource)</code></pre>
+<ul><li><strong>Hybrid</strong>: mỗi stage/job chọn pool khác nhau; on-prem dùng self-hosted agent hoặc <em>environment Virtual machine resource</em> (agent cài trên máy đích, thay deployment group của classic). Máy on-prem có thể quản lý qua Azure Arc.</li>
+<li><strong>VM template / image</strong>: dựng image agent hoặc image ứng dụng bằng Packer (MPL-2.0 trước đây, từ 2023 HashiCorp chuyển sang BSL — kiểm tra điều khoản) hoặc <strong>Azure VM Image Builder</strong>, lưu ở <strong>Azure Compute Gallery</strong> có version, dùng cho MDP/VMSS/scale set ứng dụng.</li>
+<li>Container job: <code>container: image</code> để job chạy trong container có toolchain cố định, trên cả hosted và self-hosted.</li>
+<li>Bảo trì self-hosted: cập nhật agent tự động, vá OS theo lịch, image bất biến (thay vì vá tại chỗ), giám sát dung lượng đĩa, cleanup workspace (<code>workspace: clean: all</code>).</li></ul>
+<pre><code class="language-yaml">stages:
+- stage: build
+  pool: { vmImage: ubuntu-latest }
+  jobs:
+  - job: build
+    container: mcr.microsoft.com/dotnet/sdk:8.0
+    steps:
+    - script: dotnet publish -c Release -o $(Build.ArtifactStagingDirectory)
+- stage: deploy_onprem
+  dependsOn: build
+  jobs:
+  - deployment: iis
+    environment:
+      name: onprem-prod
+      resourceType: VirtualMachine
+      tags: web
+    strategy:
+      rolling:
+        maxParallel: 2
+        deploy:
+          steps:
+          - script: echo Deploy lên IIS</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Pipeline cần truy cập SQL private endpoint, không muốn tự vận hành VM agent</td><td>Managed DevOps Pools với VNet injection</td><td>Microsoft-hosted không vào được VNet; self-hosted VM phải tự vá</td></tr>
+<tr><td>Deploy vào server trong datacenter không cho inbound</td><td>Self-hosted agent (chỉ outbound 443) hoặc environment VM resource</td><td>Mở WinRM/SSH từ Internet vào DC là rủi ro</td></tr>
+<tr><td>Build GitHub repo bằng Azure Pipelines, muốn check run trên PR</td><td>Kết nối bằng Azure Pipelines GitHub App</td><td>PAT/OAuth gắn với cá nhân, chỉ post status</td></tr>
+<tr><td>Job build dài 3 giờ trên Microsoft-hosted bị hủy</td><td>Mua parallel job trả phí (360 phút) hoặc dùng self-hosted/MDP; hoặc chia job</td><td>Free tier giới hạn 60 phút/job</td></tr>
+<tr><td>Runner GitHub cho repo public</td><td>GitHub-hosted runner</td><td>Self-hosted cho repo public có thể bị fork PR chạy mã độc</td></tr>
+<tr><td>Autoscale runner GitHub trên AKS, mỗi job một runner sạch</td><td>Actions Runner Controller với runner scale set ephemeral</td><td>VM runner cố định không tự scale, giữ trạng thái giữa job</td></tr>
+<tr><td>Hai project tranh nhau parallel job</td><td>Mua thêm parallel job (dùng chung org)</td><td>Không thể dành riêng parallel job cho một project</td></tr>
+<tr><td>Chỉ một số repo được dùng runner GPU đắt tiền</td><td>Runner group giới hạn repo</td><td>Label không giới hạn quyền sử dụng</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>GitHub Actions khi code + quy trình ở GitHub; Azure Pipelines khi cần check phong phú, Test Plans, Boards, nhiều nguồn repo.</li>
+<li>Agent: Microsoft-hosted (sạch, không VNet), self-hosted (outbound 443), Managed DevOps Pools (managed + VNet, bước tiến của VMSS agents).</li>
+<li>Runner: GitHub-hosted/larger/private networking, self-hosted + label + runner group, ARC ephemeral; không self-hosted cho repo public.</li>
+<li>Free tier hosted: 1 job, 60 phút/job, 1.800 phút/tháng; paid 360 phút; self-hosted free 1 job + VS Enterprise.</li>
+<li>GitHub ↔ Azure Pipelines: GitHub App, check run, secret không cấp cho fork PR.</li></ul></aside>

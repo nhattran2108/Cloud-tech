@@ -1,0 +1,126 @@
+<details class="topic" data-track="Cloud Identity, Google Workspace và loại principal">
+<summary><span class="t-title">Cloud Identity, Google Workspace và loại principal</span></summary>
+<div class="body">
+<h3>Danh tính người dùng nằm ở đâu?</h3>
+<p>Google Cloud không có "IAM user" riêng như AWS. Người dùng là <strong>Google account</strong>: thường là managed user của <strong>Cloud Identity</strong> hoặc <strong>Google Workspace</strong> (gắn với domain công ty), hoặc identity từ IdP ngoài qua <strong>Workforce Identity Federation</strong>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Cloud Identity Free</td><td>Cần quản lý user/group cho Google Cloud, chưa cần Gmail/Docs</td></tr>
+<tr><td>Cloud Identity Premium</td><td>Cần thêm quản lý thiết bị, tính năng bảo mật/báo cáo nâng cao</td></tr>
+<tr><td>Google Workspace</td><td>Công ty đã dùng Gmail/Drive; user Workspace dùng luôn cho Google Cloud</td></tr>
+<tr><td>Workforce Identity Federation</td><td>Giữ user ở IdP ngoài (Entra ID, Okta...), không đồng bộ account vào Google</td></tr></tbody></table></div>
+<h3>Principal trong IAM policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cú pháp member</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td><code>user:alice@example.com</code></td><td>Một Google account</td></tr>
+<tr><td><code>group:devops@example.com</code></td><td>Google group — <strong>cách khuyến nghị</strong> để cấp quyền cho người</td></tr>
+<tr><td><code>serviceAccount:app@proj.iam.gserviceaccount.com</code></td><td>Service account (workload)</td></tr>
+<tr><td><code>domain:example.com</code></td><td>Mọi user của Cloud Identity/Workspace domain</td></tr>
+<tr><td><code>principal://...</code>, <code>principalSet://...</code></td><td>Identity federation (workforce/workload pool)</td></tr>
+<tr><td><code>allAuthenticatedUsers</code>, <code>allUsers</code></td><td>Mọi Google account / toàn Internet — tránh dùng trừ nội dung public</td></tr></tbody></table></div>
+<ul><li>Cấp role cho <strong>group</strong>, quản lý thành viên ở Cloud Identity: nhân viên chuyển team chỉ cần đổi group, không sửa IAM policy.</li>
+<li>Super admin của Cloud Identity/Workspace khác Organization Administrator trong Google Cloud; nên tách người giữ hai vai trò và bật 2-Step Verification.</li></ul>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>Cloud Identity user/group</td><td>IAM Identity Center user/group (hoặc IAM user — không có tương đương trực tiếp)</td></tr>
+<tr><td>Workforce Identity Federation</td><td>SAML/OIDC federation vào IAM Identity Center hoặc IAM role</td></tr>
+<tr><td>Grant role cho group trên project</td><td>Permission set gán cho group trên account</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Quản lý user và group: thủ công và tự động">
+<summary><span class="t-title">Quản lý user và group: thủ công và tự động</span></summary>
+<div class="body">
+<h3>Thủ công</h3>
+<ul><li>Google Admin console: tạo user, group, đặt policy mật khẩu/2SV, tổ chức theo organizational unit.</li>
+<li>Google Cloud console → IAM &amp; Admin → <strong>Groups</strong>: tạo và quản lý group dùng cho IAM.</li>
+<li>Upload CSV hàng loạt khi số lượng nhỏ, không có thư mục nguồn.</li></ul>
+<h3>Tự động</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Google Cloud Directory Sync (GCDS)</td><td>Công cụ chạy on-prem, đồng bộ <strong>một chiều</strong> user/group từ Active Directory/LDAP lên Cloud Identity; không ghi ngược về AD; không đồng bộ mật khẩu theo mặc định — kết hợp SSO</td></tr>
+<tr><td>Provisioning từ IdP (Entra ID, Okta...)</td><td>IdP tự tạo/khóa user trong Cloud Identity khi nhân sự thay đổi</td></tr>
+<tr><td>Directory API / Cloud Identity Groups API, gcloud</td><td>Script/pipeline tạo group, thêm member</td></tr>
+<tr><td>SSO (SAML 2.0 / OIDC)</td><td>User đăng nhập bằng mật khẩu ở IdP công ty; Google chỉ nhận assertion</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Tạo group và thêm thành viên bằng gcloud (Cloud Identity Groups API)
+gcloud identity groups create gcp-devops@example.com \
+    --organization=example.com --display-name="GCP DevOps"
+gcloud identity groups memberships add \
+    --group-email=gcp-devops@example.com --member-email=alice@example.com
+
+# Cấp role cho group thay vì cho từng người
+gcloud projects add-iam-policy-binding a-prod-4821 \
+    --member="group:gcp-devops@example.com" --role="roles/compute.instanceAdmin.v1"</code></pre>
+<h3>Mô hình phổ biến</h3>
+<div class="flow flow-h"><span class="node">Active Directory (nguồn sự thật)</span>
+<span class="arrow">→</span>
+<span class="node">GCDS đồng bộ user/group</span>
+<span class="arrow">→</span>
+<span class="node">Cloud Identity</span>
+<span class="arrow">→</span>
+<span class="node">SSO qua AD FS/Entra ID</span>
+<span class="arrow">→</span>
+<span class="node">IAM role gán cho group</span></div>
+</div>
+</details>
+<details class="topic" data-track="Tạo organization và standalone organization">
+<summary><span class="t-title">Tạo organization và standalone organization</span></summary>
+<div class="body">
+<h3>Organization gắn domain</h3>
+<ol><li>Đăng ký Cloud Identity hoặc Google Workspace, xác minh quyền sở hữu domain (bản ghi DNS).</li>
+<li>Organization resource được tạo tự động khi account gắn domain; user mới nhận khi chấp nhận điều khoản trong console, user cũ khi tạo project/billing account đầu tiên.</li>
+<li>Project tạo trước đó nằm ở "No organization" — phải <strong>di chuyển thủ công</strong> vào organization.</li>
+<li>Super admin ban đầu có <strong>Organization Administrator</strong> (<code>roles/resourcemanager.organizationAdmin</code>); nên giao role này cho group admin riêng.</li></ol>
+<ul><li>Khi organization được tạo, mọi user trong domain nhận <strong>Project Creator</strong> và <strong>Billing Account Creator</strong> ở cấp organization. Nên gỡ hai role này khỏi domain và chỉ cấp cho nhóm được phép.</li>
+<li>Organization Administrator quản lý IAM của organization nhưng <strong>không</strong> tự có quyền tạo folder/project — cần thêm Folder Admin / Project Creator.</li></ul>
+<h3>Standalone organization</h3>
+<ul><li>Loại organization không gắn Cloud Identity/Workspace: được tạo tự động khi người dùng mới đăng ký Google Cloud bằng Google account (email Google), tên organization không cần là domain DNS.</li>
+<li>Người đăng ký trở thành chủ sở hữu organization; mỗi user account chỉ có một organization dạng này; không áp dụng cho account Google Cloud đã có từ trước.</li>
+<li>Ý nghĩa: ngay cả cá nhân/startup nhỏ cũng có node gốc để dùng folder, Org Policy, IAM tập trung thay vì project "No organization".</li></ul>
+<pre><code class="language-bash">gcloud organizations list                     # xem ID organization
+gcloud organizations get-iam-policy 123456789012
+# Gỡ Project Creator khỏi toàn domain
+gcloud organizations remove-iam-policy-binding 123456789012 \
+    --member="domain:example.com" --role="roles/resourcemanager.projectCreator"</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Workforce Identity Federation">
+<summary><span class="t-title">Workforce Identity Federation</span></summary>
+<div class="body">
+<h3>Ý tưởng</h3>
+<p>Cho <strong>người dùng</strong> ở IdP ngoài đăng nhập SSO vào Google Cloud <strong>mà không tạo/đồng bộ account</strong> trong Cloud Identity (sync-less, không cần GCDS). Token IdP được đổi (STS, RFC 8693) lấy access token Google ngắn hạn.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Mô tả</th></tr></thead><tbody><tr><td>Workforce identity pool</td><td>Cấu hình ở <strong>cấp organization</strong>, location <code>global</code>; ID duy nhất toàn cầu</td></tr>
+<tr><td>Provider</td><td>Quan hệ tin cậy với IdP: OIDC hoặc SAML 2.0 (Entra ID, AD FS, Okta...)</td></tr>
+<tr><td>Attribute mapping</td><td>Biểu thức CEL; bắt buộc <code>google.subject</code>, tùy chọn <code>google.groups</code>, <code>attribute.KEY</code></td></tr>
+<tr><td>Attribute condition</td><td>Giới hạn identity nào được đăng nhập (bắt buộc với IdP multi-tenant)</td></tr>
+<tr><td>Console (federated)</td><td>Giao diện console dành cho user federated, hỗ trợ một tập sản phẩm</td></tr></tbody></table></div>
+<h3>Cấp quyền cho identity federated</h3>
+<pre><code class="language-bash"># Một người cụ thể
+principal://iam.googleapis.com/locations/global/workforcePools/POOL_ID/subject/SUBJECT
+# Một group từ IdP
+principalSet://iam.googleapis.com/locations/global/workforcePools/POOL_ID/group/GROUP_ID
+# Toàn bộ pool
+principalSet://iam.googleapis.com/locations/global/workforcePools/POOL_ID/*
+
+gcloud projects add-iam-policy-binding a-prod-4821 \
+    --role="roles/viewer" \
+    --member="principalSet://iam.googleapis.com/locations/global/workforcePools/corp-pool/group/gcp-auditors"</code></pre>
+<h3>Workforce vs Workload Identity Federation</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Workforce IF</th><th scope="col">Workload IF</th></tr></thead><tbody><tr><td>Đối tượng</td><td>Con người (nhân viên, đối tác)</td><td>Workload: CI/CD, ứng dụng trên AWS/Azure/on-prem</td></tr>
+<tr><td>Pool đặt ở</td><td>Organization</td><td>Project</td></tr>
+<tr><td>Thay thế cho</td><td>Đồng bộ account bằng GCDS</td><td>Service account key</td></tr></tbody></table></div>
+<p>Chọn Workforce IF khi đề nhấn mạnh "không muốn đồng bộ/duplicate account", "user ở Entra ID/Okta". Chọn Cloud Identity + GCDS + SSO khi cần user là Google account đầy đủ (dùng được mọi sản phẩm, Workspace).</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Công ty dùng Active Directory on-prem, muốn user/group tự xuất hiện trong Google Cloud</td><td>Google Cloud Directory Sync (một chiều AD → Cloud Identity) + SSO</td><td>GCDS không ghi ngược về AD. Bẫy: tạo user thủ công từng người</td></tr>
+<tr><td>Không được đồng bộ hay lưu account nhân viên ở Google; user vẫn đăng nhập console bằng Okta</td><td>Workforce Identity Federation (pool ở organization, provider SAML/OIDC)</td><td>Workload IF dành cho workload, không cho người</td></tr>
+<tr><td>Nhiều nhân viên chuyển team thường xuyên, quản trị IAM tốn công</td><td>Cấp role cho Google group; đổi membership thay vì sửa policy</td><td>Cấp cho từng <code>user:</code> khó audit và dễ sót</td></tr>
+<tr><td>Mọi user trong domain đều tự tạo được project</td><td>Gỡ Project Creator (và Billing Account Creator) khỏi <code>domain:</code> ở organization, cấp cho group được phép</td><td>Đây là role mặc định khi organization được tạo</td></tr>
+<tr><td>Startup chưa có domain riêng nhưng muốn dùng folder và Org Policy</td><td>Standalone organization (tạo khi đăng ký Google Cloud mới)</td><td>Project "No organization" không có node gốc để áp policy tập trung</td></tr>
+<tr><td>Đã có organization; một số project cũ tạo bằng tài khoản cá nhân nằm ngoài</td><td>Di chuyển project vào organization/folder</td><td>Project không tự chuyển vào organization</td></tr>
+<tr><td>Chia sẻ thông tin trên bucket cho mọi người trong công ty</td><td>Grant cho <code>domain:example.com</code> hoặc group toàn công ty</td><td><code>allAuthenticatedUsers</code> là mọi Google account trên Internet, không phải chỉ công ty</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloud-identity" class="exam-tips"><h3 id="exam-tips-cloud-identity">Tóm tắt</h3><div class="body">
+<ul><li>User Google Cloud = Google account (Cloud Identity/Workspace) hoặc identity federated; không có "IAM user".</li>
+<li>Cấp quyền cho group; quản lý group ở Cloud Identity/Admin console.</li>
+<li>GCDS: đồng bộ một chiều AD/LDAP → Cloud Identity; kết hợp SSO SAML/OIDC.</li>
+<li>Organization tạo khi gắn domain; domain mặc định có Project Creator + Billing Account Creator — nên thu hẹp.</li>
+<li>Standalone organization: tự tạo khi đăng ký mới bằng Google account, không cần domain.</li>
+<li>Workforce IF = người dùng IdP ngoài, sync-less, pool ở organization; Workload IF = workload, thay SA key.</li></ul>
+</div></aside>

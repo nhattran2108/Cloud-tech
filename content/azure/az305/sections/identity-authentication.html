@@ -1,0 +1,87 @@
+<details class="topic" data-track="Microsoft Entra ID: nền tảng &amp; license">
+<summary><span class="t-title">Microsoft Entra ID: nền tảng &amp; license</span></summary>
+<div class="body">
+<p>Microsoft Entra ID (tên cũ Azure Active Directory) là identity provider cloud cho Azure, Microsoft 365 và SaaS. Giao thức hiện đại: OAuth 2.0, OpenID Connect, SAML 2.0, WS-Fed; không hỗ trợ Kerberos/NTLM/LDAP trực tiếp (cần Entra Domain Services hoặc AD DS).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Edition</th><th scope="col">Tính năng thi hay hỏi</th></tr></thead><tbody><tr><td>Free</td><td>User/group, SSO SaaS cơ bản, security defaults, sync từ AD</td></tr>
+<tr><td>P1</td><td>Conditional Access, dynamic group, group-based licensing, Application Proxy, self-service password reset có writeback, hybrid identity nâng cao</td></tr>
+<tr><td>P2</td><td>P1 + Microsoft Entra ID Protection (sign-in/user risk), PIM, access reviews</td></tr>
+<tr><td>Entra ID Governance (add-on/suite)</td><td>Entitlement management nâng cao, lifecycle workflows, governance mở rộng</td></tr></tbody></table></div>
+<ul><li><strong>Security defaults</strong>: bật MFA cơ bản miễn phí cho tenant nhỏ; khi cần chính sách tinh chỉnh → tắt và dùng Conditional Access (P1).</li>
+<li><strong>Mandatory MFA</strong> cho Azure: Microsoft đã bắt buộc MFA khi đăng nhập Azure portal/admin center, và mở rộng cho Azure CLI, PowerShell, IaC tools. Workload tự động nên dùng managed identity/workload identity thay vì user account.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Hybrid identity: PHS, PTA, federation">
+<summary><span class="t-title">Hybrid identity: PHS, PTA, federation</span></summary>
+<div class="body">
+<h3>Chọn phương thức xác thực</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương thức</th><th scope="col">Cách hoạt động</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Password hash synchronization (PHS)</td><td>Sync hash của hash mật khẩu lên Entra ID; xác thực ở cloud</td><td>Mặc định khuyến nghị: đơn giản nhất, HA tự nhiên, hỗ trợ <strong>leaked credential detection</strong> (ID Protection), vẫn đăng nhập được khi on-prem chết</td></tr>
+<tr><td>Pass-through authentication (PTA)</td><td>Agent on-prem kiểm tra mật khẩu với AD DS</td><td>Chính sách cấm lưu hash trên cloud, cần áp ngay account lockout/giờ đăng nhập của AD; cần ≥ 3 agent cho HA</td></tr>
+<tr><td>Federation (AD FS hoặc IdP bên thứ ba)</td><td>Entra ID chuyển hướng sang IdP on-prem</td><td>Yêu cầu không hỗ trợ native: smartcard/cert on-prem đặc thù, MFA on-prem bắt buộc, IdP bên thứ ba; hạ tầng phức tạp nhất</td></tr></tbody></table></div>
+<ul><li><strong>Seamless SSO</strong>: tự đăng nhập trên máy domain-joined trong mạng corp; dùng kèm PHS/PTA.</li>
+<li>Có thể bật PHS làm dự phòng cho PTA/federation; <strong>staged rollout</strong> để chuyển dần từ federation sang cloud auth.</li></ul>
+<h3>Công cụ đồng bộ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Microsoft Entra Connect Sync</th><th scope="col">Microsoft Entra Cloud Sync</th></tr></thead><tbody><tr><td>Server cài on-prem (một active + staging server)</td><td>Agent nhẹ, cấu hình ở cloud; nhiều agent cho HA</td></tr>
+<tr><td>Hỗ trợ đầy đủ: device writeback, Exchange hybrid nâng cao, filtering/attribute phức tạp, PTA, federation</td><td>Khuyến nghị cho triển khai mới; hỗ trợ multi-forest <strong>disconnected</strong> (vd sau sáp nhập), phù hợp M&amp;A</td></tr>
+<tr><td>Một tenant chỉ một Connect Sync server active</td><td>Có thể chạy song song với Connect Sync cho các domain khác</td></tr></tbody></table></div>
+<p><strong>So với AWS/GCP</strong>: Entra ID ≈ IAM Identity Center + external IdP ≈ Cloud Identity; Entra Connect ≈ Google Cloud Directory Sync.</p>
+</div>
+</details>
+<details class="topic" data-track="MFA, passwordless &amp; Conditional Access">
+<summary><span class="t-title">MFA, passwordless &amp; Conditional Access</span></summary>
+<div class="body">
+<h3>Phương thức xác thực</h3>
+<ul><li>Phishing-resistant: <strong>passkey (FIDO2)</strong>, Windows Hello for Business, certificate-based authentication (CBA). Đề yêu cầu "phishing-resistant MFA" → chọn nhóm này, không chọn SMS/voice.</li>
+<li>Microsoft Authenticator (push number matching, passwordless phone sign-in), OATH token, Temporary Access Pass (TAP) để onboard.</li></ul>
+<h3>Conditional Access (P1)</h3>
+<pre class="flow-diagram"><code class="language-text">Signals (Assignments)                         Decision (Access controls)
+- Users/groups/roles, workload identities     - Block
+- Target resources (apps, user actions)  ──→  - Grant: require MFA / authentication strength,
+- Conditions: location (named/IP), device       compliant device, hybrid joined, app protection,
+  platform, client app, sign-in/user risk*      terms of use, password change
+                                              - Session: sign-in frequency, CA App Control
+* risk cần Entra ID P2 (ID Protection)</code></pre>
+<ul><li>Dùng <strong>report-only</strong> mode trước khi enforce. Loại trừ break-glass account.</li>
+<li>Chặn legacy authentication (không hỗ trợ MFA).</li>
+<li><strong>Authentication strength</strong> để buộc phương thức cụ thể (vd: admin phải dùng FIDO2).</li>
+<li>Chặn đăng nhập ngoài quốc gia cho phép: named location + Block.</li></ul>
+<h3>Microsoft Entra ID Protection (P2)</h3>
+<p>Phát hiện rủi ro (leaked credentials, impossible travel, anonymous IP...). Chính sách: sign-in risk cao → MFA; user risk cao → đổi mật khẩu an toàn (secure password change). Cấu hình qua Conditional Access risk-based policy.</p>
+</div>
+</details>
+<details class="topic" data-track="Danh tính bên ngoài &amp; ứng dụng">
+<summary><span class="t-title">Danh tính bên ngoài &amp; ứng dụng</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kịch bản</th><th scope="col">Giải pháp</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Partner/nhà cung cấp truy cập app nội bộ, Teams, SharePoint</td><td>External ID <strong>B2B collaboration</strong> trong workforce tenant (guest user)</td><td>Guest dùng tài khoản nhà của họ; cross-tenant access settings trust MFA/device của tenant đối tác; billing theo MAU</td></tr>
+<tr><td>Teams shared channels giữa hai tổ chức</td><td>B2B direct connect</td><td>Không tạo guest object; trust hai chiều</td></tr>
+<tr><td>Ứng dụng cho khách hàng (consumer, CIAM), đăng nhập Google/Facebook/email OTP, branding riêng</td><td>Microsoft Entra External ID trong <strong>external tenant</strong></td><td>Azure AD B2C ngừng bán cho khách hàng mới từ 01/05/2025 → thiết kế mới chọn External ID</td></tr>
+<tr><td>Nhiều tenant trong cùng tập đoàn cần cộng tác liền mạch</td><td>Multitenant organization + cross-tenant synchronization</td><td>Sync một chiều user giữa tenant</td></tr>
+<tr><td>SaaS cho nhiều tổ chức đăng nhập bằng Entra của họ</td><td>App registration multitenant</td><td>Mỗi tổ chức consent, tạo service principal trong tenant của họ</td></tr></tbody></table></div>
+<h3>Danh tính workload</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Khi nào</th></tr></thead><tbody><tr><td>System-assigned managed identity</td><td>Gắn vòng đời với một tài nguyên (xóa tài nguyên → xóa identity); một tài nguyên dùng một identity</td></tr>
+<tr><td>User-assigned managed identity</td><td>Dùng chung cho nhiều tài nguyên, tạo trước để gán quyền sẵn (vd VMSS scale nhanh, nhiều app cùng quyền), tồn tại độc lập</td></tr>
+<tr><td>Service principal + certificate/secret</td><td>App chạy ngoài Azure không hỗ trợ federation (hạn chế; cần xoay vòng secret)</td></tr>
+<tr><td>Workload identity federation</td><td>GitHub Actions, Azure DevOps, Kubernetes (AKS workload identity), AWS/GCP: đổi token OIDC lấy token Entra, <strong>không cần secret</strong></td></tr>
+<tr><td>Azure Arc-enabled server</td><td>Server on-prem có managed identity để gọi Azure</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Hybrid identity, ít hạ tầng nhất, user vẫn đăng nhập được khi data center on-prem mất kết nối, cần phát hiện mật khẩu bị lộ</td><td>PHS + Seamless SSO</td><td>PTA phụ thuộc agent on-prem; AD FS cần farm server và vẫn phụ thuộc on-prem.</td></tr>
+<tr><td>Chính sách bảo mật cấm lưu bất kỳ dạng hash mật khẩu nào trên cloud, áp ngay giờ đăng nhập AD</td><td>Pass-through authentication với ≥ 3 agent</td><td>PHS lưu hash; federation đáp ứng được nhưng phức tạp hơn mức cần thiết.</td></tr>
+<tr><td>Sau sáp nhập, sync user từ một forest AD không có kết nối mạng tới forest chính, ít hạ tầng</td><td>Microsoft Entra Cloud Sync</td><td>Connect Sync không hỗ trợ tốt forest disconnected và cần server riêng.</td></tr>
+<tr><td>Admin phải dùng MFA chống phishing khi truy cập Azure portal</td><td>Conditional Access với authentication strength phishing-resistant (FIDO2/WHfB/CBA)</td><td>Security defaults không chọn được phương thức; SMS không phishing-resistant.</td></tr>
+<tr><td>Đăng nhập có rủi ro cao phải yêu cầu MFA tự động</td><td>Entra ID P2: risk-based Conditional Access (sign-in risk)</td><td>P1 không có risk signal; named location không phát hiện rủi ro.</td></tr>
+<tr><td>Ứng dụng di động bán lẻ cho hàng triệu khách hàng, đăng nhập Google/email, giao diện thương hiệu</td><td>Microsoft Entra External ID (external tenant)</td><td>B2B dành cho partner; Azure AD B2C không bán cho khách mới; tự xây IdP tốn công.</td></tr>
+<tr><td>Pipeline GitHub Actions triển khai lên Azure, không lưu secret</td><td>Workload identity federation (OIDC) cho app registration/user-assigned MI</td><td>Service principal secret phải xoay vòng và có thể lộ; PAT không dùng cho Azure.</td></tr>
+<tr><td>50 VM trong VMSS cần cùng quyền đọc Key Vault, quyền phải có sẵn khi instance mới khởi động</td><td>User-assigned managed identity gán cho VMSS</td><td>System-assigned tạo identity mới mỗi lần, phải gán quyền lại; secret trong code vi phạm bảo mật.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-identity-authentication" class="exam-tips"><h3 id="exam-tips-identity-authentication">Tóm tắt</h3><div class="body">
+<ul><li>PHS là mặc định (đơn giản, HA, leaked credentials); PTA khi cấm hash trên cloud; federation khi yêu cầu IdP đặc thù.</li>
+<li>Cloud Sync cho triển khai mới, forest disconnected; Connect Sync cho tính năng nâng cao (device writeback...).</li>
+<li>Conditional Access = P1; risk-based (ID Protection) và PIM = P2.</li>
+<li>Phishing-resistant: passkey/FIDO2, Windows Hello for Business, CBA.</li>
+<li>Partner → B2B collaboration; khách hàng → External ID external tenant (B2C end-of-sale 05/2025).</li>
+<li>Workload: managed identity (system vs user-assigned), workload identity federation cho CI/CD và AKS.</li></ul>
+</div></aside>

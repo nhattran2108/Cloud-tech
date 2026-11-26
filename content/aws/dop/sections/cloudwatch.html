@@ -1,0 +1,141 @@
+<details class="topic" data-track="CloudWatch Metrics: custom metric, EMF &amp; agent">
+<summary><span class="t-title">CloudWatch Metrics: custom metric, EMF &amp; agent</span></summary>
+<div class="body">
+<h3>Khái niệm cần chắc</h3>
+<ul><li>Metric xác định bởi namespace + tên + tập dimension; đổi một dimension là metric khác.</li>
+<li>Resolution: standard (60 giây) hoặc high-resolution (tới 1 giây; alarm high-res có period 10 hoặc 30 giây).</li>
+<li>Statistic: Average, Sum, Min, Max, SampleCount, percentile (p99), trimmed mean... Độ trễ nên alarm theo p95/p99 thay vì Average.</li>
+<li>Metric không xóa được; hết hạn theo retention (dữ liệu chi tiết giữ ngắn, tổng hợp 1 giờ giữ tới 15 tháng).</li></ul>
+<h3>Cách đưa custom metric vào</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Khi dùng</th></tr></thead><tbody><tr><td><code>PutMetricData</code> (SDK/CLI)</td><td>Ứng dụng gửi trực tiếp; chú ý chi phí API và throttling</td></tr>
+<tr><td>Embedded Metric Format (EMF)</td><td>Ghi log JSON theo định dạng EMF, CloudWatch tự trích metric — phù hợp Lambda, container, không gọi API đồng bộ</td></tr>
+<tr><td>Metric filter</td><td>Trích metric từ log có sẵn (đếm ERROR, lấy latency trong log)</td></tr>
+<tr><td>CloudWatch agent</td><td>Metric OS (memory, disk, swap, process qua procstat), StatsD, collectd</td></tr>
+<tr><td>OpenTelemetry / Prometheus</td><td>Xem phần X-Ray &amp; Observability</td></tr></tbody></table></div>
+<h3>CloudWatch agent ở quy mô lớn</h3>
+<div class="flow"><div class="node">File cấu hình agent lưu trong Parameter Store (AmazonCloudWatch-*)</div>
+<div class="arrow">↓</div>
+<div class="node">State Manager association: AWS-ConfigureAWSPackage (cài) + AmazonCloudWatch-ManageAgent (áp cấu hình)</div>
+<div class="arrow">↓</div>
+<div class="node">Instance role có CloudWatchAgentServerPolicy</div>
+<div class="arrow">↓</div>
+<div class="node">Metric (CWAgent namespace) + log tới CloudWatch</div></div>
+<p>Thiếu metric memory/disk trên EC2 → chưa cài agent. Agent cũ (CloudWatch Logs agent) đã ngừng hỗ trợ; dùng unified CloudWatch agent.</p>
+<h3>Phân tích metric</h3>
+<ul><li><strong>Metric math</strong>: tính tỉ lệ lỗi <code>100*errors/requests</code>, <code>FILL()</code>, <code>ANOMALY_DETECTION_BAND()</code>.</li>
+<li><strong>Metrics Insights</strong>: truy vấn SQL trên nhiều metric (ví dụ top 10 instance CPU cao), dùng được trong alarm.</li>
+<li><strong>Anomaly detection</strong>: mô hình baseline theo mùa vụ; alarm khi vượt dải dự đoán.</li>
+<li><strong>Metric Streams</strong>: đẩy metric gần real-time qua Firehose tới S3 hoặc công cụ bên thứ ba.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="CloudWatch Logs: filter, subscription &amp; Logs Insights">
+<summary><span class="t-title">CloudWatch Logs: filter, subscription &amp; Logs Insights</span></summary>
+<div class="body">
+<h3>Cấu hình log group</h3>
+<ul><li>Retention: mặc định giữ vĩnh viễn; đặt retention để kiểm soát chi phí (có thể ép bằng Config rule).</li>
+<li>Mã hóa: mặc định của dịch vụ hoặc KMS key (key policy phải cho phép principal <code>logs.&lt;region&gt;.amazonaws.com</code>).</li>
+<li>Log class: Standard (đầy đủ tính năng) và Essentials (tên cũ Infrequent Access; phí ingest thấp hơn, truy vấn bằng Logs Insights; không hỗ trợ metric filter, subscription filter, Live Tail, EMF). Không đổi log class sau khi tạo log group.</li>
+<li>Data protection policy: phát hiện và che dữ liệu nhạy cảm (email, số thẻ) trong log.</li></ul>
+<h3>Metric filter → alarm</h3>
+<pre><code class="language-text">Filter pattern (JSON log):   { $.level = "ERROR" &amp;&amp; $.service = "payment" }
+Filter pattern (text):       [ip, id, user, ts, request, status_code = 5*, size]
+Metric: Payment/ErrorCount, value 1, default value 0
+Alarm: Sum &gt;= 5 trong 1 phút, 3/3 datapoints → SNS</code></pre>
+<p>Metric filter chỉ áp cho log mới sau khi tạo, không quét lại log cũ. Mẫu kinh điển: CloudTrail → CloudWatch Logs → metric filter (ConsoleLogin thất bại, thay đổi Security Group, dùng root) → alarm.</p>
+<h3>Subscription filter</h3>
+<div class="flow"><div class="node">Log group (tối đa 5 subscription filter mỗi log group; trước đây là 2)</div>
+<div class="arrow">↓</div>
+<div class="node">Đích cùng account: Lambda, Kinesis Data Streams, Amazon Data Firehose (OpenSearch thường qua Lambda/Firehose)</div>
+<div class="arrow">↓</div>
+<div class="node">Cross-account: logs destination ở account trung tâm (bọc Kinesis Data Streams/Firehose) + destination policy cho account nguồn</div></div>
+<ul><li>Gần real-time; dùng cho SIEM, lưu trữ tập trung S3 qua Firehose, xử lý bằng Lambda.</li>
+<li>Account-level subscription filter policy (một policy mỗi Region) áp cho mọi log group hiện có và tạo sau; loại trừ log group đích để tránh vòng lặp log.</li>
+<li>Export S3 (<code>CreateExportTask</code>): batch, không real-time, mỗi lúc một task đang chạy cho mỗi account — không chọn khi đề cần gần real-time.</li></ul>
+<h3>Logs Insights</h3>
+<pre><code class="language-text">fields @timestamp, @message, @logStream
+| filter @message like /Exception/
+| parse @message "user=* latency=*ms" as user, latency
+| stats count(*) as errors, avg(latency) as avgLatency by bin(5m), user
+| sort errors desc
+| limit 20</code></pre>
+<ul><li>Truy vấn nhiều log group (kể cả cross-account qua observability link); hỗ trợ ngôn ngữ Logs Insights, OpenSearch PPL và SQL.</li>
+<li>Lambda: <code>filter @type = "REPORT"</code> để lấy <code>@duration</code>, <code>@maxMemoryUsed</code>, cold start (<code>@initDuration</code>).</li>
+<li>Kết quả thêm vào dashboard; tạo alarm cần metric (metric filter) chứ không trực tiếp từ query.</li></ul>
+<h3>Công cụ log khác</h3>
+<ul><li><strong>Live Tail</strong>: xem log real-time khi debug deploy.</li>
+<li><strong>Log anomaly detection</strong> và <strong>pattern analysis</strong>: tự nhóm mẫu log, phát hiện mẫu bất thường.</li>
+<li><strong>Contributor Insights</strong>: top-N nguồn (IP, user, URL) gây lỗi hoặc tải từ log có cấu trúc.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="CloudWatch Alarms nâng cao">
+<summary><span class="t-title">CloudWatch Alarms nâng cao</span></summary>
+<div class="body">
+<h3>Cơ chế đánh giá</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tham số</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td>Period</td><td>Độ dài một datapoint (10/30 giây cho high-res; bội số 60 giây)</td></tr>
+<tr><td>Evaluation periods (N)</td><td>Số datapoint gần nhất được xét</td></tr>
+<tr><td>Datapoints to alarm (M)</td><td>M trong N datapoint vi phạm thì ALARM — giảm báo động giả do spike ngắn</td></tr>
+<tr><td>Missing data treatment</td><td>missing (giữ trạng thái), notBreaching, breaching, ignore</td></tr></tbody></table></div>
+<p>Metric thưa (chỉ có khi có lỗi, ví dụ metric filter không đặt default value) nên dùng notBreaching hoặc đặt default value 0, tránh alarm kẹt INSUFFICIENT_DATA.</p>
+<h3>Loại alarm</h3>
+<ul><li>Static threshold, anomaly detection band, metric math expression, Metrics Insights query (theo dõi nhiều resource bằng một alarm).</li>
+<li><strong>Composite alarm</strong>: AND/OR/NOT trên trạng thái alarm khác; chỉ gửi thông báo khi kết hợp đúng (giảm alarm noise). <strong>Actions suppressor</strong>: tạm chặn action khi một alarm khác (ví dụ "đang bảo trì", "dependency down") đang ALARM.</li></ul>
+<h3>Alarm action</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>SNS</td><td>Email, SMS, HTTPS, Lambda, chat qua Amazon Q Developer in chat applications</td></tr>
+<tr><td>Auto Scaling</td><td>Step scaling policy</td></tr>
+<tr><td>EC2 action</td><td>Stop, Terminate, Reboot, Recover (system status check fail)</td></tr>
+<tr><td>Lambda</td><td>Gọi trực tiếp function khắc phục</td></tr>
+<tr><td>Systems Manager</td><td>Tạo OpsItem (OpsCenter) hoặc incident</td></tr>
+<tr><td>Gián tiếp qua EventBridge</td><td>Event "CloudWatch Alarm State Change" → Step Functions, SSM Automation, nhiều target</td></tr></tbody></table></div>
+<h3>Alarm làm tín hiệu cho deployment</h3>
+<p>Cùng một alarm (5xx, latency p99, lỗi Lambda) được tái sử dụng làm: rollback trigger CloudFormation, alarm của CodeDeploy deployment group, stage condition CodePipeline, bake time của AppConfig/ECS, stop condition của FIS.</p>
+</div>
+</details>
+<details class="topic" data-track="Tập trung hóa: cross-account, dashboard &amp; log archive">
+<summary><span class="t-title">Tập trung hóa: cross-account, dashboard &amp; log archive</span></summary>
+<div class="body">
+<h3>Cross-account observability</h3>
+<pre class="flow-diagram"><code class="language-text">Monitoring account (sink)  ◄── link ── Source account A
+                           ◄── link ── Source account B (tự động cho cả OU qua Organizations)
+Dữ liệu chia sẻ: metrics, logs, traces, Application Signals, Internet Monitor
+Monitoring account: dashboard, alarm, Logs Insights, trace map trên dữ liệu nhiều account</code></pre>
+<p>Thiết lập theo từng Region; dùng CloudFormation StackSets/Organizations để tạo link hàng loạt.</p>
+<h3>Mẫu kiến trúc log tập trung</h3>
+<div class="flow"><div class="node">Log group ở account workload</div>
+<div class="arrow">↓ subscription filter</div>
+<div class="node">Logs destination (account Log Archive) → Firehose</div>
+<div class="arrow">↓</div>
+<div class="node">S3 (lifecycle, Object Lock) → Athena / OpenSearch</div></div>
+<h3>Dashboard</h3>
+<ul><li>Dashboard có thể hiển thị metric cross-account, cross-Region; tạo bằng CloudFormation/CDK để đồng bộ môi trường.</li>
+<li>Automatic dashboard theo dịch vụ; chia sẻ dashboard cho người không có tài khoản AWS (qua SSO/Cognito).</li>
+<li>Kết hợp alarm status widget, Logs Insights widget, metric math.</li></ul>
+<h3>Chọn đúng công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Đếm lỗi trong log và cảnh báo</td><td>Metric filter + alarm</td></tr>
+<tr><td>Đẩy log gần real-time sang hệ thống khác</td><td>Subscription filter</td></tr>
+<tr><td>Điều tra ad-hoc trên log</td><td>Logs Insights</td></tr>
+<tr><td>Top IP gây lỗi</td><td>Contributor Insights</td></tr>
+<tr><td>Metric memory/disk EC2</td><td>CloudWatch agent</td></tr>
+<tr><td>Giảm alarm noise</td><td>Composite alarm, M of N datapoints</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Cảnh báo khi log ứng dụng có hơn 10 dòng "OutOfMemory" trong 5 phút</td><td>Metric filter + CloudWatch alarm + SNS</td><td>Logs Insights không tự gửi alarm theo thời gian thực</td></tr>
+<tr><td>Gửi log 200 account về SIEM gần real-time</td><td>Subscription filter → cross-account logs destination → Kinesis/Firehose</td><td>Export S3 là batch</td></tr>
+<tr><td>Cần metric memory utilization cho ASG scaling</td><td>CloudWatch agent (cấu hình qua Parameter Store, cài bằng State Manager) + target tracking custom metric</td><td>EC2 không có metric memory mặc định</td></tr>
+<tr><td>Lambda cần phát metric nghiệp vụ mà không tăng độ trễ gọi API</td><td>Embedded Metric Format trong log</td><td>PutMetricData đồng bộ tốn thời gian và có throttling</td></tr>
+<tr><td>Quá nhiều thông báo khi một sự cố gây nhiều alarm cùng lúc</td><td>Composite alarm (và actions suppressor)</td><td>Tắt bớt alarm làm mất tín hiệu</td></tr>
+<tr><td>Alarm kẹt INSUFFICIENT_DATA vì metric lỗi chỉ xuất hiện khi có lỗi</td><td>Missing data = notBreaching hoặc default value 0 cho metric filter</td><td>Đổi period không giải quyết</td></tr>
+<tr><td>Spike CPU 1 phút gây alarm giả</td><td>Datapoints to alarm 3 of 5</td><td>Tăng threshold có thể bỏ sót sự cố thật</td></tr>
+<tr><td>Tải có tính mùa vụ, ngưỡng tĩnh không phù hợp</td><td>Anomaly detection alarm</td><td>Ngưỡng tĩnh hoặc quá nhạy hoặc quá trễ</td></tr>
+<tr><td>Đội vận hành cần xem metric và log của mọi account ở một nơi</td><td>CloudWatch cross-account observability (monitoring account + link)</td><td>Chuyển đổi role từng account thủ công</td></tr>
+<tr><td>Muốn xem log real-time trong lúc deploy để debug</td><td>CloudWatch Logs Live Tail</td><td>Metric filter không hiển thị nội dung log</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-cloudwatch" class="exam-tips"><h3 id="exam-tips-cloudwatch">Tóm tắt</h3><div class="body">
+<ul><li>Custom metric: PutMetricData, EMF, metric filter, agent; metric math, Metrics Insights, anomaly detection.</li>
+<li>Logs: retention + KMS; metric filter (chỉ log mới) → alarm; subscription filter (tối đa 5/log group + 1 account-level) → Lambda/Kinesis/Firehose, cross-account destination; export S3 là batch.</li>
+<li>Alarm: period, M of N, missing data; composite alarm + actions suppressor; action SNS/ASG/EC2/Lambda/SSM.</li>
+<li>Cross-account observability: sink ở monitoring account, link từ account nguồn, theo Region.</li></ul>
+</div></aside>

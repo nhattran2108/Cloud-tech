@@ -1,0 +1,126 @@
+<details class="topic" data-track="VPC, IP và Shared VPC">
+<summary><span class="t-title">VPC, IP và Shared VPC</span></summary>
+<div class="body">
+<h3>Đặc điểm VPC của Google Cloud</h3>
+<ul><li>VPC network là <strong>global</strong>; subnet là <strong>regional</strong>. Một VPC trải nhiều region mà không cần peering.</li>
+<li>Custom mode VPC (tự định nghĩa subnet) cho production; tránh auto mode/default network (dải cố định, rule rộng).</li>
+<li>Route và firewall thuộc VPC; firewall áp dụng ở mức NIC của VM (không có NACL theo subnet như AWS).</li></ul>
+<h3>Private vs public IP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th><th scope="col">Bảo mật</th></tr></thead><tbody>
+<tr><td>Internal IP (RFC 1918, hoặc dải public dùng riêng)</td><td>Chỉ định tuyến trong VPC/peering/hybrid</td><td>Mặc định cho workload</td></tr>
+<tr><td>External IP ephemeral/static</td><td>Gắn vào VM, load balancer</td><td>Chặn ở VM bằng <code>compute.vmExternalIpAccess</code>; chỉ load balancer có IP public</td></tr>
+<tr><td>VM không external IP</td><td>Ra internet qua Cloud NAT, gọi Google API qua Private Google Access</td><td>Không nhận kết nối inbound từ internet</td></tr></tbody></table></div>
+<h3>Shared VPC</h3>
+<pre class="flow-diagram"><code class="language-text">Host project (network team)       VPC + subnet + firewall policy + Cloud NAT + VPN/Interconnect
+   ├── Service project A (team A)  VM/GKE dùng subnet-a (được cấp compute.networkUser trên subnet-a)
+   └── Service project B (team B)  VM dùng subnet-b
+Shared VPC Admin (roles/compute.xpnAdmin) cấp ở organization/folder</code></pre>
+<ul><li>Tách nhiệm vụ: team network quản lý mạng, firewall, kết nối hybrid; team ứng dụng chỉ tạo resource trong subnet được cấp.</li>
+<li>Cấp <code>roles/compute.networkUser</code> ở <strong>mức subnet</strong> thay vì cả host project để giới hạn team vào subnet của mình.</li>
+<li>Org policy: <code>compute.restrictSharedVpcHostProjects</code>, <code>compute.restrictSharedVpcSubnetworks</code> giới hạn host/subnet được dùng.</li></ul>
+<h3>VPC Network Peering</h3>
+<ul><li>Kết nối hai VPC (cùng hoặc khác organization) bằng internal IP; <strong>không transitive</strong> (A–B, B–C không suy ra A–C).</li>
+<li>Dải subnet không được chồng lấp; firewall không được trao đổi — mỗi bên tự quản firewall của mình; có thể chọn import/export custom route.</li>
+<li>Org policy <code>compute.restrictVpcPeering</code> giới hạn VPC được phép peer (chống kết nối ra tổ chức lạ).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Chọn</th></tr></thead><tbody>
+<tr><td>Nhiều team, một tổ chức, quản trị mạng tập trung</td><td>Shared VPC</td></tr>
+<tr><td>Kết nối VPC của hai tổ chức/đơn vị độc lập, quản trị riêng</td><td>VPC peering (hoặc PSC nếu chỉ cần công bố một dịch vụ)</td></tr>
+<tr><td>Chỉ expose một dịch vụ, dải IP chồng lấp, không mở cả mạng</td><td>Private Service Connect</td></tr>
+<tr><td>Hub-and-spoke nhiều VPC/hybrid</td><td>Network Connectivity Center</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Cô lập ứng dụng N-tier">
+<summary><span class="t-title">Cô lập ứng dụng N-tier</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Internet ─► External Application LB + Cloud Armor (+ IAP)
+              │ chỉ từ dải proxy/health check của LB
+         [web tier]  subnet-web, secure tag tier=web, không external IP
+              │ tcp:8443 chỉ từ tag tier=web
+         [app tier]  subnet-app, secure tag tier=app, gọi qua Internal LB
+              │ tcp:5432 chỉ từ tag tier=app
+         [data tier] Cloud SQL private IP / GKE private, không public IP
+Egress: Cloud NAT (hoặc Secure Web Proxy) ; Google API: Private Google Access/PSC</code></pre>
+<ul><li>Firewall rule theo <strong>identity của tầng</strong> (secure tag/service account) thay vì theo dải IP → khi scale không phải sửa rule.</li>
+<li>Rule mặc định: deny ingress (implied); thêm deny egress mặc định ở tầng data và chỉ mở cái cần.</li>
+<li>Tách mạnh hơn: mỗi tầng một project/VPC, nối bằng PSC; môi trường prod/dev tách VPC hoặc tách Shared VPC host.</li>
+<li>Mã hóa giữa các tầng: TLS/mTLS (Cloud Service Mesh, CA Service); Google tự mã hóa traffic khi rời biên vật lý do Google kiểm soát, nhưng yêu cầu compliance thường đòi TLS ở tầng ứng dụng.</li>
+<li>GKE: private cluster, network policy giữa namespace, authorized networks cho control plane.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Truy cập riêng tới Google API và dịch vụ">
+<summary><span class="t-title">Truy cập riêng tới Google API và dịch vụ</span></summary>
+<div class="body">
+<h3>Private Google Access (PGA)</h3>
+<ul><li>Bật theo <strong>subnet</strong>; VM không có external IP vẫn gọi được Google API (Cloud Storage, BigQuery...) qua đường mạng của Google.</li>
+<li>Không ảnh hưởng VM có external IP; không cung cấp truy cập internet chung.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Domain</th><th scope="col">IPv4</th><th scope="col">Phạm vi</th></tr></thead><tbody>
+<tr><td>Default domain (<code>*.googleapis.com</code> public)</td><td>IP public của Google</td><td>Hầu hết API</td></tr>
+<tr><td><code>private.googleapis.com</code></td><td>199.36.153.8/30</td><td>Hầu hết API, kể cả API không hỗ trợ VPC Service Controls</td></tr>
+<tr><td><code>restricted.googleapis.com</code></td><td>199.36.153.4/30</td><td>Chỉ API được VPC Service Controls hỗ trợ → giảm exfiltration</td></tr></tbody></table></div>
+<p>Cấu hình: private DNS zone <code>googleapis.com</code> → A record cho VIP chọn và CNAME <code>*.googleapis.com</code> trỏ về đó; route tới dải VIP qua default internet gateway; firewall egress cho phép dải VIP nếu có deny-all egress.</p>
+<h3>Private Google Access cho on-premises</h3>
+<div class="flow"><div class="node">Host on-prem (qua HA VPN hoặc Cloud Interconnect)</div>
+<div class="arrow">↓ DNS on-prem forward <code>googleapis.com</code> → VIP restricted/private</div>
+<div class="node">Cloud Router quảng bá custom route 199.36.153.4/30 (hoặc .8/30) về on-prem</div>
+<div class="arrow">↓</div>
+<div class="node">Gọi Google API không đi qua internet; kết hợp VPC SC để chặn exfiltration</div></div>
+<h3>Private Service Connect (PSC)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>PSC endpoint cho Google APIs</td><td>Một IP nội bộ do bạn chọn trong VPC đại diện cho bundle <code>all-apis</code> hoặc <code>vpc-sc</code> — thay cho VIP cố định; truy cập được từ on-prem</td></tr>
+<tr><td>PSC endpoint cho published service</td><td>Consumer tạo endpoint tới service attachment của producer (dịch vụ nội bộ khác VPC/tổ chức, SaaS đối tác, Cloud SQL, regional Google API); chỉ một dịch vụ được expose, IP có thể chồng lấp</td></tr>
+<tr><td>PSC backend</td><td>Load balancer của consumer trỏ tới Google API/published service, thêm kiểm soát (Cloud Armor, certificate)</td></tr></tbody></table></div>
+<ul><li>Private services access (dựa trên VPC peering tới mạng của Google) là cách cũ cho Cloud SQL, Memorystore...; PSC được ưu tiên khi dịch vụ hỗ trợ vì không mở cả mạng và tránh vấn đề dải IP.</li>
+<li>Producer kiểm soát consumer được kết nối bằng accept list theo project/network.</li></ul>
+<pre><code class="language-bash"># PSC endpoint cho bundle vpc-sc (chỉ API hỗ trợ VPC SC)
+gcloud compute addresses create psc-apis-ip --global --purpose=PRIVATE_SERVICE_CONNECT \
+  --addresses=10.100.0.10 --network=prod-vpc
+gcloud compute forwarding-rules create pscapis --global --network=prod-vpc \
+  --address=psc-apis-ip --target-google-apis-bundle=vpc-sc</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Kết nối hybrid, mã hóa và Cloud NAT">
+<summary><span class="t-title">Kết nối hybrid, mã hóa và Cloud NAT</span></summary>
+<div class="body">
+<h3>Kết nối data center với VPC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phương án</th><th scope="col">Mã hóa</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>HA VPN</td><td>IPsec</td><td>SLA 99,99% khi cấu hình đủ hai interface/hai tunnel; định tuyến động BGP qua Cloud Router; băng thông giới hạn theo tunnel</td></tr>
+<tr><td>Dedicated Interconnect / Partner Interconnect</td><td><strong>Không mã hóa mặc định</strong> (kết nối riêng, không qua internet)</td><td>Băng thông lớn, latency ổn định</td></tr>
+<tr><td>MACsec for Cloud Interconnect</td><td>Mã hóa L2 giữa router của bạn và router biên của Google</td><td>Bảo vệ liên kết vật lý; không end-to-end tới VM</td></tr>
+<tr><td>HA VPN over Cloud Interconnect</td><td>IPsec trên VLAN attachment</td><td>Khi cần mã hóa IPsec trên đường Interconnect</td></tr>
+<tr><td>TLS ở tầng ứng dụng</td><td>End-to-end</td><td>Luôn nên có cho dữ liệu nhạy cảm, độc lập với lớp mạng</td></tr></tbody></table></div>
+<ul><li>Cloud Router: BGP, quảng bá custom route (VIP PGA, dải subnet); kiểm soát route học được.</li>
+<li>Org policy <code>compute.restrictVpnPeerIPs</code> giới hạn IP peer của VPN; IAM tách quyền tạo VLAN attachment/VPN cho team network.</li></ul>
+<h3>Cloud NAT</h3>
+<ul><li>Public NAT: cho VM/GKE node không có external IP đi ra internet; <strong>không</strong> cho phép kết nối inbound khởi tạo từ internet.</li>
+<li>Private NAT: NAT giữa các mạng nội bộ có dải chồng lấp (ví dụ qua Network Connectivity Center).</li>
+<li>Là dịch vụ phần mềm phân tán (không có VM gateway để bảo vệ); có thể dùng IP NAT tĩnh (để đối tác allowlist), bật NAT logging để audit.</li>
+<li>Cloud NAT không lọc nội dung → cần Secure Web Proxy hoặc Cloud NGFW để kiểm soát đích egress.</li></ul>
+<pre><code class="language-bash">gcloud compute routers create nat-router --network=prod-vpc --region=asia-southeast1
+gcloud compute routers nats create prod-nat --router=nat-router --region=asia-southeast1 \
+  --nat-all-subnet-ip-ranges --auto-allocate-nat-external-ips --enable-logging</code></pre>
+<p>So với AWS: Shared VPC ≈ VPC sharing qua RAM; PSC ≈ PrivateLink; restricted VIP/PSC vpc-sc ≈ VPC endpoint + endpoint policy cho data perimeter; MACsec có ở cả Direct Connect.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>VM không có external IP cần đọc Cloud Storage</td><td>Bật Private Google Access trên subnet</td><td>Cloud NAT cũng được nhưng đi ra internet path; PGA là đáp án chuẩn.</td></tr>
+<tr><td>Chỉ cho phép gọi API được VPC SC bảo vệ, chặn API khác</td><td><code>restricted.googleapis.com</code> (199.36.153.4/30) hoặc PSC bundle vpc-sc</td><td><code>private.googleapis.com</code> vẫn cho API không hỗ trợ VPC SC.</td></tr>
+<tr><td>Server on-prem gọi BigQuery qua Interconnect, không qua internet</td><td>PGA cho on-prem: Cloud Router quảng bá VIP restricted, DNS on-prem trỏ googleapis.com về VIP</td><td>Thiếu bước DNS hoặc route là lỗi phổ biến.</td></tr>
+<tr><td>Yêu cầu mã hóa traffic qua Dedicated Interconnect</td><td>MACsec for Cloud Interconnect hoặc HA VPN over Interconnect</td><td>Interconnect không mã hóa mặc định.</td></tr>
+<tr><td>Nhiều team cần dùng chung mạng, team network giữ quyền firewall</td><td>Shared VPC, networkUser ở mức subnet</td><td>Peering từng project khó quản lý, không tập trung firewall.</td></tr>
+<tr><td>Expose một API nội bộ cho tổ chức đối tác, dải IP hai bên chồng lấp</td><td>Private Service Connect (service attachment + endpoint)</td><td>VPC peering không cho dải chồng lấp và mở cả mạng.</td></tr>
+<tr><td>VPC A peer với B, B peer với C; A không tới được C</td><td>Đúng thiết kế: peering không transitive → peer trực tiếp hoặc dùng NCC/VPN</td><td>Không phải lỗi firewall.</td></tr>
+<tr><td>VM private cần tải bản vá từ internet, không được nhận kết nối từ ngoài</td><td>Cloud NAT</td><td>Gán external IP mở bề mặt tấn công.</td></tr>
+<tr><td>Ngăn project tự peer với VPC ngoài tổ chức</td><td>Org policy <code>compute.restrictVpcPeering</code></td><td>Firewall không chặn được việc tạo peering.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-connectivity" class="exam-tips"><h3 id="exam-tips-vpc-connectivity">Tóm tắt</h3><div class="body">
+<ul><li>VPC global, subnet regional; custom mode; firewall ở NIC.</li>
+<li>Shared VPC: host/service project, xpnAdmin, networkUser theo subnet. Peering: không transitive, không chồng lấp, không trao đổi firewall.</li>
+<li>PGA bật theo subnet; private.googleapis.com 199.36.153.8/30 vs restricted 199.36.153.4/30 (chỉ API hỗ trợ VPC SC).</li>
+<li>PGA on-prem: Cloud Router quảng bá VIP + DNS. PSC: endpoint cho Google APIs (all-apis/vpc-sc) và published service.</li>
+<li>HA VPN (IPsec, 99,99%); Interconnect không mã hóa → MACsec hoặc HA VPN over Interconnect.</li>
+<li>Cloud NAT chỉ outbound, không lọc; kết hợp SWP/NGFW để kiểm soát egress.</li></ul>
+</div></aside>

@@ -1,0 +1,98 @@
+<details class="topic" data-track="Migration theo Cloud Adoption Framework">
+<summary><span class="t-title">Migration theo Cloud Adoption Framework</span></summary>
+<div class="body">
+<p>Trong CAF, migration nằm trong giai đoạn <strong>Adopt</strong>, nhưng phụ thuộc vào Strategy (lý do, business case), Plan (digital estate, xếp loại workload, wave) và Ready (landing zone sẵn sàng).</p>
+<div class="flow flow-h"><div class="node">Discover &amp; assess</div><div class="arrow">→</div><div class="node">Chọn chiến lược (R)</div><div class="arrow">→</div><div class="node">Wave plan</div><div class="arrow">→</div><div class="node">Replicate / migrate</div><div class="arrow">→</div><div class="node">Test &amp; cutover</div><div class="arrow">→</div><div class="node">Optimize &amp; decommission</div></div>
+<h3>Chiến lược cho từng workload</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Ý nghĩa</th><th scope="col">Ví dụ Azure</th></tr></thead><tbody><tr><td>Retire</td><td>Bỏ workload không còn giá trị</td><td>Tắt app trùng chức năng</td></tr>
+<tr><td>Retain</td><td>Giữ on-prem (chưa thể/không nên di chuyển)</td><td>Quản lý bằng Azure Arc, kết nối hybrid</td></tr>
+<tr><td>Rehost (lift-and-shift)</td><td>Chuyển nguyên VM</td><td>Azure Migrate → Azure VM; Azure VMware Solution cho VMware giữ nguyên công cụ</td></tr>
+<tr><td>Replatform</td><td>Đổi nền tảng nhẹ, không viết lại</td><td>SQL Server → SQL MI; web IIS → App Service; container hóa lên AKS/Container Apps</td></tr>
+<tr><td>Refactor/Rearchitect</td><td>Sửa code/kiến trúc để cloud-native</td><td>Monolith → microservice, Functions, Cosmos DB</td></tr>
+<tr><td>Rebuild/Replace</td><td>Viết lại hoặc thay bằng SaaS</td><td>CRM tự viết → Dynamics 365</td></tr></tbody></table></div>
+<ul><li>Xếp wave theo dependency (app + DB cùng wave), độ phức tạp, giá trị nghiệp vụ; wave đầu là workload ít rủi ro để rút kinh nghiệm.</li>
+<li>Thời hạn gấp (vd hết hợp đồng datacenter) → rehost trước, modernize sau.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Đánh giá server, dữ liệu, ứng dụng: Azure Migrate">
+<summary><span class="t-title">Đánh giá server, dữ liệu, ứng dụng: Azure Migrate</span></summary>
+<div class="body">
+<p><strong>Azure Migrate</strong> là hub trung tâm cho discovery, assessment, business case và migration.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khả năng</th><th scope="col">Chi tiết</th></tr></thead><tbody><tr><td>Discovery</td><td><strong>Azure Migrate appliance</strong> (agentless) cho VMware, Hyper-V, physical/server cloud khác; import CSV/RVTools khi không cài được appliance</td></tr>
+<tr><td>Software inventory &amp; dependency analysis</td><td>Agentless (VMware/Hyper-V/physical) hoặc agent-based; phát hiện kết nối giữa server để nhóm wave</td></tr>
+<tr><td>Assessment</td><td>Azure VM (right-size theo performance hoặc as-is, chi phí), Azure SQL (SQL DB/MI/SQL on VM readiness, SKU), Azure App Service/AKS (web app), Azure VMware Solution</td></tr>
+<tr><td>Business case</td><td>So sánh TCO on-prem với Azure, tính savings (AHB, reservation)</td></tr>
+<tr><td>Migration</td><td>Server migration agentless (VMware, Hyper-V) hoặc agent-based (physical, cloud khác); test migration, cutover; web app sang App Service/AKS</td></tr></tbody></table></div>
+<ul><li>Assessment "performance-based" dùng dữ liệu thu thập (nên ≥ vài tuần, có đỉnh tải) để right-size; "as on-premises" giữ cấu hình hiện tại.</li>
+<li>SQL Server cũng đánh giá được qua Azure Arc-enabled SQL Server (migration readiness assessment).</li>
+<li>Kiểm tra trước cutover: test migration vào VNet cô lập, kiểm tra DNS, license, backup, monitoring.</li></ul>
+<p><strong>So với AWS/GCP</strong>: Azure Migrate ≈ AWS Migration Hub/Transform + Application Migration Service ≈ Migration Center + Migrate to Virtual Machines; Azure VMware Solution ≈ VMware Cloud on AWS/Elastic VMware Service ≈ Google Cloud VMware Engine.</p>
+</div>
+</details>
+<details class="topic" data-track="Migrate workload sang IaaS &amp; PaaS">
+<summary><span class="t-title">Migrate workload sang IaaS &amp; PaaS</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Đích</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>VMware vSphere VM</td><td>Azure VM</td><td>Azure Migrate agentless migration</td></tr>
+<tr><td>VMware, muốn giữ vCenter/HCX, nhanh, không đổi IP</td><td>Azure VMware Solution</td><td>VMware HCX</td></tr>
+<tr><td>Hyper-V VM</td><td>Azure VM</td><td>Azure Migrate (Hyper-V provider)</td></tr>
+<tr><td>Physical server, VM AWS/GCP</td><td>Azure VM</td><td>Azure Migrate agent-based</td></tr>
+<tr><td>Web app ASP.NET/Java trên IIS/Tomcat</td><td>App Service hoặc AKS</td><td>Azure Migrate web app assessment &amp; migration, App Service Migration Assistant</td></tr>
+<tr><td>App container hóa được</td><td>AKS / Container Apps</td><td>Containerization tooling trong Azure Migrate, Azure Container Registry</td></tr>
+<tr><td>SAP</td><td>Azure VM được chứng nhận SAP (M/E series), Azure NetApp Files</td><td>Azure Center for SAP solutions</td></tr>
+<tr><td>Remote desktop/VDI</td><td>Azure Virtual Desktop</td><td>FSLogix profile trên Azure Files/NetApp Files</td></tr></tbody></table></div>
+<ul><li>License: Azure Hybrid Benefit; Windows Server/SQL Server 2012–2016 hết hỗ trợ có thể nhận Extended Security Updates miễn phí khi chạy trên Azure (theo chính sách hiện hành).</li>
+<li>Mạng: chuẩn bị ExpressRoute/VPN, IP plan không trùng, DNS hybrid trước khi migrate.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Migrate database">
+<summary><span class="t-title">Migrate database</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn → Đích</th><th scope="col">Công cụ</th><th scope="col">Online/Offline</th></tr></thead><tbody><tr><td>SQL Server → Azure SQL MI</td><td>Azure Database Migration Service (DMS) hoặc <strong>Managed Instance link</strong> (distributed AG, gần như không downtime); backup/restore native từ URL</td><td>Online (DMS, MI link) và offline</td></tr>
+<tr><td>SQL Server → SQL Server on Azure VM</td><td>DMS, backup/restore, log shipping, Always On AG thêm replica trên Azure, Azure Migrate (rehost cả VM)</td><td>Online và offline</td></tr>
+<tr><td>SQL Server → Azure SQL Database</td><td>DMS (offline), BACPAC, transactional replication (online gần đúng)</td><td>DMS: offline</td></tr>
+<tr><td>Assessment SQL</td><td>Azure Migrate SQL assessment, Azure Arc migration assessment (khuyến nghị SKU)</td><td>—</td></tr>
+<tr><td>PostgreSQL (on-prem, VM, AWS RDS...) → Azure Database for PostgreSQL Flexible</td><td>Migration service trong Azure Database for PostgreSQL (online/offline)</td><td>Cả hai</td></tr>
+<tr><td>MySQL → Azure Database for MySQL Flexible</td><td>Azure Database for MySQL import (CLI), data-in replication (online), mydumper/myloader</td><td>Cả hai</td></tr>
+<tr><td>MongoDB → Cosmos DB for MongoDB</td><td>DMS / migration tooling cho Cosmos DB</td><td>Online/offline</td></tr>
+<tr><td>Oracle → Azure</td><td>Oracle Database@Azure (giữ Oracle), hoặc chuyển sang PostgreSQL (SSMA/công cụ chuyển đổi schema)</td><td>Tùy</td></tr></tbody></table></div>
+<ul><li><strong>Offline</strong>: downtime suốt thời gian chuyển; đơn giản. <strong>Online</strong>: replicate liên tục, downtime chỉ lúc cutover.</li>
+<li>DMS chạy qua Azure portal, PowerShell, CLI (công cụ cũ dựa trên Azure Data Studio không còn là hướng chính).</li>
+<li>Kiểm tra tương thích trước: tính năng không hỗ trợ ở SQL DB (cross-DB query, SQL Agent) → chọn MI.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Migrate dữ liệu phi cấu trúc">
+<summary><span class="t-title">Migrate dữ liệu phi cấu trúc</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kịch bản</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Hàng chục–hàng trăm TB, băng thông thấp, chuyển một lần</td><td><strong>Azure Data Box</strong> (thiết bị vật lý; Data Box Disk cho dung lượng nhỏ hơn; Data Box Heavy cho rất lớn tùy region)</td></tr>
+<tr><td>Copy online qua mạng, script, đồng bộ blob/file</td><td><strong>AzCopy</strong> (CLI, đa luồng), Azure Storage Explorer (GUI)</td></tr>
+<tr><td>Migrate file share NAS/SMB/NFS có quản lý tập trung, nhiều job</td><td><strong>Azure Storage Mover</strong> (agent on-prem, quản lý từ Azure)</td></tr>
+<tr><td>Giữ file server on-prem nhưng đồng bộ/tiering lên cloud, migrate dần</td><td><strong>Azure File Sync</strong></td></tr>
+<tr><td>Copy từ S3/GCS hoặc nguồn khác theo lịch, transform</td><td>Azure Data Factory, AzCopy (hỗ trợ S3 → Blob)</td></tr>
+<tr><td>Đường truyền lớn ổn định cho migration kéo dài</td><td>ExpressRoute</td></tr>
+<tr><td>Migrate NAS doanh nghiệp NetApp</td><td>Azure NetApp Files (SnapMirror, cache volume)</td></tr></tbody></table></div>
+<pre><code class="language-bash"># Copy thư mục on-prem lên container, dùng Entra ID (không account key)
+azcopy login --tenant-id &lt;tenantId&gt;
+azcopy copy "/data/archive" "https://stmigrate.blob.core.windows.net/archive" --recursive --block-blob-tier Cool</code></pre>
+<p>Ước lượng thời gian: 100 TB qua đường 1 Gbps dùng ~80% băng thông mất khoảng 11–12 ngày → thường chọn Data Box nếu cần nhanh hơn hoặc băng thông bị chia sẻ.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Đánh giá 800 VM VMware, right-size, ước tính chi phí Azure, tìm dependency giữa server, không cài agent lên VM</td><td>Azure Migrate appliance (agentless discovery + dependency analysis) + performance-based assessment</td><td>Agent-based dependency yêu cầu cài agent; CSV import không có dữ liệu hiệu năng/dependency.</td></tr>
+<tr><td>Rời datacenter trong 3 tháng, 400 VM VMware, không muốn thay đổi công cụ vận hành hay IP</td><td>Azure VMware Solution + HCX</td><td>Rehost từng VM sang Azure VM cần thời gian và đổi công cụ; refactor không kịp.</td></tr>
+<tr><td>Migrate SQL Server 2019 sang Azure SQL MI với downtime tối thiểu, giữ bản DR hybrid sau đó</td><td>Managed Instance link (hoặc DMS online)</td><td>BACPAC/offline gây downtime dài; SQL DB không hỗ trợ tính năng instance.</td></tr>
+<tr><td>Chuyển 500 TB dữ liệu lưu trữ lạnh, đường truyền 200 Mbps</td><td>Azure Data Box (nhiều thiết bị)</td><td>AzCopy qua mạng mất hàng tháng; ExpressRoute mới tốn thời gian triển khai.</td></tr>
+<tr><td>Migrate 40 file share SMB từ NAS lên Azure Files, quản lý tập trung các job</td><td>Azure Storage Mover</td><td>Robocopy thủ công khó quản lý; Data Box không phù hợp khi mạng đủ và cần nhiều lần sync.</td></tr>
+<tr><td>Migrate PostgreSQL từ AWS RDS sang Azure với downtime tối thiểu</td><td>Migration service của Azure Database for PostgreSQL Flexible (online)</td><td>pg_dump offline gây downtime; Azure Migrate không migrate DB PaaS.</td></tr>
+<tr><td>App web ASP.NET trên IIS, muốn giảm quản trị OS, không sửa code</td><td>Replatform sang App Service bằng Azure Migrate web app migration/App Service Migration Assistant</td><td>Rehost lên VM vẫn phải quản lý OS; refactor sang microservice tốn công.</td></tr>
+<tr><td>Ứng dụng sẽ ngừng dùng sau 6 tháng, chưa có kế hoạch thay thế</td><td>Retain (hoặc rehost nếu buộc phải rời datacenter), không đầu tư modernize</td><td>Refactor lãng phí cho app sắp bỏ.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-migration" class="exam-tips"><h3 id="exam-tips-migration">Tóm tắt</h3><div class="body">
+<ul><li>CAF: Strategy/Plan/Ready trước Adopt; 6R: retire, retain, rehost, replatform, refactor, rebuild/replace.</li>
+<li>Azure Migrate: appliance agentless, dependency analysis, assessment (VM, SQL, web app, AVS), business case, server migration.</li>
+<li>VMware cần nhanh, giữ công cụ → Azure VMware Solution + HCX.</li>
+<li>SQL → MI: DMS hoặc MI link (online); SQL DB: DMS offline; PostgreSQL: migration service tích hợp.</li>
+<li>Dữ liệu: Data Box (offline, TB lớn), AzCopy (online), Storage Mover (file share có quản lý), File Sync (hybrid).</li></ul>
+</div></aside>

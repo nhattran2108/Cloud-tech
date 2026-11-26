@@ -1,0 +1,160 @@
+<details class="topic" data-track="VPC toàn cầu, subnet theo region &amp; số lượng VPC">
+<summary><span class="t-title">VPC toàn cầu, subnet theo region &amp; số lượng VPC</span></summary>
+<div class="body">
+<h3>Mô hình VPC của Google Cloud</h3>
+<ul>
+<li><strong>VPC network là tài nguyên global</strong>; <strong>subnet là regional</strong> (trải mọi zone trong region). Một VPC có thể có subnet ở nhiều region mà không cần peering hay transit.</li>
+<li>Route và firewall rule thuộc về VPC (global), không thuộc subnet. Không có “route table theo subnet” như AWS.</li>
+<li>VM trong cùng VPC nói chuyện qua IP nội bộ giữa các region trên backbone Google (tính phí inter-region).</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chế độ</th><th scope="col">Đặc điểm</th><th scope="col">Ghi chú thi</th></tr></thead><tbody>
+<tr><td>Auto mode</td><td>Tự tạo 1 subnet /20 mỗi region trong 10.128.0.0/9; region mới tự có subnet</td><td>Không hỗ trợ IPv6; dễ trùng dải khi peering/VPN giữa các auto mode VPC. Chuyển auto → custom là <strong>một chiều</strong>.</td></tr>
+<tr><td>Custom mode</td><td>Không tạo subnet sẵn, bạn tự chọn region và dải</td><td>Khuyến nghị cho production; bắt buộc nếu cần IPv6.</td></tr>
+<tr><td>Default network</td><td>Auto mode + firewall rule mặc định (<code>default-allow-internal</code>, SSH, RDP, ICMP)</td><td>Nên xóa/không dùng cho production; tổ chức thường chặn bằng org policy.</td></tr>
+</tbody></table></div>
+<h3>Chọn loại và số lượng VPC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Khi nào dùng</th></tr></thead><tbody>
+<tr><td>Một Shared VPC cho mỗi môi trường (prod / non-prod)</td><td>Đội mạng tập trung quản lý subnet, firewall, hybrid; nhiều team app ở service project. Mô hình phổ biến nhất trong đề.</td></tr>
+<tr><td>Nhiều VPC độc lập + NCC / peering</td><td>Cần cô lập mạnh (business unit, compliance), quota riêng, hoặc ownership tách biệt.</td></tr>
+<tr><td>Standalone VPC</td><td>Project nhỏ, PoC, không chia sẻ.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Môi trường global hay regional: một VPC global với subnet ở nhiều region là mặc định; chỉ tách VPC theo region khi có yêu cầu cô lập/data residency hoặc giới hạn blast radius.</li>
+<li><strong>So với AWS:</strong> AWS VPC là regional, subnet là theo AZ → muốn nhiều region phải peering/TGW. Ở Google Cloud, một VPC đã trải nhiều region.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Quy hoạch IP: subnet, IPv6, PUPI, BYOIP &amp; internal ranges">
+<summary><span class="t-title">Quy hoạch IP: subnet, IPv6, PUPI, BYOIP &amp; internal ranges</span></summary>
+<div class="body">
+<h3>Subnet IPv4</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thuộc tính</th><th scope="col">Giá trị</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>IP reserved trong primary range</td><td>4</td><td>Network, default gateway (.1), áp chót (dự phòng), broadcast. Ví dụ 10.1.2.0/24: .0, .1, .254, .255.</td></tr>
+<tr><td>Primary range nhỏ nhất</td><td>/29</td><td>Docs khuyến nghị subnet không lớn hơn /8.</td></tr>
+<tr><td>Mở rộng subnet</td><td>Chỉ mở rộng (expand), không thu hẹp</td><td><code>gcloud compute networks subnets expand-ip-range</code>; dải mới không được trùng subnet khác, dải đã cấp, hoặc VPC peer.</td></tr>
+<tr><td>Secondary range</td><td>Nhiều dải trên mỗi subnet</td><td>Dùng cho alias IP (Pod/Service GKE). Chỉ xóa/thay khi không còn ai dùng.</td></tr>
+</tbody></table></div>
+<h3>Dải IPv4 hợp lệ cho subnet</h3>
+<ul>
+<li>RFC 1918: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.</li>
+<li><strong>Non-RFC 1918 private</strong>: 100.64.0.0/10 (shared/CGNAT), 192.0.0.0/24, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 192.88.99.0/24, 198.18.0.0/15, 240.0.0.0/4 (Class E — một số OS không hỗ trợ).</li>
+<li><strong>PUPI (privately used public IP)</strong>: dùng dải public (không phải của Google) làm IP nội bộ; Google không quảng bá ra Internet. Peer phải <em>import</em> tường minh subnet route PUPI.</li>
+<li>Cấm dùng: dải public của Google, 199.36.153.4/30 và 199.36.153.8/30 (VIP Private Google Access), 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255/32.</li>
+</ul>
+<h3>IPv6</h3>
+<ul>
+<li>Stack type subnet: IPv4-only, dual-stack, IPv6-only. IPv6 chỉ có ở custom mode VPC.</li>
+<li><strong>Internal IPv6 (ULA)</strong>: VPC nhận một /48 trong <code>fd20::/20</code> (tự cấp hoặc tự chọn, không đổi được); mỗi subnet /64.</li>
+<li><strong>External IPv6 (GUA)</strong>: subnet /64; mỗi interface VM nhận /96.</li>
+<li>Chuyển đổi: IPv4-only → dual-stack được; dual-stack có internal IPv6 không quay về IPv4-only được.</li>
+</ul>
+<h3>BYOIP, internal ranges &amp; tránh trùng dải</h3>
+<ul>
+<li><strong>BYOIP</strong>: đưa dải public của bạn lên Google Cloud để dùng cho external IP (giữ allowlist của đối tác). Không được trùng PUPI trong cùng VPC.</li>
+<li><strong>Internal ranges</strong> (Network Connectivity): đặt chỗ khối CIDR trong VPC làm “IPAM nhẹ”.
+<ul>
+<li>Usage: <code>FOR_VPC</code> (mặc định), <code>EXTERNAL_TO_VPC</code> (giữ chỗ dải on-prem để không ai tạo subnet trùng), <code>FOR_MIGRATION</code>.</li>
+<li>Peering: <code>FOR_SELF</code>, <code>FOR_PEER</code>, <code>NOT_SHARED</code>.</li>
+<li>Tự cấp phát khối trống theo prefix length (chiến lược RANDOM, FIRST_AVAILABLE, FIRST_SMALLEST_FITTING…).</li>
+</ul></li>
+<li>Khi không tránh được trùng dải: <strong>Private NAT</strong> (giữa NCC spoke hoặc hybrid), <strong>Private Service Connect</strong> (expose service qua NAT), hoặc re-IP.</li>
+<li>Tự động hóa IPAM: Terraform/IaC kết hợp internal ranges để cấp dải không chồng lấn.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Ví dụ kế hoạch 10.0.0.0/8 (summary theo region để quảng bá gọn qua BGP)
+10.0.0.0/12   on-prem (internal range EXTERNAL_TO_VPC)
+10.16.0.0/12  prod Shared VPC
+   ├── 10.16.0.0/16  us-central1 (subnet node + secondary Pod/Service)
+   └── 10.17.0.0/16  europe-west1
+10.32.0.0/12  non-prod Shared VPC
+100.64.0.0/10 Pod range GKE (non-RFC 1918, không quảng bá ra on-prem)</code></pre>
+</div>
+</details>
+<details class="topic" data-track="MTU cho workload trong VPC">
+<summary><span class="t-title">MTU cho workload trong VPC</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thông số</th><th scope="col">Giá trị</th></tr></thead><tbody>
+<tr><td>MTU mặc định VPC</td><td>1.460 byte</td></tr>
+<tr><td>Phạm vi cấu hình</td><td>1.300 – 8.896 byte (thường dùng 1.500 hoặc 8.896)</td></tr>
+<tr><td>Cloud VPN gateway MTU</td><td>1.460 (HA VPN over Cloud Interconnect: 1.440); không jumbo</td></tr>
+<tr><td>VLAN attachment Interconnect</td><td>1.440, 1.460, 1.500, 8.896</td></tr>
+</tbody></table></div>
+<h3>Hành vi khi gói vượt MTU</h3>
+<ul>
+<li>Google Cloud <strong>không fragment</strong> gói trong VPC. Gói lớn hơn VPC MTU bị drop; nếu có DF, gửi ICMP Fragmentation Needed / Packet Too Big.</li>
+<li>TCP tự xử lý qua MSS; MSS clamping áp cho đích ngoài VPC. UDP và giao thức khác: ứng dụng tự đảm bảo kích thước.</li>
+<li>Cho phép ICMP/ICMPv6 ingress để PMTUD hoạt động; internal passthrough NLB cần protocol <code>L3_DEFAULT</code> để chuyển ICMP.</li>
+<li>Đổi MTU VPC: phải <strong>stop</strong> VM rồi start lại (reboot trong guest OS không cập nhật).</li>
+<li>Khuyến nghị một MTU thống nhất giữa các VPC peer và với VLAN attachment (cùng giá trị VPC MTU).</li>
+</ul>
+<pre><code class="language-bash">gcloud compute networks create prod-vpc \
+    --subnet-mode=custom --mtu=8896 \
+    --bgp-routing-mode=global
+gcloud compute networks subnets create app-usc1 \
+    --network=prod-vpc --region=us-central1 \
+    --range=10.16.0.0/20 \
+    --secondary-range=pods=100.64.0.0/14,svcs=10.16.32.0/20 \
+    --enable-private-ip-google-access</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Network Service Tiers, HA/DR, quota &amp; IAM khi thiết kế">
+<summary><span class="t-title">Network Service Tiers, HA/DR, quota &amp; IAM khi thiết kế</span></summary>
+<div class="body">
+<h3>Premium vs Standard Tier</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Premium (mặc định)</th><th scope="col">Standard</th></tr></thead><tbody>
+<tr><td>Đường đi</td><td>Vào/ra backbone Google tại PoP gần người dùng nhất</td><td>Đi qua ISP/transit, chỉ dùng mạng Google tới điểm peering của region</td></tr>
+<tr><td>IP</td><td>Global anycast + regional</td><td>Regional (không đổi sang Premium, không chuyển region)</td></tr>
+<tr><td>Dịch vụ</td><td>Bắt buộc cho global external Application LB, global external proxy NLB, Cloud CDN, Cloud VPN gateway, internal LB</td><td>Regional external ALB/proxy NLB/passthrough NLB, classic LB (thành regional), VM, Cloud NAT</td></tr>
+<tr><td>SLA VM</td><td>99,99%</td><td>99,9%</td></tr>
+<tr><td>Chi phí</td><td>Cao hơn</td><td>Rẻ hơn $/GB, free 200 GB/tháng mỗi region</td></tr>
+</tbody></table></div>
+<p>Tier đặt ở cấp project hoặc từng resource (forwarding rule, VM, template); resource-level ghi đè project-level.</p>
+<h3>Thiết kế HA, failover, DR, scale</h3>
+<ul>
+<li>Workload: MIG regional (nhiều zone) + LB global/cross-region cho failover giữa region.</li>
+<li>Hybrid: Cloud Router ở ≥ 2 region + <strong>global dynamic routing</strong> để route on-prem vẫn tới mọi region khi một region mất kết nối.</li>
+<li>DNS: Cloud DNS routing policy failover / geolocation cho endpoint nội bộ hoặc bên ngoài.</li>
+<li>Kết nối managed service: chọn PSC (không phụ thuộc dải IP), private services access (peering), Serverless VPC Access / Direct VPC egress.</li>
+</ul>
+<h3>Quota &amp; limit</h3>
+<ul>
+<li>Quota theo project (số VPC, firewall rule, forwarding rule…) và theo network/peering group (subnet route, instance trong nhóm peering…). Khi VPC peer với nhau, giới hạn hiệu lực tính trên cả <em>peering group</em>.</li>
+<li>Kiểm tra quota trước khi chọn mô hình: nhiều VPC + peering mesh dễ chạm giới hạn → cân nhắc Shared VPC hoặc NCC.</li>
+</ul>
+<h3>IAM role mạng hay gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Quyền</th></tr></thead><tbody>
+<tr><td><code>roles/compute.networkAdmin</code></td><td>Tạo/sửa VPC, subnet, route, LB, Cloud Router… nhưng <strong>không</strong> sửa firewall rule và SSL certificate.</td></tr>
+<tr><td><code>roles/compute.securityAdmin</code></td><td>Firewall rule, firewall policy, SSL certificate.</td></tr>
+<tr><td><code>roles/compute.xpnAdmin</code></td><td>Shared VPC Admin: bật host project, gắn service project (cấp ở org/folder).</td></tr>
+<tr><td><code>roles/compute.networkUser</code></td><td>Dùng subnet của host project (cấp ở project hoặc từng subnet).</td></tr>
+<tr><td><code>roles/compute.loadBalancerAdmin</code></td><td>Quản lý thành phần load balancer.</td></tr>
+<tr><td><code>roles/compute.networkViewer</code></td><td>Chỉ đọc cấu hình mạng.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Subnet sắp hết IP, không được gián đoạn VM đang chạy</td><td><code>expand-ip-range</code> sang prefix ngắn hơn</td><td>Mở rộng không ảnh hưởng VM. Bẫy: tạo subnet mới rồi migrate, hoặc “thu hẹp” (không được).</td></tr>
+<tr><td>Cạn RFC 1918 khi cấp Pod range cho nhiều cluster GKE</td><td>Dùng non-RFC 1918 (100.64.0.0/10, 240.0.0.0/4) hoặc PUPI cho Pod range</td><td>Hợp lệ cho subnet/secondary range. Lưu ý SNAT/masquerade khi ra on-prem và import PUPI ở peer.</td></tr>
+<tr><td>Ứng dụng nhắm tới hiệu năng toàn cầu, latency thấp cho user khắp thế giới</td><td>Premium Tier + global external Application LB</td><td>Standard Tier chỉ regional, đi Internet công cộng. Bẫy: chọn Standard để tiết kiệm khi đề nhấn mạnh hiệu năng.</td></tr>
+<tr><td>Workload HPC trao đổi gói lớn giữa VM trong VPC, muốn giảm overhead</td><td>Đặt VPC MTU 8.896 và stop/start VM</td><td>Reboot trong OS không áp MTU mới. Cloud VPN không hỗ trợ jumbo.</td></tr>
+<tr><td>Muốn chặn team khác tạo subnet trùng dải on-prem 10.0.0.0/12</td><td>Internal range <code>EXTERNAL_TO_VPC</code> cho dải đó</td><td>Giữ chỗ trong VPC. Bẫy: chỉ ghi chú trong spreadsheet.</td></tr>
+<tr><td>Kỹ sư mạng tạo được subnet nhưng không sửa được firewall rule</td><td>Họ đang có <code>compute.networkAdmin</code>; cần thêm <code>compute.securityAdmin</code></td><td>Network Admin không bao gồm firewall/SSL cert.</td></tr>
+<tr><td>Hai VPC auto mode của hai team cần VPN/peering với nhau</td><td>Không được do trùng 10.128.0.0/9 → chuyển sang custom mode với dải riêng</td><td>Auto mode dùng cùng dải mỗi region. Chuyển auto → custom là một chiều.</td></tr>
+<tr><td>UDP app bị mất gói lớn khi đi qua VPN dù TCP vẫn ổn</td><td>Giảm kích thước gói UDP phía ứng dụng / cho phép ICMP để PMTUD</td><td>MSS clamping chỉ giúp TCP; Google Cloud không fragment trong VPC.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-design" class="exam-tips"><h3 id="exam-tips-vpc-design">Tóm tắt</h3><div class="body">
+<ul>
+<li>VPC global, subnet regional; route/firewall thuộc VPC. Custom mode cho production; auto mode dùng 10.128.0.0/9.</li>
+<li>Subnet: 4 IP reserved, nhỏ nhất /29, chỉ expand; secondary range cho alias IP.</li>
+<li>Dải hợp lệ: RFC 1918, non-RFC 1918 (100.64/10, 240/4…), PUPI (peer phải import), BYOIP cho IP public.</li>
+<li>IPv6: ULA /48 từ fd20::/20, subnet /64; chỉ custom mode.</li>
+<li>Internal ranges: giữ chỗ/IPAM (EXTERNAL_TO_VPC, FOR_VPC, FOR_MIGRATION).</li>
+<li>MTU 1.460 mặc định, 1.300–8.896; VPN 1.460 (over Interconnect 1.440); không fragment trong VPC.</li>
+<li>Premium (global anycast, backbone) vs Standard (regional, rẻ); CDN và global LB cần Premium.</li>
+<li>networkAdmin không có firewall; securityAdmin có; xpnAdmin cho Shared VPC; networkUser để dùng subnet.</li>
+</ul>
+</div></aside>

@@ -1,0 +1,191 @@
+<details class="topic" data-track="Quy hoạch CIDR, subnet &amp; IPAM">
+<summary><span class="t-title">Quy hoạch CIDR, subnet &amp; IPAM</span></summary>
+<div class="body">
+<h3>Giới hạn CIDR cần nhớ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Giá trị</th><th scope="col">Ghi chú thi</th></tr></thead><tbody>
+<tr><td>IPv4 VPC/subnet</td><td>/16 → /28</td><td>Mỗi subnet mất 5 IP (network, router .1, DNS .2, reserved .3, broadcast).</td></tr>
+<tr><td>IPv4 CIDR mỗi VPC</td><td>5 mặc định, tăng tới 50</td><td>Primary + secondary đều tính. Secondary CIDR là cách nhanh nhất khi cạn IP.</td></tr>
+<tr><td>IPv6 CIDR mỗi VPC</td><td>5 mặc định, tăng tới 50</td><td>Amazon-provided: VPC /56, subnet /64.</td></tr>
+<tr><td>Network Address Usage (NAU)</td><td>64.000/VPC (tăng tới 256.000)</td><td>Peered NAU 128.000 (tới 512.000) cho VPC + các VPC peer cùng Region.</td></tr>
+<tr><td>Subnet mỗi VPC</td><td>200 (tăng được)</td><td>Subnet nằm trong đúng 1 AZ, không thể đổi CIDR sau khi tạo.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Không thể sửa CIDR của subnet; muốn mở rộng thì thêm secondary CIDR rồi tạo subnet mới và di chuyển workload.</li>
+<li>Secondary CIDR không được chồng lấn CIDR đã có, route trong route table hoặc CIDR của VPC peer.</li>
+<li>Thiết kế theo khối liên tục cho mỗi Region/môi trường để <strong>summarize route</strong> qua DX/TGW (giảm số prefix, tránh vượt quota 100 prefix trên private/transit VIF).</li>
+<li>Dải 100.64.0.0/10 (CGNAT) thường dùng làm secondary CIDR “non-routable” cho pod EKS.</li>
+</ul>
+<h3>Amazon VPC IP Address Manager (IPAM)</h3>
+<p>IPAM quản lý IP tập trung cho cả Organization: lập kế hoạch, cấp phát, theo dõi và kiểm tra tuân thủ.</p>
+<pre class="flow-diagram"><code class="language-text">IPAM (delegated admin account trong Organizations)
+├── Private scope
+│   └── Top-level pool 10.0.0.0/8
+│       ├── Regional pool us-east-1 (locale) 10.0.0.0/12
+│       │   ├── Pool prod  → allocation rule: netmask /20–/16, tag env=prod
+│       │   └── Pool dev   → share qua RAM cho OU dev
+│       └── Regional pool ap-northeast-1 10.16.0.0/12
+└── Public scope
+    └── Pool BYOIP / Amazon-provided IPv6 (contiguous)</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th></tr></thead><tbody>
+<tr><td>Scope</td><td>Không gian IP độc lập: private (mạng nội bộ) và public. Mỗi scope có thể trùng dải với scope khác.</td></tr>
+<tr><td>Pool / locale</td><td>Pool phân cấp; pool có locale (Region) mới cấp CIDR cho VPC trong Region đó.</td></tr>
+<tr><td>Allocation rules</td><td>Ràng buộc netmask tối thiểu/tối đa/mặc định và tag bắt buộc → chặn VPC sai chuẩn.</td></tr>
+<tr><td>Monitoring &amp; compliance</td><td>Phát hiện CIDR chồng lấn, VPC không do IPAM cấp (non-compliant), mức sử dụng pool; lịch sử IP theo thời gian.</td></tr>
+<tr><td>Resource discovery</td><td>Phát hiện tài nguyên trong các tài khoản/Region được giám sát.</td></tr>
+<tr><td>BYOIP / IPv6 contiguous</td><td>Đưa dải public của mình vào IPAM, chia sẻ cross-account/cross-Region; cấp IPv6 liên tục để dễ summarize.</td></tr>
+</tbody></table></div>
+<h4>Free Tier vs Advanced Tier</h4>
+<p>Muốn hạ từ Advanced về Free phải xóa pool trong private scope, private scope không mặc định, pool có locale khác home Region, resource discovery association không mặc định và allocation cho tài khoản khác owner. Suy ra: các tính năng quản lý private IP đa tài khoản/đa Region là của <strong>Advanced Tier</strong> (tính phí theo IP active). Chi tiết tính năng từng tier xem trang VPC pricing.</p>
+<ul>
+<li>CloudFormation/CDK có thể tham chiếu IPAM pool (<code>Ipv4IpamPoolId</code> + <code>Ipv4NetmaskLength</code>) thay vì hardcode CIDR → xem section Tự động hóa mạng.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="IPv6, dual-stack &amp; IPv6-only">
+<summary><span class="t-title">IPv6, dual-stack &amp; IPv6-only</span></summary>
+<div class="body">
+<h3>Đặc điểm IPv6 trong VPC</h3>
+<ul>
+<li>Mọi IPv6 Amazon-provided là <strong>globally unique (GUA)</strong>; “private” hay “public” do route quyết định, không do loại địa chỉ.</li>
+<li>Route IPv4 và IPv6 độc lập; longest prefix match áp dụng riêng từng họ địa chỉ.</li>
+<li>Security Group và NACL cần rule IPv6 riêng (<code>::/0</code> khác <code>0.0.0.0/0</code>) — lỗi kinh điển khi bật dual-stack.</li>
+<li>Không có NAT cho IPv6 ra Internet; dùng <strong>Egress-only Internet Gateway</strong> để chỉ cho phép outbound.</li>
+<li>Public IPv4 bị tính phí theo giờ → động lực chuyển sang IPv6/dual-stack.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình subnet</th><th scope="col">Đặc điểm</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>IPv4-only</td><td>Mặc định</td><td>NAT GW cho outbound.</td></tr>
+<tr><td>Dual-stack</td><td>IPv4 + IPv6 /64</td><td>Cách chuyển đổi an toàn; ứng dụng chọn họ địa chỉ qua DNS (A/AAAA).</td></tr>
+<tr><td>IPv6-only</td><td>Chỉ IPv6, tiết kiệm IPv4</td><td>Chỉ Nitro instance; cần <strong>DNS64</strong> (bật trên subnet, Resolver tổng hợp AAAA dạng 64:ff9b::/96) + <strong>NAT64</strong> (NAT Gateway) để tới đích chỉ có IPv4.</td></tr>
+</tbody></table></div>
+<div class="flow"><div class="node">EC2 IPv6-only hỏi DNS api.example.com (chỉ có A)</div>
+<div class="arrow">↓ DNS64 trả AAAA 64:ff9b::&lt;IPv4&gt;</div>
+<div class="node">Route 64:ff9b::/96 → NAT Gateway</div>
+<div class="arrow">↓ NAT64 dịch sang IPv4</div>
+<div class="node">Đích IPv4 (Internet qua IGW, hoặc on-prem/VPC khác)</div></div>
+<h3>Dịch vụ cần kiểm tra khi dual-stack</h3>
+<ul>
+<li>ALB/NLB đặt IP address type dualstack; NLB/endpoint service dualstack cho PrivateLink (target vẫn có thể chỉ IPv4).</li>
+<li>Global Accelerator dual-stack cấp 4 IP (2 IPv4 + 2 IPv6) và yêu cầu endpoint hỗ trợ dual-stack.</li>
+<li>Direct Connect: VIF có thể có BGP session IPv6 riêng (AWS tự cấp /125); VPN cũng hỗ trợ IPv6 với cùng throughput/MTU như IPv4.</li>
+<li>VPC Resolver lắng nghe tại <code>fd00:ec2::253</code> cho IPv6 (Nitro).</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Route table &amp; thứ tự ưu tiên route trong VPC">
+<summary><span class="t-title">Route table &amp; thứ tự ưu tiên route trong VPC</span></summary>
+<div class="body">
+<h3>Thứ tự chọn route (VPC route table)</h3>
+<div class="flow"><div class="node">1. Longest prefix match (luôn thắng, bất kể loại route)</div>
+<div class="arrow">↓ cùng prefix</div>
+<div class="node">2. Static route (IGW, NAT GW, ENI, peering, TGW, Gateway endpoint, GWLB endpoint)</div>
+<div class="arrow">↓</div>
+<div class="node">3. Route tham chiếu prefix list</div>
+<div class="arrow">↓</div>
+<div class="node">4. Propagated: Direct Connect BGP &gt; VPN static &gt; VPN BGP</div></div>
+<ul>
+<li>Propagated route (từ VGW) tối đa 100/route table, không tăng được → nếu nhiều prefix thì quảng bá default/summary.</li>
+<li>Non-propagated routes: 500 (tăng tối đa 1.000), áp dụng riêng IPv4 và IPv6.</li>
+<li>Nhiều prefix list chồng lấn trỏ tới target khác nhau: AWS chọn ngẫu nhiên một lần, sau đó cố định → tránh thiết kế như vậy.</li>
+<li>Prefix list tham chiếu trong route/SG tính theo <em>max entries</em> vào quota.</li>
+</ul>
+<h3>Middlebox routing &amp; gateway route table</h3>
+<ul>
+<li><strong>More specific routing</strong>: có thể tạo route cụ thể hơn route <code>local</code> (ví dụ subnet đích) trỏ tới ENI appliance/GWLB endpoint/Network Firewall endpoint để kiểm tra traffic east-west giữa các subnet.</li>
+<li><strong>Gateway route table (edge association)</strong>: gắn route table vào IGW hoặc VGW để điều hướng traffic <em>đi vào</em> VPC qua appliance trước khi tới subnet đích (ingress routing).</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Internet → IGW (edge route table: 10.0.1.0/24 → vpce-gwlb / firewall endpoint)
+         → Firewall endpoint (subnet FW)
+         → App subnet 10.0.1.0/24
+App subnet route table: 0.0.0.0/0 → firewall endpoint (đảm bảo đường về đối xứng)</code></pre>
+<h3>VPC Route Server</h3>
+<p>Cho phép appliance trong VPC chạy BGP với route server endpoint để tự cập nhật VPC route table (failover appliance không cần script). Quota đáng chú ý: 100 route mỗi route server, 2 endpoint/route server/subnet.</p>
+</div>
+</details>
+<details class="topic" data-track="Mô hình kết nối nhiều VPC &amp; VPC sharing">
+<summary><span class="t-title">Mô hình kết nối nhiều VPC &amp; VPC sharing</span></summary>
+<div class="body">
+<h3>So sánh nhanh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">VPC peering</th><th scope="col">Transit Gateway</th><th scope="col">PrivateLink</th><th scope="col">VPC Lattice</th></tr></thead><tbody>
+<tr><td>Mô hình</td><td>1:1, full mesh</td><td>Hub-and-spoke L3</td><td>Consumer → service (1 chiều)</td><td>Service network L4/L7</td></tr>
+<tr><td>Transitive</td><td>Không</td><td>Có (theo route table)</td><td>Không áp dụng</td><td>Không áp dụng</td></tr>
+<tr><td>CIDR chồng lấn</td><td>Không cho phép</td><td>Không (cho VPC attachment)</td><td>Cho phép</td><td>Cho phép</td></tr>
+<tr><td>Chi phí</td><td>Không phí giờ, chỉ data transfer</td><td>Phí attachment-giờ + GB xử lý</td><td>Phí endpoint-giờ + GB</td><td>Phí service-giờ + GB + request</td></tr>
+<tr><td>Băng thông</td><td>Không giới hạn riêng</td><td>Tới 100 Gbps/VPC attachment/AZ</td><td>10 Gbps/AZ, tự scale tới 100 Gbps</td><td>Managed</td></tr>
+<tr><td>Phù hợp</td><td>Ít VPC, throughput cao, chi phí thấp</td><td>Hàng chục–nghìn VPC, hybrid, inspection</td><td>Chia sẻ 1 service, SaaS</td><td>Service-to-service có auth IAM</td></tr>
+</tbody></table></div>
+<h3>VPC peering — giới hạn hay bị hỏi</h3>
+<ul>
+<li>Không transitive; không edge-to-edge (không dùng IGW, NAT, VPN, DX, Gateway endpoint của VPC peer).</li>
+<li>Không tạo được nếu bất kỳ CIDR nào chồng lấn (kể cả chỉ định dùng phần không chồng lấn).</li>
+<li>MTU: 9001 trong cùng Region, 8500 inter-Region.</li>
+<li>Tham chiếu Security Group của VPC peer chỉ khi cùng Region.</li>
+<li>Không query được Amazon DNS server của VPC peer; bật <em>DNS resolution support</em> để public hostname phân giải ra private IP.</li>
+<li>Traffic từ NAT GW đi qua peering được hỗ trợ (Client → NAT → Peering), nhưng không route qua peering tới NAT GW của VPC khác.</li>
+</ul>
+<h3>VPC sharing (AWS RAM)</h3>
+<ul>
+<li>Owner account chia sẻ <strong>subnet</strong> cho participant account trong cùng Organization; participant tạo EC2, RDS, Lambda… trong subnet đó.</li>
+<li>Participant không sửa được VPC, subnet, route table, NACL; chỉ quản lý tài nguyên và SG của mình.</li>
+<li>Lợi ích: ít VPC hơn → ít TGW attachment/peering, tiết kiệm IP, traffic trong cùng VPC (không phí TGW).</li>
+<li>Quota: 100 participant account/VPC, 100 subnet chia sẻ cho 1 account (đều tăng được).</li>
+<li>Chỉ owner mới thao tác được peering connection.</li>
+</ul>
+<p>Chi tiết TGW/Cloud WAN xem section Transit Gateway &amp; Cloud WAN; PrivateLink/Lattice xem section PrivateLink &amp; VPC Lattice.</p>
+</div>
+</details>
+<details class="topic" data-track="Xử lý CIDR chồng lấn">
+<summary><span class="t-title">Xử lý CIDR chồng lấn</span></summary>
+<div class="body">
+<h3>Các lựa chọn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Giải pháp</th><th scope="col">Cách làm</th><th scope="col">Giới hạn</th></tr></thead><tbody>
+<tr><td>Re-IP (đổi dải)</td><td>Di chuyển workload sang CIDR mới không trùng</td><td>Tốn công nhất, nhưng sạch nhất về lâu dài.</td></tr>
+<tr><td>PrivateLink</td><td>Provider đặt NLB + endpoint service; consumer tạo interface endpoint</td><td>Một chiều, chỉ TCP/UDP qua NLB, chỉ expose service cụ thể.</td></tr>
+<tr><td>VPC Lattice</td><td>Service network nối các VPC trùng CIDR</td><td>Mô hình service/resource, không phải L3 đầy đủ.</td></tr>
+<tr><td>Private NAT Gateway</td><td>Workload nằm trong dải trùng; NAT sang dải “routable” không trùng rồi đi qua TGW/VPN/DX</td><td>Chỉ chiều outbound khởi tạo từ VPC; chiều vào cần NLB/ALB đặt ở subnet routable.</td></tr>
+<tr><td>TGW 1:1 NAT (tính năng mới)</td><td>NAT rule trên attachment, TGW thêm system route cho NAT CIDR</td><td>50 rule/attachment, 1.000 rule/TGW; mới, ít khả năng xuất hiện trong đề.</td></tr>
+<tr><td>Appliance NAT tự quản</td><td>EC2/firewall làm NAT</td><td>Tự lo HA, scaling.</td></tr>
+</tbody></table></div>
+<h3>Mẫu Private NAT Gateway</h3>
+<pre class="flow-diagram"><code class="language-text">VPC A: primary 10.0.0.0/16 (trùng on-prem) + secondary 100.64.10.0/24 (routable)
+┌────────────────────────────┐
+│ App subnet 10.0.1.0/24     │ route 192.168.0.0/16 → Private NAT GW
+│ NAT subnet 100.64.10.0/26  │ Private NAT GW (IP 100.64.10.x)
+│                            │ route 192.168.0.0/16 → TGW
+└────────────────────────────┘
+        │ TGW chỉ biết 100.64.10.0/24 của VPC A
+        ▼
+On-prem 192.168.0.0/16 thấy nguồn là 100.64.10.x</code></pre>
+<ul>
+<li>TGW attachment chỉ đặt ở subnet routable; propagate secondary CIDR (hoặc static route) thay vì CIDR trùng.</li>
+<li>Chiều vào: đặt ALB/NLB nội bộ trong subnet routable, target là IP trong subnet trùng.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>VPC sắp cạn IP, không được gián đoạn workload hiện tại</td><td>Thêm secondary CIDR, tạo subnet mới, mở rộng ASG sang subnet mới</td><td>Không resize được subnet/VPC primary CIDR. Bẫy: “tạo VPC mới + peering” — tốn công và thêm phức tạp.</td></tr>
+<tr><td>Hàng trăm account cần CIDR không trùng, chặn VPC sai chuẩn, báo cáo chồng lấn</td><td>IPAM với pool phân cấp theo Region/OU, allocation rules, delegated admin</td><td>Bẫy: spreadsheet + Config rule tự viết. IPAM có compliance và overlap detection sẵn.</td></tr>
+<tr><td>On-prem trùng CIDR với VPC, chỉ cần VPC gọi ra on-prem</td><td>Private NAT Gateway trong subnet routable + TGW</td><td>Chỉ outbound. Nếu đề cần on-prem gọi vào service cụ thể → PrivateLink/NLB.</td></tr>
+<tr><td>SaaS provider phục vụ nhiều khách hàng có CIDR trùng nhau</td><td>PrivateLink (NLB endpoint service)</td><td>Peering/TGW không chấp nhận CIDR trùng. PrivateLink không phụ thuộc CIDR consumer.</td></tr>
+<tr><td>Cùng prefix 172.16.0.0/16 có route static tới peering và route propagated từ VGW</td><td>Traffic đi peering</td><td>Static thắng propagated khi cùng prefix. Muốn đi VGW phải có prefix cụ thể hơn.</td></tr>
+<tr><td>Bật IPv6 cho ứng dụng, client IPv6 không vào được dù route ::/0 → IGW đã có</td><td>Thêm rule IPv6 vào SG và NACL</td><td>Rule 0.0.0.0/0 không bao gồm ::/0. Bẫy: nghĩ cần NAT cho IPv6.</td></tr>
+<tr><td>Instance IPv6-only cần gọi API bên thứ ba chỉ có IPv4</td><td>Bật DNS64 trên subnet + route 64:ff9b::/96 → NAT Gateway</td><td>Egress-only IGW chỉ dành cho đích IPv6. Bẫy: thêm public IPv4 cho instance.</td></tr>
+<tr><td>Cần mọi traffic từ Internet vào subnet app đi qua firewall appliance trước</td><td>Gateway route table gắn IGW (edge association) trỏ subnet app → firewall/GWLB endpoint</td><td>Route table của subnet chỉ ảnh hưởng chiều ra. Phải cấu hình cả chiều về để đối xứng.</td></tr>
+<tr><td>Nhiều account muốn dùng chung VPC, giảm số TGW attachment, đội mạng giữ quyền route</td><td>VPC sharing qua RAM</td><td>Participant không sửa được route/NACL. Bẫy: peering mỗi account (không scale, không transitive).</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-vpc-design" class="exam-tips"><h3 id="exam-tips-vpc-design">Tóm tắt</h3><div class="body">
+<ul>
+<li>IPv4 /16–/28, 5 IP reserved/subnet; secondary CIDR (5 → 50) để mở rộng; không resize subnet.</li>
+<li>IPAM: scope → pool phân cấp → allocation rules; phát hiện overlap/non-compliant; tích hợp Organizations và IaC.</li>
+<li>Route priority VPC: longest prefix → static → prefix list → propagated (DX BGP &gt; VPN static &gt; VPN BGP).</li>
+<li>Propagated route tối đa 100/route table → summarize.</li>
+<li>IPv6: GUA, rule SG/NACL riêng, EIGW cho outbound-only, IPv6-only cần DNS64 + NAT64.</li>
+<li>Peering: không transitive, không edge-to-edge, không overlap, MTU 9001/8500.</li>
+<li>CIDR trùng: PrivateLink, VPC Lattice, Private NAT Gateway, hoặc re-IP.</li>
+<li>VPC sharing: chia sẻ subnet, owner giữ quyền mạng, giảm attachment và chi phí.</li>
+</ul>
+</div></aside>

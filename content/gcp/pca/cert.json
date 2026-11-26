@@ -1,0 +1,33 @@
+{
+  "code": "PCA",
+  "name": "Professional Cloud Architect",
+  "level": "Professional",
+  "heading": "Sổ tay Google Cloud Professional Cloud Architect",
+  "guide": "https://services.google.com/fh/files/misc/professional_cloud_architect_exam_guide_english.pdf",
+  "domains": [
+    { "id": "design", "label": "Designing & Planning a Cloud Solution Architecture", "weight": 25 },
+    { "id": "provision", "label": "Managing & Provisioning Solution Infrastructure", "weight": 17.5 },
+    { "id": "security", "label": "Designing for Security & Compliance", "weight": 17.5 },
+    { "id": "process", "label": "Analyzing & Optimizing Technical and Business Processes", "weight": 15 },
+    { "id": "implementation", "label": "Managing Implementation", "weight": 12.5 },
+    { "id": "operations", "label": "Ensuring Solution & Operations Excellence", "weight": 12.5 }
+  ],
+  "sections": [
+    { "hash": "requirements-waf", "name": "Yêu cầu & Well-Architected Framework", "domain": "design", "desc": "NFR, KPI/ROI, build/buy, 6 pillar WAF, trade-off, mẫu tích hợp, Gemini Cloud Assist" },
+    { "hash": "storage-data", "name": "Chọn storage, database & xử lý dữ liệu", "domain": "design", "desc": "Cloud Storage, Cloud SQL, AlloyDB, Spanner, Bigtable, Firestore, BigQuery, Dataflow" },
+    { "hash": "ha-dr", "name": "HA, mở rộng & DR", "domain": "design", "desc": "Zone/region, MIG, RPO/RTO, cold/warm/hot, replication, Backup and DR vault, turbo" },
+    { "hash": "migration", "name": "Kế hoạch migration", "domain": "design", "desc": "Migration Center, 6R, Migrate to VMs, DMS, VMware Engine, chuyển dữ liệu, license, wave" },
+    { "hash": "case-studies", "name": "Case study: Altostrat, Cymbal, EHR, KnightMotives", "domain": "design", "desc": "Yêu cầu → kiến trúc Google Cloud đề xuất → trade-off cho 4 case study chính thức" },
+    { "hash": "compute-platforms", "name": "Chọn & cấu hình compute", "domain": "provision", "desc": "Compute Engine, Spot, MIG, GKE Autopilot/Standard, Cloud Run, functions, patch" },
+    { "hash": "vpc-design", "name": "Thiết kế VPC & load balancing", "domain": "provision", "desc": "Shared VPC, peering, NCC, PSC, Private Google Access, Cloud NAT, NGFW, LB, Armor" },
+    { "hash": "hybrid-multicloud", "name": "Mạng hybrid & multicloud", "domain": "provision", "desc": "Dedicated/Partner/Cross-Cloud Interconnect, HA VPN, Cloud Router, NCC, DNS hybrid, GDC" },
+    { "hash": "ai-ml-platform", "name": "AI/ML: Agent Platform & AI Hypercomputer", "domain": "provision", "desc": "Gemini, Model Garden, ADK/Agent Runtime, RAG, Agent Search, Pipelines, GPU/TPU, DWS" },
+    { "hash": "iam-access", "name": "Resource hierarchy, IAM & truy cập", "domain": "security", "desc": "Org/folder/project, IAM, org policy, service account, WIF, IAP, Chrome Enterprise, PAM" },
+    { "hash": "data-security", "name": "Bảo vệ dữ liệu, supply chain & AI", "domain": "security", "desc": "Cloud KMS/CMEK/HSM/EKM, Secret Manager, VPC SC, SDP, Binary Authz, Model Armor, SCC" },
+    { "hash": "compliance-audit", "name": "Tuân thủ, chủ quyền dữ liệu & audit", "domain": "security", "desc": "HIPAA, PCI DSS, GDPR, SOC 2, Assured Workloads, residency, Audit Logs, Access Transparency" },
+    { "hash": "sdlc-cicd", "name": "SDLC, CI/CD & kiểm thử", "domain": "process", "desc": "Cloud Build, Artifact Registry, Cloud Deploy, canary/blue-green, testing, RCA, catalog" },
+    { "hash": "business-cost", "name": "Quy trình nghiệp vụ & tối ưu chi phí", "domain": "process", "desc": "Stakeholder, change, kỹ năng, CapEx/OpEx, CUD/Spot, budget, billing export, FinOps hub" },
+    { "hash": "implementation-tooling", "name": "Triển khai, API & công cụ lập trình", "domain": "implementation", "desc": "Apigee vs API Gateway, gcloud/bq, emulator, Terraform/Infra Manager, client library, ADC" },
+    { "hash": "observability-sre", "name": "Observability, SRE & độ tin cậy", "domain": "operations", "desc": "Monitoring, Logging, Trace, Profiler, alerting, SLO/error budget, chaos, load test" }
+  ]
+}

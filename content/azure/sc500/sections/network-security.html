@@ -1,0 +1,116 @@
+<details class="topic" data-track="NSG và ASG">
+<summary><span class="t-title">NSG và ASG</span></summary>
+<div class="body">
+<h3>Network Security Group</h3>
+<ul><li>Rule stateful 5-tuple; priority 100–4096 (số nhỏ đánh giá trước, dừng ở rule khớp đầu tiên).</li>
+<li>Default rule inbound: AllowVNetInBound (65000), AllowAzureLoadBalancerInBound (65001), DenyAllInBound (65500). Outbound: AllowVnetOutBound, AllowInternetOutBound, DenyAllOutBound.</li>
+<li>Gắn vào subnet và/hoặc NIC. Inbound: subnet NSG → NIC NSG; outbound: NIC NSG → subnet NSG. Phải được allow ở <em>cả hai</em>.</li>
+<li><strong>Service tag</strong> (Internet, VirtualNetwork, AzureLoadBalancer, Storage.EastUS, Sql, AzureMonitor…) thay cho danh sách IP.</li></ul>
+<h3>Application Security Group</h3>
+<ul><li>Nhóm NIC theo vai trò (asg-web, asg-db) và dùng làm source/destination trong NSG rule → không phụ thuộc IP.</li>
+<li>Các NIC trong ASG phải cùng VNet; rule chỉ tham chiếu ASG cùng VNet.</li></ul>
+<pre><code class="language-bash">az network asg create -g rg-net -n asg-web
+az network asg create -g rg-net -n asg-db
+az network nsg rule create -g rg-net --nsg-name nsg-app -n allow-web-to-sql --priority 200 \
+  --source-asgs asg-web --destination-asgs asg-db --destination-port-ranges 1433 \
+  --protocol Tcp --access Allow --direction Inbound</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Virtual Network Manager">
+<summary><span class="t-title">Azure Virtual Network Manager</span></summary>
+<div class="body">
+<ul><li>Phạm vi quản lý: management group/subscription; <strong>network group</strong> gồm VNet thêm thủ công (static) hoặc tự động (dynamic, bằng Azure Policy theo tag/tên).</li>
+<li><strong>Security admin configuration</strong>: rule được đánh giá <em>trước</em> NSG, áp cho toàn tổ chức, team ứng dụng không ghi đè được.</li>
+<li><strong>Connectivity configuration</strong>: hub-and-spoke hoặc mesh; <strong>routing configuration</strong> (UDR tập trung).</li>
+<li>Cấu hình chỉ có hiệu lực sau khi <strong>deploy</strong> tới region được chọn.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Action của security admin rule</th><th scope="col">Hành vi</th></tr></thead><tbody>
+<tr><td>Deny</td><td>Chặn ngay, NSG không mở lại được</td></tr>
+<tr><td>Allow</td><td>Cho qua tầng admin, NSG vẫn tiếp tục đánh giá (có thể chặn)</td></tr>
+<tr><td>Always Allow</td><td>Cho qua và <strong>bỏ qua NSG</strong> (ví dụ traffic từ công cụ quản trị trung tâm)</td></tr></tbody></table></div>
+<div class="flow flow-h"><div class="node">Packet</div><div class="arrow">→</div><div class="node">Security admin rules (AVNM)</div><div class="arrow">→</div><div class="node">NSG subnet/NIC</div><div class="arrow">→</div><div class="node">VM</div></div>
+<p>Dùng khi: "chặn RDP/SSH từ Internet trên mọi VNet, kể cả VNet mới tạo" → security admin rule Deny + dynamic network group.</p>
+</div>
+</details>
+<details class="topic" data-track="Virtual WAN, VPN và mã hóa ExpressRoute">
+<summary><span class="t-title">Virtual WAN, VPN và mã hóa ExpressRoute</span></summary>
+<div class="body">
+<h3>Virtual WAN và secured virtual hub</h3>
+<ul><li>Hub do Microsoft quản lý (Standard SKU cho đầy đủ tính năng) kết nối VNet, S2S/P2S VPN, ExpressRoute.</li>
+<li><strong>Secured virtual hub</strong> = hub có Azure Firewall (hoặc NVA/SaaS bảo mật đối tác) quản lý bằng Azure Firewall Manager.</li>
+<li><strong>Routing intent</strong>: Internet traffic policy và Private traffic policy gửi traffic qua firewall trong hub (inter-hub, branch-to-VNet, VNet-to-VNet).</li></ul>
+<h3>VPN Gateway</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Cấu hình bảo mật</th></tr></thead><tbody>
+<tr><td>Site-to-site (IPsec/IKEv2)</td><td>Custom IPsec/IKE policy (AES256, SHA256, DH Group 14/24, PFS), shared key mạnh lưu an toàn, BGP; tránh SKU Basic (không hỗ trợ custom policy/IKEv2 đầy đủ)</td></tr>
+<tr><td>Point-to-site</td><td>Tunnel: OpenVPN (khuyến nghị), IKEv2, SSTP. Auth: <strong>Microsoft Entra ID</strong> (chỉ OpenVPN, dùng Azure VPN Client, áp được Conditional Access/MFA), certificate, RADIUS</td></tr>
+<tr><td>VNet-to-VNet</td><td>IPsec giữa gateway; thường thay bằng peering</td></tr></tbody></table></div>
+<ul><li>Gateway subnet tên <code>GatewaySubnet</code>, không gắn NSG chặn traffic gateway.</li>
+<li>Thu hồi client P2S certificate bằng revoked certificate list.</li></ul>
+<h3>ExpressRoute</h3>
+<ul><li>Mặc định <strong>không mã hóa</strong> ở tầng mạng (đường riêng).</li>
+<li><strong>MACsec</strong> (Layer 2) trên ExpressRoute Direct giữa router khách và router Microsoft.</li>
+<li><strong>IPsec over ExpressRoute private peering</strong> (VPN gateway hoặc Virtual WAN) cho mã hóa end-to-end Layer 3.</li></ul>
+<p>Peering vs VPN gateway: peering (regional/global) có độ trễ thấp, không mã hóa riêng (traffic đi trên backbone Microsoft); VNet-to-VNet VPN thêm mã hóa IPsec nhưng giới hạn băng thông gateway.</p>
+</div>
+</details>
+<details class="topic" data-track="Azure Firewall và Firewall Manager">
+<summary><span class="t-title">Azure Firewall và Firewall Manager</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU</th><th scope="col">Tính năng nổi bật</th></tr></thead><tbody>
+<tr><td>Basic</td><td>SMB, throughput thấp, threat intel chế độ alert</td></tr>
+<tr><td>Standard</td><td>FQDN filtering, FQDN tag, threat intelligence alert/deny, DNS proxy, web categories cơ bản</td></tr>
+<tr><td>Premium</td><td>Thêm <strong>TLS inspection</strong> (cert trung gian trong Key Vault), <strong>IDPS</strong> (signature-based), URL filtering đầy đủ đường dẫn, web categories chi tiết</td></tr></tbody></table></div>
+<h3>Firewall Policy và thứ tự xử lý</h3>
+<ul><li>Policy gồm rule collection group → rule collection (priority) → rule. Thứ tự loại: <strong>DNAT → Network → Application</strong>.</li>
+<li>Kế thừa: <strong>parent policy</strong> (team bảo mật trung tâm) + child policy (team ứng dụng); rule của parent luôn được ưu tiên.</li>
+<li>Firewall Manager quản lý policy cho nhiều firewall ở VNet hub và secured virtual hub, kết hợp DDoS Protection plan.</li>
+<li>Không có rule khớp → deny mặc định. Logging: resource-specific tables (AZFWNetworkRule, AZFWApplicationRule, AZFWIdpsSignature…).</li></ul>
+<h3>Định tuyến qua firewall (hub-spoke VNet)</h3>
+<pre class="flow-diagram">Spoke subnet --UDR 0.0.0.0/0 next hop = IP private firewall--&gt; AzureFirewallSubnet (/26)
+     |                                                              |
+     +-- UDR tới spoke khác qua firewall (east-west)                +--&gt; Internet (SNAT) / on-prem
+Forced tunneling: cần AzureFirewallManagementSubnet (/26) khi gửi Internet về on-prem</pre>
+<pre><code class="language-bash">az network firewall policy create -g rg-net -n fwp-prod --sku Premium --idps-mode Deny --threat-intel-mode Deny
+az network firewall policy rule-collection-group create -g rg-net --policy-name fwp-prod -n rcg-app --priority 300
+az network route-table route create -g rg-net --route-table-name rt-spoke -n default \
+  --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address 10.0.1.4</code></pre>
+<p>So với AWS/GCP: Azure Firewall ≈ AWS Network Firewall / Cloud NGFW; Firewall Manager parent policy ≈ AWS Firewall Manager / hierarchical firewall policy.</p>
+</div>
+</details>
+<details class="topic" data-track="Network Watcher: đánh giá rule hiệu lực">
+<summary><span class="t-title">Network Watcher: đánh giá rule hiệu lực</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời câu hỏi</th></tr></thead><tbody>
+<tr><td>Effective security rules</td><td>Rule tổng hợp (subnet + NIC + AVNM admin rules) áp lên NIC là gì</td></tr>
+<tr><td>IP flow verify</td><td>Packet 5-tuple cụ thể bị allow/deny bởi rule nào</td></tr>
+<tr><td>NSG diagnostics</td><td>Đánh giá traffic qua mọi NSG trên đường đi, gợi ý rule cần thêm</td></tr>
+<tr><td>Next hop</td><td>Packet đi tới đâu (UDR, firewall, Internet) — debug route</td></tr>
+<tr><td>Connection troubleshoot</td><td>Kết nối end-to-end VM → FQDN/IP:port, latency, hop</td></tr>
+<tr><td>Packet capture</td><td>Bắt gói trên VM (cần extension)</td></tr>
+<tr><td>VNet flow logs + Traffic analytics</td><td>Lưu lượng thực tế, phát hiện IP độc hại, port mở; VNet flow logs thay thế NSG flow logs (đang bị khai tử)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az network watcher test-ip-flow -g rg-app --vm vm-web --direction Inbound \
+  --protocol TCP --local 10.1.0.4:3389 --remote 203.0.113.10:50000
+az network nic list-effective-nsg -g rg-app -n vm-web-nic
+az network watcher show-next-hop -g rg-app --vm vm-web --source-ip 10.1.0.4 --dest-ip 8.8.8.8</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Chỉ VM tầng web được gọi SQL VM port 1433, IP VM thay đổi thường xuyên</td><td>ASG cho web và db, NSG rule source asg-web → destination asg-db</td><td>Rule theo IP phải sửa liên tục.</td></tr>
+<tr><td>Chặn SSH/RDP từ Internet trên mọi VNet của tổ chức, team ứng dụng không được mở lại</td><td>AVNM security admin rule Deny trên network group dynamic</td><td>NSG do team ứng dụng sở hữu, có thể sửa; Azure Policy audit không chặn traffic.</td></tr>
+<tr><td>Cần lọc HTTPS theo đường dẫn URL và phát hiện xâm nhập</td><td>Azure Firewall Premium với TLS inspection + IDPS</td><td>Standard chỉ lọc FQDN, không giải mã TLS.</td></tr>
+<tr><td>Team bảo mật đặt rule bắt buộc, team ứng dụng thêm rule riêng</td><td>Firewall Policy parent/child qua Firewall Manager</td><td>Một policy chung buộc mọi team sửa cùng chỗ.</td></tr>
+<tr><td>Người dùng P2S VPN phải qua MFA của Conditional Access</td><td>P2S với Microsoft Entra ID authentication (OpenVPN, Azure VPN Client)</td><td>Certificate auth không áp dụng CA.</td></tr>
+<tr><td>Mã hóa traffic trên ExpressRoute Direct ở Layer 2</td><td>MACsec</td><td>ExpressRoute mặc định không mã hóa; IPsec là Layer 3.</td></tr>
+<tr><td>VM không RDP được, cần biết rule nào chặn</td><td>IP flow verify / effective security rules</td><td>Next hop chỉ cho biết routing.</td></tr>
+<tr><td>Traffic từ các VNet spoke và branch phải đi qua firewall trong Virtual WAN</td><td>Secured virtual hub + routing intent (private và Internet traffic policy)</td><td>UDR trong spoke không điều khiển routing của hub vWAN.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>NSG: priority nhỏ trước, stateful, subnet + NIC phải cùng allow; ASG thay IP bằng vai trò.</li>
+<li>AVNM security admin rule chạy trước NSG: Deny, Allow, Always Allow; phải deploy theo region.</li>
+<li>vWAN secured hub + routing intent; S2S custom IPsec policy; P2S Entra auth (OpenVPN) để có CA/MFA.</li>
+<li>ExpressRoute không mã hóa mặc định → MACsec (Direct) hoặc IPsec over private peering.</li>
+<li>Azure Firewall Basic/Standard/Premium; DNAT → Network → Application; parent/child policy.</li>
+<li>Network Watcher: effective rules, IP flow verify, NSG diagnostics, next hop, VNet flow logs.</li></ul></aside>

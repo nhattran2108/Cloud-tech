@@ -1,0 +1,147 @@
+<details class="topic" data-track="Azure DNS: public zone">
+<summary><span class="t-title">Azure DNS: public zone</span></summary>
+<div class="body">
+<ul><li>Host DNS zone trên hạ tầng name server toàn cầu của Microsoft (anycast); quản lý bằng Azure RBAC, lock, activity log. Azure DNS <strong>không bán domain</strong> — mua ở registrar (hoặc App Service Domain) rồi <strong>delegate</strong>.</li>
+<li><strong>Delegation</strong>: tạo zone <code>contoso.com</code> → Azure cấp 4 name server (<code>ns1-0x.azure-dns.com/.net/.org/.info</code>) → cập nhật NS record tại registrar. Child zone (<code>dev.contoso.com</code>): tạo zone con rồi thêm NS record trong zone cha.</li>
+<li>Bản ghi được tổ chức theo <strong>record set</strong> (cùng tên + loại, chung TTL); hỗ trợ A, AAAA, CAA, CNAME, MX, NS, PTR, SOA, SRV, TXT. CNAME không đặt ở apex và không chung tên với bản ghi khác.</li>
+<li><strong>Alias record</strong> (A/AAAA/CNAME) trỏ thẳng vào resource Azure (public IP, Traffic Manager, Front Door, CDN) hoặc record set khác — tự cập nhật khi IP đổi, cho phép trỏ <strong>apex</strong> tới resource.</li>
+<li>DNSSEC có thể bật để ký zone (cần thêm DS record ở zone cha).</li></ul>
+<pre><code class="language-bash">az network dns zone create -g rg-dns -n contoso.com
+az network dns zone show -g rg-dns -n contoso.com --query nameServers
+az network dns record-set a add-record -g rg-dns -z contoso.com -n www -a 203.0.113.20 --ttl 300
+az network dns record-set cname set-record -g rg-dns -z contoso.com -n shop -c app-contoso-web.azurewebsites.net
+az network dns record-set txt add-record -g rg-dns -z contoso.com -n asuid.shop -v "&lt;verification-id&gt;"
+az network dns record-set mx add-record -g rg-dns -z contoso.com -n @ -e mail.contoso.com -p 10
+az network dns record-set a create -g rg-dns -z contoso.com -n @ --target-resource &lt;public-ip-id&gt;   # alias apex
+nslookup -type=NS contoso.com
+nslookup www.contoso.com ns1-01.azure-dns.com</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Private DNS zone và DNS Private Resolver">
+<summary><span class="t-title">Private DNS zone và DNS Private Resolver</span></summary>
+<div class="body">
+<ul><li><strong>Private DNS zone</strong> (vd. <code>corp.contoso.com</code>, <code>privatelink.blob.core.windows.net</code>) chỉ phân giải trong VNet được <strong>virtual network link</strong>. Zone là global — link được VNet ở mọi region/subscription.</li>
+<li><strong>Auto-registration</strong> (registration enabled trên link): VM trong VNet tự tạo/xóa bản ghi A theo hostname. Một VNet chỉ có link registration tới <strong>một</strong> private zone; một zone có thể nhận registration từ nhiều VNet.</li>
+<li>Link không bật registration = chỉ <strong>resolution</strong>. VNet có thể link resolution tới nhiều zone.</li>
+<li>VNet peering <strong>không</strong> tự chia sẻ phân giải private zone — phải link zone vào từng VNet (hoặc dùng DNS trung tâm).</li>
+<li>Split-horizon: cùng tên zone public và private; VNet được link nhận câu trả lời private.</li>
+<li>Phân giải dùng Azure-provided DNS <strong>168.63.129.16</strong>; VNet dùng custom DNS server thì server đó phải forward về 168.63.129.16.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hướng</th><th scope="col">Giải pháp</th></tr></thead><tbody><tr><td>On-prem cần phân giải private zone Azure</td><td><strong>DNS Private Resolver inbound endpoint</strong> (IP private trong VNet) — on-prem DNS conditional forward tới IP này</td></tr>
+<tr><td>VM Azure cần phân giải domain on-prem (<code>corp.local</code>)</td><td><strong>Outbound endpoint</strong> + <strong>DNS forwarding ruleset</strong> (rule: <code>corp.local</code> → DNS on-prem), link ruleset vào VNet</td></tr>
+<tr><td>Thay thế VM DNS forwarder tự quản</td><td>DNS Private Resolver (managed, HA)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az network private-dns zone create -g rg-dns -n corp.contoso.com
+az network private-dns link vnet create -g rg-dns -z corp.contoso.com -n link-hub \
+  --virtual-network /subscriptions/&lt;sub&gt;/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-hub \
+  --registration-enabled true
+az network private-dns link vnet create -g rg-dns -z corp.contoso.com -n link-spoke-a \
+  --virtual-network &lt;spoke-vnet-id&gt; --registration-enabled false
+az network private-dns record-set a add-record -g rg-dns -z corp.contoso.com -n sql01 -a 10.10.4.10
+az network private-dns record-set list -g rg-dns -z corp.contoso.com -o table</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Load Balancer: thành phần">
+<summary><span class="t-title">Azure Load Balancer: thành phần</span></summary>
+<div class="body">
+<p>Load balancer <strong>layer 4</strong> (TCP/UDP), pass-through, latency rất thấp. Cần định tuyến theo URL/host, TLS termination, WAF → Application Gateway (regional) hoặc Front Door (global).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU / loại</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td><strong>Standard</strong></td><td>SKU duy nhất cho triển khai mới (Basic đã retire 30/09/2025); SLA 99.99%; zone-redundant/zonal; <strong>secure by default</strong> (cần NSG Allow); backend pool là VM/VMSS trong <strong>một VNet</strong>; HA ports; outbound rules; metric đa chiều</td></tr>
+<tr><td>Public load balancer</td><td>Frontend là public IP Standard; phân phối traffic từ internet; có thể cung cấp outbound SNAT</td></tr>
+<tr><td>Internal load balancer</td><td>Frontend là IP private trong subnet; traffic trong VNet/on-prem (tầng app, DB)</td></tr>
+<tr><td>Gateway Load Balancer</td><td>Chèn NVA (firewall bên thứ ba) vào đường đi trong suốt</td></tr>
+<tr><td>Cross-region (global tier)</td><td>Frontend public IP Global, backend là các LB regional</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chi tiết</th></tr></thead><tbody><tr><td>Frontend IP configuration</td><td>Public hoặc private IP; có thể nhiều frontend</td></tr>
+<tr><td>Backend pool</td><td>NIC (VM/VMSS) hoặc địa chỉ IP trong VNet</td></tr>
+<tr><td><strong>Health probe</strong></td><td>TCP (kết nối thành công), HTTP/HTTPS (phải trả <strong>200</strong>); interval; nguồn probe 168.63.129.16 (service tag AzureLoadBalancer)</td></tr>
+<tr><td><strong>Load-balancing rule</strong></td><td>Frontend IP:port → backend pool:port, protocol, probe; <strong>session persistence</strong>: None (hash 5-tuple), Client IP (2-tuple), Client IP and protocol (3-tuple); idle timeout 4–100 phút; TCP reset; floating IP (DSR, SQL AlwaysOn)</td></tr>
+<tr><td><strong>HA ports</strong></td><td>Rule mọi port/protocol — chỉ internal Standard LB, dùng cho NVA</td></tr>
+<tr><td><strong>Inbound NAT rule</strong></td><td>Port forwarding tới một VM cụ thể (vd. frontend:50001 → vm1:3389) hoặc dải port cho backend pool</td></tr>
+<tr><td><strong>Outbound rule</strong></td><td>Cấu hình SNAT cho backend (số port mỗi instance, public IP/prefix) — thay vì default outbound</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Internet ──► Public IP (frontend) ──► Rule TCP 80 → 80, probe HTTP /health
+                                          │
+                       ┌──────────────────┼──────────────────┐
+                    vm-web01 (zone1)   vm-web02 (zone2)   vm-web03 (zone3)
+                       │  NSG phải Allow 80 từ Internet và AzureLoadBalancer
+                       ▼
+              Internal LB 10.10.2.100:8080 ──► vm-app01, vm-app02</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Cấu hình public và internal load balancer">
+<summary><span class="t-title">Cấu hình public và internal load balancer</span></summary>
+<div class="body">
+<pre><code class="language-bash"># Public Standard LB
+az network public-ip create -g rg-web -n pip-lb-web --sku Standard --zone 1 2 3
+az network lb create -g rg-web -n lb-web --sku Standard --public-ip-address pip-lb-web \
+  --frontend-ip-name fe-web --backend-pool-name bp-web
+az network lb probe create -g rg-web --lb-name lb-web -n probe-http --protocol Http --port 80 --path /health
+az network lb rule create -g rg-web --lb-name lb-web -n rule-http --protocol Tcp \
+  --frontend-port 80 --backend-port 80 --frontend-ip-name fe-web --backend-pool-name bp-web \
+  --probe-name probe-http --load-distribution Default --idle-timeout 15 --enable-tcp-reset true \
+  --disable-outbound-snat true
+az network nic ip-config address-pool add -g rg-web --nic-name vm-web01-nic --ip-config-name ipconfig1 \
+  --lb-name lb-web --address-pool bp-web
+az network lb inbound-nat-rule create -g rg-web --lb-name lb-web -n nat-rdp-web01 --protocol Tcp \
+  --frontend-port 50001 --backend-port 3389 --frontend-ip-name fe-web
+az network lb outbound-rule create -g rg-web --lb-name lb-web -n out-web --frontend-ip-configs fe-web \
+  --protocol All --address-pool bp-web --outbound-ports 10000
+
+# Internal Standard LB
+az network lb create -g rg-app -n ilb-app --sku Standard --vnet-name vnet-hub --subnet snet-app \
+  --frontend-ip-name fe-app --private-ip-address 10.10.2.100 --backend-pool-name bp-app
+az network lb rule create -g rg-app --lb-name ilb-app -n rule-ha --protocol All \
+  --frontend-port 0 --backend-port 0 --frontend-ip-name fe-app --backend-pool-name bp-app --probe-name probe-tcp   # HA ports</code></pre>
+<h3>Chọn dịch vụ cân bằng tải</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Layer</th><th scope="col">Phạm vi</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Azure Load Balancer</strong></td><td>4</td><td>Regional (hoặc cross-region)</td><td>TCP/UDP, VM/VMSS, internal tier, non-HTTP</td></tr>
+<tr><td>Application Gateway</td><td>7</td><td>Regional</td><td>Path/host routing, TLS offload, WAF, cookie affinity</td></tr>
+<tr><td>Azure Front Door</td><td>7</td><td>Global</td><td>Web toàn cầu, CDN, WAF, failover region</td></tr>
+<tr><td>Traffic Manager</td><td>DNS</td><td>Global</td><td>Định tuyến DNS theo priority/performance/geographic</td></tr></tbody></table></div>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Azure Load Balancer (public/internal)</td><td>Network Load Balancer</td><td>Passthrough Network LB (external/internal)</td></tr>
+<tr><td>Application Gateway</td><td>Application Load Balancer</td><td>Regional Application LB</td></tr>
+<tr><td>Azure DNS / private zone</td><td>Route 53 public/private hosted zone</td><td>Cloud DNS public/private zone</td></tr>
+<tr><td>DNS Private Resolver</td><td>Route 53 Resolver endpoints</td><td>Cloud DNS server policy / forwarding zone</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Troubleshoot load balancing">
+<summary><span class="t-title">Troubleshoot load balancing</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân thường gặp</th><th scope="col">Cách xử lý</th></tr></thead><tbody><tr><td>Health probe <em>down</em> mọi backend</td><td>NSG/firewall OS chặn probe từ AzureLoadBalancer; app không listen port probe; HTTP probe trả 3xx/4xx/5xx</td><td>Allow service tag AzureLoadBalancer; kiểm tra port/path trả 200; Windows Firewall/iptables</td></tr>
+<tr><td>Client không tới được frontend public dù probe up</td><td>Standard LB secure by default: thiếu NSG Allow từ Internet tới port backend</td><td>Thêm NSG rule trên subnet/NIC backend</td></tr>
+<tr><td>VM trong backend gọi frontend của chính internal LB bị timeout</td><td>Hairpin không hỗ trợ (backend gửi tới frontend rồi về chính nó)</td><td>Gọi trực tiếp hoặc dùng LB/proxy riêng</td></tr>
+<tr><td>Không thêm VM vào backend pool</td><td>VM ở VNet khác; NIC có public IP Basic (SKU không khớp); VM thuộc LB khác cùng loại</td><td>Cùng VNet, IP Standard</td></tr>
+<tr><td>Phân phối không đều</td><td>Session persistence Client IP; ít client (NAT công ty)</td><td>Dùng None (5-tuple) nếu app stateless</td></tr>
+<tr><td>Kết nối ra ngoài lỗi chập chờn (SNAT exhaustion)</td><td>Hết SNAT port khi dùng LB cho outbound</td><td>NAT gateway, outbound rule tăng port/IP</td></tr>
+<tr><td>Kết nối idle bị cắt</td><td>Idle timeout mặc định 4 phút</td><td>Tăng idle timeout, bật TCP reset, keep-alive</td></tr></tbody></table></div>
+<h3>Metric (Azure Monitor / Load Balancer Insights)</h3>
+<ul><li><strong>Health Probe Status</strong> (DIP availability): % backend trả lời probe.</li>
+<li><strong>Data Path Availability</strong> (VIP availability): frontend có hoạt động trong region không.</li>
+<li><strong>SNAT Connection Count</strong>, <strong>Used SNAT Ports</strong>, Byte/Packet Count.</li>
+<li>Kết hợp Network Watcher: connection troubleshoot, IP flow verify cho backend.</li></ul>
+<pre><code class="language-bash">az network lb show -g rg-web -n lb-web --query "{probes:probes[].{n:name,p:port,proto:protocol}, rules:loadBalancingRules[].name}"
+az network lb address-pool show -g rg-web --lb-name lb-web -n bp-web --query backendIPConfigurations[].id
+az monitor metrics list --resource $(az network lb show -g rg-web -n lb-web --query id -o tsv) \
+  --metric DipAvailability --interval PT1M --aggregation Average</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Đã tạo zone contoso.com trong Azure DNS nhưng internet chưa phân giải</td><td>Cập nhật NS record tại registrar trỏ tới name server Azure</td><td>Thêm A record không đủ khi chưa delegate</td></tr>
+<tr><td>Trỏ contoso.com (apex) tới public IP có thể đổi</td><td>Alias A record tới resource public IP</td><td>CNAME không đặt ở apex</td></tr>
+<tr><td>VM tự đăng ký tên vào zone corp.contoso.com</td><td>Private DNS zone + VNet link bật auto-registration</td><td>Public zone không auto-register; link resolution-only không tạo bản ghi</td></tr>
+<tr><td>VNet đã có registration link tới zone A, muốn thêm registration tới zone B</td><td>Không được — chỉ một zone registration mỗi VNet; link B dạng resolution</td><td>—</td></tr>
+<tr><td>On-prem phải phân giải tên private endpoint Azure</td><td>DNS Private Resolver inbound endpoint + conditional forwarder on-prem</td><td>Outbound endpoint là chiều Azure → on-prem</td></tr>
+<tr><td>Cân bằng tải RDP/SQL nội bộ không cần IP public</td><td>Internal Standard Load Balancer</td><td>Application Gateway chỉ HTTP/HTTPS</td></tr>
+<tr><td>Định tuyến /images và /api tới pool khác nhau</td><td>Application Gateway (layer 7)</td><td>Load Balancer layer 4 không đọc URL</td></tr>
+<tr><td>Người dùng phải quay lại cùng VM trong phiên</td><td>Session persistence Client IP (hoặc Client IP and protocol)</td><td>None phân phối theo 5-tuple, đổi source port là đổi VM</td></tr>
+<tr><td>RDP tới từng VM sau LB qua một public IP</td><td>Inbound NAT rule (port khác nhau → 3389)</td><td>LB rule phân phối ngẫu nhiên giữa VM</td></tr>
+<tr><td>Probe HTTP báo down dù web chạy</td><td>Path probe trả redirect 301/302 → đặt path trả 200 hoặc dùng TCP probe</td><td>Không phải lỗi SKU</td></tr>
+<tr><td>NVA cần nhận mọi port/protocol qua internal LB</td><td>HA ports rule</td><td>Tạo rule cho từng port không khả thi</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-dns-load-balancing" class="exam-tips"><h3 id="exam-tips-dns-load-balancing">Tóm tắt</h3><div class="body">
+<ul><li>Azure DNS public: delegate bằng NS tại registrar; record set; alias record cho apex/resource Azure; không bán domain.</li>
+<li>Private DNS zone: VNet link (resolution / auto-registration — mỗi VNet một zone registration); peering không chia sẻ DNS; 168.63.129.16.</li>
+<li>DNS Private Resolver: inbound (on-prem → Azure), outbound + forwarding ruleset (Azure → on-prem).</li>
+<li>Load Balancer layer 4, Standard SKU (Basic retired), public/internal; frontend, backend pool, probe, rule, inbound NAT, outbound rule, HA ports.</li>
+<li>Session persistence None/Client IP/Client IP and protocol; idle timeout 4–100 phút.</li>
+<li>Troubleshoot: NSG Allow AzureLoadBalancer + traffic client, probe trả 200, hairpin, SNAT; metric Health Probe Status/Data Path Availability.</li></ul>
+</div></aside>

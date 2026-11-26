@@ -1,0 +1,139 @@
+<details class="topic" data-track="Nguyên tắc forensics và forensic account">
+<summary><span class="t-title">Nguyên tắc forensics và forensic account</span></summary>
+<div class="body">
+<h3>Nguyên tắc cốt lõi</h3>
+<ul><li><strong>Bảo toàn trước, phân tích sau</strong>: không terminate/stop/reboot tài nguyên trước khi thu bằng chứng.</li>
+<li><strong>Thứ tự dễ bay hơi</strong>: memory (process, network connection, key trong RAM) → trạng thái mạng → disk → log. Memory mất khi stop instance.</li>
+<li><strong>Phân tích trên bản sao</strong>, không trên bản gốc; mount volume read-only.</li>
+<li><strong>Chain of custody</strong>: ghi lại ai thu, lúc nào, hash gì, lưu ở đâu, ai truy cập sau đó.</li>
+<li><strong>Tách biệt</strong>: phân tích trong account riêng, mạng cô lập, quyền tối thiểu.</li></ul>
+<h3>Kiến trúc forensic account</h3>
+<pre class="flow-diagram"><code class="language-text">Security OU
+└── Forensic account
+    ├── Forensic VPC: private subnets, không IGW/NAT, chỉ VPC endpoints cần thiết (S3, SSM, KMS, logs)
+    ├── Forensic AMI (công cụ phân tích, đã harden), khởi chạy theo yêu cầu
+    ├── Evidence S3 bucket: versioning + Object Lock (compliance), SSE-KMS bằng CMK riêng,
+    │     bucket policy chỉ cho IR role, CloudTrail data events bật
+    ├── KMS CMK: key policy cho phép account workload chia sẻ snapshot vào
+    └── IAM: IR role chỉ assume được từ Security account, yêu cầu MFA</code></pre>
+<p>SCP cho Forensic OU: chặn tạo internet gateway, chặn xóa object/tắt Object Lock, chặn tắt CloudTrail. Forensic account không chạy workload.</p>
+<h3>Bằng chứng cần thu theo loại</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nguồn</th><th scope="col">Thu bằng</th></tr></thead><tbody>
+<tr><td>Memory EC2</td><td>SSM Run Command chạy công cụ memory acquisition, ghi thẳng ra S3 evidence bucket</td></tr>
+<tr><td>Disk EC2</td><td>EBS snapshot (crash-consistent), share sang forensic account</td></tr>
+<tr><td>Metadata instance</td><td>describe-instances, SG, ENI, IAM role, tag, user data, console output/screenshot</td></tr>
+<tr><td>Log</td><td>CloudTrail, VPC Flow Logs, DNS logs, ELB/WAF logs, application logs (copy sang evidence bucket)</td></tr>
+<tr><td>Container</td><td>Pod spec, container image digest, runtime logs, file hệ thống container, snapshot node</td></tr>
+<tr><td>Lambda</td><td>Code package của version bị ảnh hưởng (GetFunction trả về URL tải), cấu hình, environment variables, execution role</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Quy trình forensics EC2">
+<summary><span class="t-title">Quy trình forensics EC2</span></summary>
+<div class="body">
+<h3>Các bước thủ công chuẩn</h3>
+<div class="flow"><div class="node">1. Tag instance (Quarantine, IncidentId); bật termination protection; đặt shutdown behavior = stop</div>
+<div class="arrow">↓</div>
+<div class="node">2. Gỡ khỏi ASG (detach / standby) và deregister khỏi ELB target group</div>
+<div class="arrow">↓</div>
+<div class="node">3. Cách ly mạng: isolation SG (không rule hoặc chỉ cho forensic subnet) + NACL nếu cần cắt kết nối đang có</div>
+<div class="arrow">↓</div>
+<div class="node">4. Thu metadata + memory (SSM Run Command → S3), tính hash</div>
+<div class="arrow">↓</div>
+<div class="node">5. Snapshot mọi EBS volume, tag snapshot</div>
+<div class="arrow">↓</div>
+<div class="node">6. Chia sẻ snapshot (CMK) sang forensic account; copy và re-encrypt bằng key của forensic account</div>
+<div class="arrow">↓</div>
+<div class="node">7. Tạo volume từ snapshot, gắn vào forensic instance trong VPC cô lập, mount read-only, phân tích</div></div>
+<h3>Chia sẻ snapshot mã hóa</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Snapshot mã hóa bằng</th><th scope="col">Chia sẻ được?</th><th scope="col">Cách làm</th></tr></thead><tbody>
+<tr><td>Không mã hóa</td><td>Có</td><td>Modify snapshot permission cho account ID (không bao giờ public)</td></tr>
+<tr><td>AWS managed key (aws/ebs)</td><td>Không</td><td>Copy snapshot, re-encrypt bằng customer managed key rồi chia sẻ</td></tr>
+<tr><td>Customer managed key</td><td>Có</td><td>Share snapshot + key policy cho forensic account (kms:Decrypt, kms:DescribeKey, kms:CreateGrant, kms:ReEncrypt*); forensic account copy với key của mình</td></tr></tbody></table></div>
+<p>Chặn rủi ro chia sẻ công khai: bật EBS snapshot Block Public Access (có thể ép toàn org bằng declarative policy).</p>
+<h3>Lưu ý khi thu memory</h3>
+<ul><li>Cần SSM Agent đang chạy và instance profile có quyền SSM; nếu instance bị cách ly mạng, SSM cần đường tới endpoint (VPC endpoint ssm, ssmmessages, ec2messages) — chuẩn bị trước trong isolation SG cho phép HTTPS outbound tới endpoint.</li>
+<li>Công cụ memory acquisition nên nằm trong AMI hoặc tải từ bucket nội bộ đã kiểm chứng, không tải từ internet lúc sự cố.</li>
+<li>Instance hibernation lưu RAM vào EBS root volume (mã hóa) nhưng phải bật từ lúc launch — không dùng được hồi tố.</li></ul>
+<h3>Automated Forensics Orchestrator for Amazon EC2 (và EKS)</h3>
+<p>Giải pháp AWS (triển khai bằng CloudFormation), tự động hóa chuỗi trên:</p>
+<pre class="flow-diagram"><code class="language-text">GuardDuty / Security Hub finding → EventBridge
+        ↓
+Triage (Step Functions + Lambda): tài nguyên nào, có cần forensic không (tag)
+        ├── Memory acquisition flow: SSM Run Command → dump lên S3 → cách ly bằng SG
+        └── Disk acquisition flow: snapshot EBS → share sang forensic account
+        ↓
+Investigation: forensic instance từ forensic AMI gắn snapshot + nạp memory dump → báo cáo
+        → instance phân tích bị terminate sau khi xong</code></pre>
+<p>Thay thế được việc tự viết toàn bộ Step Functions; đáp án ưu tiên khi đề hỏi "tự động thu memory và disk ở quy mô lớn, ít công sức phát triển".</p>
+</div>
+</details>
+<details class="topic" data-track="Bảo quản bằng chứng và chain of custody">
+<summary><span class="t-title">Bảo quản bằng chứng và chain of custody</span></summary>
+<div class="body">
+<h3>Evidence bucket</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Cơ chế AWS</th></tr></thead><tbody>
+<tr><td>Không ai sửa/xóa được, kể cả root</td><td>S3 Object Lock compliance mode + retention (cần versioning)</td></tr>
+<tr><td>Giữ vô thời hạn khi có tranh chấp pháp lý</td><td>Legal hold (độc lập với retention)</td></tr>
+<tr><td>Chứng minh không thay đổi</td><td>Hash SHA-256 khi thu, lưu hash ở object metadata/tag và bản ghi riêng; S3 additional checksums</td></tr>
+<tr><td>Ai đã truy cập</td><td>CloudTrail data events cho bucket, S3 server access logs</td></tr>
+<tr><td>Bảo mật</td><td>SSE-KMS bằng CMK riêng; key policy chỉ IR role được Decrypt; Block Public Access</td></tr>
+<tr><td>Truyền an toàn</td><td>Bucket policy deny nếu aws:SecureTransport = false; truy cập qua gateway endpoint</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Effect": "Deny",
+  "Principal": "*",
+  "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutBucketPolicy"],
+  "Resource": ["arn:aws:s3:::evidence-bucket", "arn:aws:s3:::evidence-bucket/*"],
+  "Condition": {
+    "ArnNotLike": { "aws:PrincipalArn": "arn:aws:iam::111122223333:role/ForensicLead" }
+  }
+}</code></pre>
+<p>Governance mode cho phép user có <code>s3:BypassGovernanceRetention</code> xóa; compliance mode thì không ai rút ngắn được retention — đề hỏi "kể cả root" → compliance.</p>
+<h3>Ghi nhận chain of custody</h3>
+<ul><li>Mỗi artifact: ID sự cố, nguồn (account, Region, resource ID), thời điểm thu (UTC), người/role thu, hash, vị trí lưu.</li>
+<li>Tự động hóa ghi bản ghi này (ví dụ DynamoDB/ S3 manifest) trong Step Functions để tránh sai sót.</li>
+<li>Tách quyền: role thu bằng chứng (ghi) khác role phân tích (đọc), khác role quản trị bucket.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Forensics cho container, serverless và log">
+<summary><span class="t-title">Forensics cho container, serverless và log</span></summary>
+<div class="body">
+<h3>EKS / ECS</h3>
+<ul><li>Pod bị nghi ngờ: gắn label quarantine, áp NetworkPolicy deny ingress/egress theo label, <code>kubectl cordon</code> node để không lập lịch pod mới; không xóa pod.</li>
+<li>Thu: pod spec, events, container logs, image digest (đối chiếu Inspector/ECR), snapshot EBS của worker node, memory node (SSM).</li>
+<li>Thu hồi quyền AWS của pod: sửa trust policy của role IRSA hoặc xóa Pod Identity association; revoke session.</li>
+<li>GuardDuty EKS Protection và Runtime Monitoring cung cấp ngữ cảnh process/container ID cho điều tra.</li>
+<li>Fargate: không có quyền truy cập host → dựa vào log, Runtime Monitoring, và giữ task (không stop) nếu cần exec để thu thông tin.</li></ul>
+<h3>Lambda và dịch vụ serverless</h3>
+<ul><li>Publish version hiện tại (bất biến) làm bằng chứng, tải code package, lưu cấu hình và policy.</li>
+<li>Đặt reserved concurrency = 0 để dừng thực thi mà không xóa function.</li>
+<li>Phân tích CloudTrail (UpdateFunctionCode, AddPermission, CreateEventSourceMapping) để tìm thời điểm bị sửa.</li></ul>
+<h3>Log như bằng chứng (Skill 2.2.1)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Log</th><th scope="col">Giá trị điều tra</th><th scope="col">Bảo quản</th></tr></thead><tbody>
+<tr><td>CloudTrail</td><td>Hành động control plane, identity, IP</td><td>Digest file để chứng minh toàn vẹn; copy sang evidence bucket</td></tr>
+<tr><td>VPC Flow Logs</td><td>Kết nối ra/vào, khối lượng exfiltration</td><td>Export từ CloudWatch Logs/S3</td></tr>
+<tr><td>Route 53 Resolver query logs</td><td>Domain C&amp;C</td><td>Copy kèm khoảng thời gian liên quan</td></tr>
+<tr><td>Application/OS logs</td><td>Lệnh chạy, đăng nhập</td><td>Thu qua CloudWatch agent trước sự cố; nếu không có thì lấy từ snapshot disk</td></tr></tbody></table></div>
+<p>CloudWatch Logs export sang S3 (CreateExportTask) hoặc subscription filter; nhớ log group có retention ngắn có thể đã mất dữ liệu — chuẩn bị retention dài từ trước.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>EC2 bị nhiễm malware, cần giữ bằng chứng memory</td><td>Cách ly SG, thu memory bằng SSM Run Command trước, rồi snapshot EBS</td><td>Bẫy: stop instance để snapshot "nhất quán" → mất memory.</td></tr>
+<tr><td>Chia sẻ snapshot mã hóa bằng aws/ebs sang forensic account</td><td>Copy snapshot với customer managed key, cấp quyền key policy cho forensic account, rồi share</td><td>Không thể share snapshot mã hóa bằng AWS managed key.</td></tr>
+<tr><td>Bằng chứng không được xóa trong 7 năm, kể cả bởi root</td><td>S3 Object Lock compliance mode với retention 7 năm</td><td>Governance mode có thể bypass; MFA Delete không chặn hết.</td></tr>
+<tr><td>Tự động thu memory và disk cho mọi instance có GuardDuty finding High, ít code</td><td>Automated Forensics Orchestrator for Amazon EC2</td><td>Bẫy: chỉ dùng Detective (không thu bằng chứng).</td></tr>
+<tr><td>Instance bị cách ly nhưng SSM Run Command không chạy được</td><td>Isolation SG phải cho HTTPS outbound tới VPC endpoint của SSM (hoặc chuẩn bị đường SSM trước)</td><td>Bẫy: mở SSH từ internet để vào thu memory.</td></tr>
+<tr><td>Phân tích disk mà không để malware liên lạc ra ngoài</td><td>Gắn volume từ snapshot vào forensic instance trong VPC không IGW/NAT, mount read-only</td><td>Không khởi động lại instance gốc để "xem thử".</td></tr>
+<tr><td>Pod EKS bị xâm nhập, cần dừng lan truyền mà giữ bằng chứng</td><td>NetworkPolicy cô lập theo label, cordon node, thu hồi quyền IAM của pod</td><td>Xóa pod/deployment làm mất trạng thái runtime.</td></tr>
+<tr><td>Chứng minh trước tòa log CloudTrail chưa bị chỉnh sửa</td><td>Log file integrity validation (digest files) + hash/Object Lock cho bản copy</td><td>Chỉ có SSE-KMS là chưa đủ.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-forensics" class="exam-tips"><h3 id="exam-tips-forensics">Tóm tắt</h3><div class="body">
+<ul><li>Không tắt/terminate trước khi thu memory; thứ tự: memory → mạng → disk → log.</li>
+<li>Forensic account riêng, VPC không internet, forensic AMI, evidence bucket Object Lock compliance + CMK + CloudTrail data events.</li>
+<li>Snapshot aws/ebs không share được: copy sang CMK, cấp key policy, share, re-encrypt ở forensic account.</li>
+<li>Chain of custody: hash, thời điểm, người thu, vị trí; tách quyền ghi/đọc/quản trị.</li>
+<li>Automated Forensics Orchestrator for Amazon EC2 = triage + memory + disk + cách ly + phân tích tự động.</li></ul>
+</div></aside>

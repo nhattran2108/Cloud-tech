@@ -1,0 +1,127 @@
+<details class="topic">
+<summary><span class="t-title">Flow metrics &amp; DORA</span></summary>
+<div class="body">
+<h3>Lead time vs cycle time (Azure Boards)</h3>
+<pre class="flow-diagram"><code class="language-text">Work item được tạo ──► chuyển sang In Progress ──► Completed (Done/Closed)
+|◄──────────────────── Lead time ──────────────────────────────►|
+                       |◄────────────── Cycle time ────────────►|</code></pre>
+<ul><li><strong>Lead time</strong>: từ lúc tạo work item đến khi hoàn thành — góc nhìn khách hàng.</li>
+<li><strong>Cycle time</strong>: từ lúc bắt đầu làm (state category In Progress) đến khi hoàn thành — góc nhìn team.</li>
+<li>Widget <strong>Lead Time</strong>, <strong>Cycle Time</strong> (control chart, có rolling average), <strong>Cumulative Flow Diagram</strong> (CFD: dải cột phình = nghẽn, WIP tăng), <strong>Velocity</strong>, <strong>Burndown/Burnup</strong>, <strong>Sprint burndown</strong>.</li></ul>
+<h3>Bốn chỉ số DORA</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chỉ số</th><th scope="col">Đo</th><th scope="col">Nguồn dữ liệu</th></tr></thead><tbody><tr><td>Deployment frequency</td><td>Bao lâu deploy lên prod một lần</td><td>Lịch sử deployment của environment / GitHub deployments</td></tr>
+<tr><td>Lead time for changes</td><td>Commit → chạy trên prod</td><td>Timestamp commit + deployment</td></tr>
+<tr><td>Change failure rate</td><td>% deployment gây sự cố/rollback/hotfix</td><td>Deployment + incident/bug gắn tag</td></tr>
+<tr><td>Time to restore (MTTR)</td><td>Thời gian khôi phục sau sự cố</td><td>Incident, alert Azure Monitor đóng/mở</td></tr></tbody></table></div>
+<p>Hai chỉ số đầu đo <em>tốc độ</em>, hai chỉ số sau đo <em>độ ổn định</em>. Đề hay hỏi "metric nào thể hiện time to recovery" → MTTR; "thể hiện nghẽn trong flow" → CFD/cycle time.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Metrics &amp; query theo từng lĩnh vực</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lĩnh vực</th><th scope="col">Metric tiêu biểu</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Project planning</td><td>Velocity, burndown, sprint scope change, WIP, forecast</td><td>Velocity/Burndown widget, Delivery Plans, Analytics views</td></tr>
+<tr><td>Development</td><td>PR review time, PR size, số commit/branch tồn lâu, build success rate</td><td>Pull request widget, GitHub Insights (Pulse, Contributors), Analytics</td></tr>
+<tr><td>Testing</td><td>Pass rate, flaky test, code coverage, test duration, bug escape</td><td>Test Results Trend widget, Test analytics của pipeline, Test Plans progress report</td></tr>
+<tr><td>Security</td><td>Số alert theo severity, mean time to remediate, % repo bật scanning</td><td>Security overview (GitHub/GHAzDO), Defender for Cloud DevOps security workbook</td></tr>
+<tr><td>Delivery</td><td>Deployment frequency, lead time, change failure rate, pipeline duration</td><td>Pipeline analytics, environment history, Deployment status widget</td></tr>
+<tr><td>Operations</td><td>Availability, error rate, latency P95, MTTR, MTTD</td><td>Azure Monitor workbook/dashboard, App Insights, alert</td></tr></tbody></table></div>
+<h3>Work item query (WIQL)</h3>
+<pre><code class="language-sql">SELECT [System.Id], [System.Title], [System.AssignedTo]
+FROM WorkItems
+WHERE [System.TeamProject] = @project
+  AND [System.WorkItemType] = 'Bug'
+  AND [System.State] &lt;&gt; 'Closed'
+  AND [Microsoft.VSTS.Common.Severity] = '1 - Critical'
+  AND [System.CreatedDate] &gt;= @today - 30
+ORDER BY [System.CreatedDate] DESC</code></pre>
+<ul><li>Query loại <em>flat list</em>, <em>work items and direct links</em>, <em>tree of work items</em> (cha-con).</li>
+<li>Macro: <code>@Me</code>, <code>@project</code>, <code>@CurrentIteration</code>, <code>@today</code>, <code>@StartOfMonth</code>.</li>
+<li>Query chart (pie, bar, trend) ghim lên dashboard. Stakeholder chỉ xem chart khi đã đặt trên dashboard (private project).</li></ul>
+<h3>Analytics</h3>
+<ul><li><strong>Analytics views</strong> + <strong>Power BI</strong> (connector) cho báo cáo tùy biến; <strong>OData</strong> endpoint <code>analytics.dev.azure.com/{org}/{project}/_odata/...</code> để truy vấn WorkItems, PipelineRuns, TestResults.</li>
+<li>Pipeline có tab Analytics: pass rate, failure, duration, test failures.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Dashboard</span></summary>
+<div class="body">
+<ul><li>Azure DevOps dashboard thuộc <strong>team</strong> hoặc <strong>project</strong>; quyền chỉnh sửa theo dashboard. Widget phổ biến: Query tile, Chart for work items, Build history, Deployment status, Test results trend, Lead/Cycle time, CFD, Velocity, Markdown, Embedded webpage.</li>
+<li>GitHub: Projects Insights (current chart, historical chart theo field), repository Insights (Pulse, Contributors, Traffic, Code frequency, Dependency graph), Actions usage &amp; performance metrics ở cấp org.</li>
+<li>Vận hành: Azure Monitor workbook, Azure dashboard, Managed Grafana — kết hợp dữ liệu pipeline (qua log) và telemetry.</li>
+<li>Thiết kế dashboard: mỗi dashboard một đối tượng (team, lãnh đạo, ops); ưu tiên xu hướng hơn số tuyệt đối; tránh metric "vanity" (số dòng code).</li></ul>
+<div class="flow"><div class="node">Nguồn: Boards, Pipelines, Test, GHAS, Azure Monitor</div><div class="arrow">↓</div><div class="node">Analytics / OData / Log Analytics</div><div class="arrow">↓</div><div class="node">Widget, Power BI, Workbook, Grafana</div></div>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Wiki, Markdown &amp; Mermaid</span></summary>
+<div class="body">
+<h3>Azure DevOps wiki</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Lưu ở</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Project wiki (provisioned)</td><td>Git repo ẩn của project</td><td>Tài liệu chung, onboarding, người không code cũng sửa được</td></tr>
+<tr><td>Code wiki (published as wiki)</td><td>Một thư mục trong repo có sẵn, theo branch</td><td>Tài liệu đi kèm code, review qua PR, nhiều version theo branch</td></tr></tbody></table></div>
+<pre><code class="language-text">[[_TOC_]]
+
+## Kiến trúc
+::: mermaid
+graph LR
+  User --&gt; FrontDoor --&gt; AppService --&gt; SQL
+:::
+
+## Quy trình release
+::: mermaid
+sequenceDiagram
+  Dev-&gt;&gt;Repo: PR
+  Repo-&gt;&gt;Pipeline: CI
+  Pipeline-&gt;&gt;Prod: Deploy sau approval
+:::</code></pre>
+<ul><li>Azure DevOps wiki: Mermaid dùng cú pháp <code>::: mermaid ... :::</code>; <code>[[_TOC_]]</code> mục lục trang, <code>[[_TOSP_]]</code> danh sách trang con; link work item bằng <code>#123</code>; có <code>.order</code> file để sắp trang.</li>
+<li>GitHub (README, issue, wiki, PR): Mermaid dùng code block <code>```mermaid</code>. GitHub Wiki là một repo Git riêng (<code>repo.wiki.git</code>).</li>
+<li>Mermaid hỗ trợ flowchart, sequence, Gantt, class, state, ER... (Mermaid là mã nguồn mở giấy phép MIT).</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Release notes, API docs &amp; tài liệu từ Git history</span></summary>
+<div class="body">
+<h3>Release notes</h3>
+<ul><li><strong>GitHub Releases</strong> gắn với tag; nút "Generate release notes" tự liệt kê PR đã merge và contributor; phân nhóm theo label bằng <code>.github/release.yml</code>.</li>
+<li>Azure Pipelines: script/task gọi REST API lấy work item + commit của run, ghi file Markdown, đăng lên wiki hoặc đính kèm artifact.</li></ul>
+<pre><code class="language-yaml"># .github/release.yml
+changelog:
+  exclude:
+    labels: [ignore-for-release]
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: Tính năng mới
+      labels: [feature, enhancement]
+    - title: Sửa lỗi
+      labels: [bug]
+    - title: Khác
+      labels: ["*"]</code></pre>
+<h3>Sinh tài liệu từ Git history</h3>
+<pre><code class="language-bash"># Danh sách thay đổi giữa hai tag
+git log v1.3.0..v1.4.0 --pretty=format:"- %s (%h) by %an" --no-merges
+# Chỉ commit fix/feat theo Conventional Commits
+git log v1.3.0..HEAD --grep="^feat\|^fix" --pretty=format:"%s"</code></pre>
+<ul><li>Conventional Commits + công cụ như semantic-release (MIT) hoặc release-please (Apache-2.0) tự tính version SemVer, sinh CHANGELOG.md, tạo tag/release.</li>
+<li>API documentation: OpenAPI/Swagger sinh từ code (Swashbuckle cho ASP.NET Core), DocFX (MIT) cho .NET, publish lên wiki/static site/API Management developer portal trong pipeline.</li>
+<li>Docs-as-code: tài liệu nằm cạnh code, review bằng PR, build trong pipeline.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Muốn đo thời gian từ khi dev bắt đầu làm đến khi xong</td><td>Cycle Time widget</td><td>Lead time tính từ lúc tạo item, gồm cả thời gian chờ trong backlog</td></tr>
+<tr><td>Phát hiện cột "Testing" bị tồn đọng</td><td>Cumulative Flow Diagram</td><td>Velocity chỉ đo lượng hoàn thành mỗi sprint, không cho thấy điểm nghẽn</td></tr>
+<tr><td>Đo mức độ ổn định của việc phát hành</td><td>Change failure rate + MTTR</td><td>Deployment frequency đo tốc độ, không đo ổn định</td></tr>
+<tr><td>Tài liệu kiến trúc phải review cùng code và có version theo branch</td><td>Publish code as wiki từ thư mục <code>/docs</code></td><td>Project wiki tách khỏi repo code, không theo branch</td></tr>
+<tr><td>Vẽ sơ đồ sequence trong wiki Azure DevOps</td><td>Khối <code>::: mermaid</code></td><td>Ảnh tĩnh khó cập nhật; cú pháp <code>```mermaid</code> là của GitHub</td></tr>
+<tr><td>Release notes GitHub tự nhóm PR theo loại</td><td><code>.github/release.yml</code> với categories theo label</td><td>Viết tay tốn công, dễ sót PR</td></tr>
+<tr><td>Báo cáo Power BI về bug theo thời gian trên nhiều project</td><td>Analytics views / OData feed + Power BI</td><td>Query chart chỉ trong một project, ít tùy biến</td></tr>
+<tr><td>CHANGELOG và version tự sinh từ commit</td><td>Conventional Commits + semantic-release/release-please</td><td>Đếm version thủ công không nhất quán</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Lead time = tạo → xong; cycle time = bắt đầu làm → xong; CFD tìm nghẽn; velocity/burndown cho kế hoạch.</li>
+<li>DORA: deployment frequency, lead time for changes, change failure rate, time to restore.</li>
+<li>WIQL + query chart, Analytics views/OData + Power BI, pipeline analytics, security overview.</li>
+<li>Wiki: project wiki vs code wiki; Mermaid <code>::: mermaid</code> (Azure DevOps) và <code>```mermaid</code> (GitHub).</li>
+<li>Release notes: GitHub generate + release.yml; Conventional Commits để sinh changelog từ Git history.</li></ul></aside>

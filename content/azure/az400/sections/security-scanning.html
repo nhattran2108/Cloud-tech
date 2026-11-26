@@ -1,0 +1,178 @@
+<details class="topic">
+<summary><span class="t-title">Chiến lược scanning: dependency, code, secret, license</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Tìm gì</th><th scope="col">GitHub</th><th scope="col">Azure DevOps</th></tr></thead><tbody><tr><td>Secret scanning</td><td>Credential, key trong code và lịch sử</td><td>Secret Protection: secret scanning + push protection</td><td>GHAzDO Secret Protection: push protection + repo scanning</td></tr>
+<tr><td>SAST (code)</td><td>SQL injection, XSS, path traversal... trong mã nguồn</td><td>Code scanning với CodeQL (default/advanced setup), SARIF bên thứ ba</td><td>GHAzDO code scanning (CodeQL tasks / default setup)</td></tr>
+<tr><td>SCA (dependency)</td><td>CVE trong package trực tiếp và bắc cầu</td><td>Dependency graph, Dependabot alerts/security updates, dependency review</td><td>GHAzDO dependency scanning task</td></tr>
+<tr><td>License</td><td>Giấy phép không được phép (ví dụ copyleft trong sản phẩm đóng)</td><td>Dependency review action <code>allow-licenses</code>/<code>deny-licenses</code>, license trong dependency graph</td><td>Công cụ SCA bên thứ ba, SBOM</td></tr>
+<tr><td>IaC</td><td>Cấu hình sai trong Bicep/ARM/Terraform/K8s</td><td>MSDO action, Checkov/Trivy → SARIF</td><td>MSDO extension (Template Analyzer, Checkov, Terrascan, Trivy)</td></tr>
+<tr><td>Container</td><td>CVE trong OS package của image</td><td>Trivy/Defender, Dependabot cho base image</td><td>Defender for Containers quét ACR, Trivy trong pipeline</td></tr></tbody></table></div>
+<div class="flow flow-h"><div class="node">IDE / pre-commit</div><div class="arrow">→</div><div class="node">Push (push protection)</div><div class="arrow">→</div><div class="node">PR (CodeQL, dependency review, status check)</div><div class="arrow">→</div><div class="node">CI (SCA, IaC, image scan)</div><div class="arrow">→</div><div class="node">Registry (Defender)</div><div class="arrow">→</div><div class="node">Runtime (Defender for Cloud)</div></div>
+<ul><li>Chặn ở PR cho lỗ hổng <strong>mới</strong>; xử lý nợ tồn đọng bằng security campaign/backlog có SLA theo severity.</li>
+<li>Tập trung kết quả: SARIF → code scanning / Advanced Security tab / Defender for Cloud.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">GitHub Advanced Security cho GitHub</span></summary>
+<div class="body">
+<ul><li>GHAS hiện gồm hai sản phẩm mua riêng: <strong>GitHub Secret Protection</strong> (secret scanning, push protection, custom pattern, AI-detected secrets, delegated bypass/alert dismissal, security overview) và <strong>GitHub Code Security</strong> (code scanning, CodeQL CLI, Copilot Autofix, dependency review, security campaigns, custom auto-triage rules cho Dependabot).</li>
+<li>Mua cần gói GitHub Team hoặc Enterprise; repo <strong>public</strong> được dùng code scanning, secret scanning, push protection không cần mua.</li>
+<li>Dependency graph và <strong>Dependabot alerts</strong> có ở mọi gói.</li>
+<li>Bật ở cấp repo, org (security configuration áp hàng loạt), enterprise; vai trò <strong>security manager</strong> xem toàn bộ alert.</li></ul>
+<pre><code class="language-yaml"># Code scanning advanced setup
+name: codeql
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '30 3 * * 1'
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write      # upload kết quả vào code scanning
+      contents: read
+    strategy:
+      matrix:
+        language: [javascript-typescript, csharp]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: github/codeql-action/init@v3      # dùng major version mới nhất đang hỗ trợ
+      with:
+        languages: ${{ matrix.language }}
+        queries: security-extended
+    - uses: github/codeql-action/autobuild@v3
+    - uses: github/codeql-action/analyze@v3
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/dependency-review-action@v4
+      with:
+        fail-on-severity: high
+        deny-licenses: GPL-3.0-only, AGPL-3.0-only</code></pre>
+<ul><li><strong>Default setup</strong>: bật bằng một click, GitHub tự chọn ngôn ngữ và lịch; <strong>advanced setup</strong>: file workflow để tùy biến build, query suite, matrix.</li>
+<li>Push protection chặn push chứa secret đã biết dạng; bypass phải nêu lý do và được ghi lại (có thể yêu cầu duyệt bypass).</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">GitHub Advanced Security for Azure DevOps</span></summary>
+<div class="body">
+<ul><li>Dành cho <strong>Azure Repos Git</strong> trên Azure DevOps Services. Có dạng gộp (GitHub Advanced Security for Azure DevOps) hoặc hai sản phẩm riêng: <strong>GitHub Secret Protection for Azure DevOps</strong> và <strong>GitHub Code Security for Azure DevOps</strong>.</li>
+<li>Bật ở cấp <strong>repository, project hoặc organization</strong>; tính phí theo <strong>active committer</strong>; tùy chọn tự bật cho repo/project mới.</li>
+<li>Secret Protection: push protection + quét repo (cả lịch sử) tự chạy khi bật. Code Security: dependency scanning, CodeQL code scanning, kết quả công cụ bên thứ ba, security overview.</li>
+<li>Dependency scanning và code scanning là <strong>pipeline-based</strong>: chạy bằng task trong pipeline; có tùy chọn tự chèn dependency scanning vào pipeline của default branch, và CodeQL <strong>default setup</strong> chạy theo lịch hằng tuần (ngôn ngữ như C#, C/C++, Java, JS/TS, Python, Ruby, Rust; Go/Swift cần advanced setup).</li>
+<li>PR annotation cần build validation policy chạy các task Advanced Security; status check <code>AdvancedSecurity/AllHighAndCritical</code> hoặc <code>AdvancedSecurity/NewHighAndCritical</code> đặt làm branch policy để chặn merge.</li>
+<li>Quyền: Contributor xem alert, Project Administrator dismiss alert, quyền "Advanced Security: manage settings" để bật/tắt.</li></ul>
+<pre><code class="language-yaml"># Advanced setup trong Azure Pipelines
+steps:
+- task: AdvancedSecurity-Codeql-Init@1
+  inputs:
+    languages: csharp
+    enableAutomaticCodeQLInstall: true      # self-hosted agent chưa có CodeQL bundle
+- task: AdvancedSecurity-Codeql-Autobuild@1
+- task: AdvancedSecurity-Dependency-Scanning@1
+- task: AdvancedSecurity-Codeql-Analyze@1
+# Kết quả SARIF của công cụ khác:
+- task: AdvancedSecurity-Publish@1
+  inputs:
+    SarifsInputDirectory: $(Build.ArtifactStagingDirectory)/sarif</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Microsoft Defender for Cloud DevOps security</span></summary>
+<div class="body">
+<ul><li>Kết nối <strong>Azure DevOps, GitHub, GitLab</strong> bằng connector trong Defender for Cloud → inventory repo, khuyến nghị posture DevOps (ví dụ branch protection, quyền quá rộng), tổng hợp finding code/secret/dependency/IaC theo severity.</li>
+<li>Tính năng nâng cao như <strong>pull request annotation</strong> và <strong>code-to-cloud mapping</strong> cần <strong>Defender CSPM</strong>.</li>
+<li><strong>Microsoft Security DevOps (MSDO)</strong>: extension Azure DevOps (<code>MicrosoftSecurityDevOps@1</code>) và GitHub action chạy Bandit, BinSkim, Checkov, ESLint, Template Analyzer, Terrascan, Trivy, AntiMalware; publish SARIF vào artifact <code>CodeAnalysisLogs</code> để Defender thu nhận. CredScan trong MSDO đã ngừng — thay bằng secret scanning của GHAzDO.</li></ul>
+<pre><code class="language-yaml">- task: MicrosoftSecurityDevOps@1
+  inputs:
+    categories: 'IaC,containers'
+    break: true                    # fail khi có kết quả severity cao</code></pre>
+<h3>Tích hợp GHAS với Defender for Cloud</h3>
+<ul><li>Yêu cầu: GitHub connector trong Defender for Cloud, license GHAS, <strong>Defender CSPM</strong> bật trên subscription; chỉ commercial cloud.</li>
+<li>Tự map repo nguồn ↔ workload đang chạy (code-to-runtime); alert GHAS được ưu tiên theo <strong>runtime risk factor</strong> (Internet exposure, sensitive data, critical resource, lateral movement).</li>
+<li>Từ Defender tạo GitHub issue gán cho CODEOWNERS; theo dõi trạng thái hai chiều; dùng filter trong security campaign; Copilot hỗ trợ sửa.</li></ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Container scanning, CodeQL trong container &amp; Dependabot</span></summary>
+<div class="body">
+<pre><code class="language-yaml"># CodeQL chạy trong container (toolchain nằm trong image)
+jobs:
+  codeql-in-container:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:8.0
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+    - uses: actions/checkout@v4
+    - uses: github/codeql-action/init@v3
+      with:
+        languages: csharp
+        build-mode: manual
+    - run: dotnet build src/Web.sln
+    - uses: github/codeql-action/analyze@v3
+  image-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+    steps:
+    - uses: actions/checkout@v4
+    - run: docker build -t web:${{ github.sha }} .
+    - uses: aquasecurity/trivy-action@0.28.0     # Apache-2.0; nên ghim theo SHA
+      with:
+        image-ref: web:${{ github.sha }}
+        format: sarif
+        output: trivy.sarif
+        severity: CRITICAL,HIGH
+    - uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: trivy.sarif</code></pre>
+<ul><li>Image trong ACR: <strong>Defender for Containers</strong> quét lỗ hổng khi push và định kỳ (Microsoft Defender Vulnerability Management); kết quả trong Defender for Cloud.</li>
+<li>Quét image <em>trước</em> khi push lên registry prod; gate deploy bằng check Evaluate artifact hoặc policy.</li></ul>
+<h3>Dependabot</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Làm gì</th></tr></thead><tbody><tr><td>Dependabot alerts</td><td>Cảnh báo dependency có lỗ hổng (GitHub Advisory Database + dependency graph)</td></tr>
+<tr><td>Dependabot security updates</td><td>Tự mở PR nâng lên version vá lỗi</td></tr>
+<tr><td>Dependabot version updates</td><td>PR định kỳ giữ dependency mới theo <code>dependabot.yml</code></td></tr></tbody></table></div>
+<pre><code class="language-yaml"># .github/dependabot.yml
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      azure-sdk:
+        patterns: ["Azure.*"]
+  - package-ecosystem: docker          # cập nhật base image trong Dockerfile
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Chặn dev push access key lên Azure Repos</td><td>Bật Secret Protection (GHAzDO) — push protection</td><td>Repo scanning chỉ phát hiện sau khi đã push</td></tr>
+<tr><td>Chặn merge PR nếu đưa vào lỗ hổng High/Critical mới (Azure Repos)</td><td>Status check <code>AdvancedSecurity/NewHighAndCritical</code> + build validation có task Advanced Security</td><td>AllHighAndCritical chặn cả nợ cũ</td></tr>
+<tr><td>Thông báo khi package npm trong repo GitHub có CVE, tự mở PR vá</td><td>Dependabot alerts + security updates</td><td>Version updates không ưu tiên lỗ hổng</td></tr>
+<tr><td>PR thêm dependency giấy phép AGPL phải bị chặn</td><td>Dependency review action với <code>deny-licenses</code>, đặt required check</td><td>Dependabot alerts không xét giấy phép</td></tr>
+<tr><td>Đội bảo mật cần một nơi xem posture của Azure DevOps, GitHub và GitLab</td><td>Defender for Cloud DevOps security với các connector</td><td>Security overview của từng nền tảng là riêng lẻ</td></tr>
+<tr><td>Ưu tiên alert GHAS theo việc code có đang chạy và lộ Internet không</td><td>Tích hợp GHAS với Defender for Cloud (cần Defender CSPM)</td><td>Severity CVSS không biết bối cảnh runtime</td></tr>
+<tr><td>Build C# cần SDK cụ thể, muốn CodeQL phân tích trong container đó</td><td>Job <code>container:</code> + codeql-action init/build/analyze</td><td>Autobuild trên runner thiếu SDK sẽ fail</td></tr>
+<tr><td>Quét Bicep/Terraform tìm cấu hình sai trong Azure Pipelines</td><td>MSDO task (Template Analyzer, Checkov, Terrascan)</td><td>CodeQL không phân tích cấu hình IaC</td></tr>
+<tr><td>Image trong ACR cần quét lỗ hổng liên tục kể cả sau khi push</td><td>Defender for Containers</td><td>Quét một lần trong CI không phát hiện CVE công bố sau đó</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul><li>Scan đủ loại: secret, SAST (CodeQL), SCA (Dependabot/dependency scanning), license (dependency review), IaC, container.</li>
+<li>GHAS = Secret Protection + Code Security; public repo miễn phí phần chính; Dependabot alerts có ở mọi gói.</li>
+<li>GHAzDO: Azure Repos, bật org/project/repo, tính theo active committer, task AdvancedSecurity-*, status check New/AllHighAndCritical.</li>
+<li>Defender for Cloud DevOps security: connector ADO/GitHub/GitLab, MSDO, PR annotation + code-to-cloud cần Defender CSPM; GHAS integration ưu tiên theo runtime risk.</li>
+<li>Container: Trivy/Defender for Containers, CodeQL trong job container, Dependabot cho docker/actions.</li></ul></aside>

@@ -1,0 +1,92 @@
+<details class="topic" data-track="Operational excellence &amp; Google Cloud Observability">
+<summary><span class="t-title">Operational excellence &amp; Google Cloud Observability</span></summary>
+<div class="body">
+<h3>Pillar operational excellence (WAF)</h3>
+<ul><li>Đảm bảo sẵn sàng vận hành: định nghĩa SLO, runbook, on-call, kiểm thử trước go-live.</li>
+<li>Quản lý sự cố và vấn đề: phát hiện nhanh, mitigate, postmortem, theo dõi action item.</li>
+<li>Quản lý và tối ưu tài nguyên đám mây; tự động hóa thay đổi (IaC, CI/CD); cải tiến liên tục.</li></ul>
+<h3>Bộ công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Cloud Monitoring</td><td>Metric hệ thống và custom, dashboard, uptime check, alerting policy, SLO monitoring; metrics scope để xem nhiều project</td></tr>
+<tr><td>Managed Service for Prometheus</td><td>Thu thập và truy vấn metric Prometheus (PromQL) không cần vận hành Prometheus storage; dùng cho GKE và hybrid</td></tr>
+<tr><td>Cloud Logging</td><td>Thu log, log bucket, Log Analytics (SQL), log-based metric, sink</td></tr>
+<tr><td>Cloud Trace</td><td>Distributed tracing, latency giữa service (OpenTelemetry)</td></tr>
+<tr><td>Cloud Profiler</td><td>Profiling CPU/heap liên tục ở production với overhead thấp → tìm hàm tốn tài nguyên</td></tr>
+<tr><td>Error Reporting</td><td>Gom và đếm exception từ log</td></tr>
+<tr><td>Ops Agent</td><td>Agent trên Compute Engine VM thu log và metric (kể cả metric ứng dụng phổ biến)</td></tr>
+<tr><td>Personalized Service Health</td><td>Thông báo sự cố phía Google ảnh hưởng tới project của bạn</td></tr></tbody></table></div>
+<p><strong>So với AWS</strong>: Cloud Monitoring + Logging ≈ CloudWatch; Cloud Trace ≈ X-Ray; Managed Service for Prometheus ≈ Amazon Managed Service for Prometheus; Profiler ≈ CodeGuru Profiler.</p>
+</div>
+</details>
+<details class="topic" data-track="Alerting strategy, SLO &amp; error budget">
+<summary><span class="t-title">Alerting strategy, SLO &amp; error budget</span></summary>
+<div class="body">
+<h3>Khái niệm SRE</h3>
+<ul><li><strong>SLI</strong>: chỉ số đo trải nghiệm người dùng (tỷ lệ request thành công, tỷ lệ request dưới 300 ms).</li>
+<li><strong>SLO</strong>: mục tiêu cho SLI trong khoảng thời gian (ví dụ 99,9% request thành công trong 28 ngày).</li>
+<li><strong>SLA</strong>: cam kết hợp đồng với khách hàng (có phạt), luôn lỏng hơn SLO nội bộ.</li>
+<li><strong>Error budget</strong> = 1 − SLO (99,9% → 0,1% ≈ 43 phút mỗi 30 ngày). Còn budget → release nhanh; hết budget → dừng tính năng mới, ưu tiên độ tin cậy.</li></ul>
+<h3>Chiến lược alert</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nên</th><th scope="col">Không nên</th></tr></thead><tbody><tr><td>Alert theo triệu chứng người dùng thấy (SLO burn rate, tỷ lệ lỗi, latency)</td><td>Alert mọi nguyên nhân (CPU 80% trên một VM) gây alert fatigue</td></tr>
+<tr><td>Burn-rate alert nhiều cửa sổ: cháy nhanh → page ngay; cháy chậm → ticket</td><td>Một ngưỡng tĩnh duy nhất</td></tr>
+<tr><td>Notification channel phù hợp mức độ: PagerDuty/SMS cho page, Slack/ticket cho cảnh báo</td><td>Gửi mọi thứ qua email (đề EHR, Altostrat)</td></tr>
+<tr><td>Mỗi alert có runbook/documentation đính kèm và owner</td><td>Alert không ai chịu trách nhiệm</td></tr>
+<tr><td>Uptime check từ nhiều vị trí cho endpoint public</td><td>Chỉ dựa vào metric nội bộ</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">SLO: availability 99,9% / 28 ngày (SLI = request không lỗi 5xx / tổng request đo tại LB)
+Alert 1: burn rate ≥ 14 trong 1 giờ  → page on-call (budget sẽ cạn trong khoảng 2 ngày)
+Alert 2: burn rate ≥ 2 trong 24 giờ → ticket cho team
+Dashboard: SLI, budget còn lại, thay đổi gần đây (release)</code></pre>
+<h3>Monitoring &amp; logging tập trung</h3>
+<ul><li>Metrics scope ở project giám sát trung tâm gom metric nhiều project; aggregated log sink cho log.</li>
+<li>Log-based metric để alert từ log (ví dụ số lần đăng nhập thất bại).</li>
+<li>Structured log (JSON) có trace ID để liên kết log với trace.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Release management &amp; hỗ trợ giải pháp đã triển khai">
+<summary><span class="t-title">Release management &amp; hỗ trợ giải pháp đã triển khai</span></summary>
+<div class="body">
+<h3>Release an toàn</h3>
+<ul><li>Progressive rollout (canary → mở rộng) gắn với metric SLO: tự dừng/rollback khi tỷ lệ lỗi tăng.</li>
+<li>Release nhỏ, thường xuyên; mọi thay đổi (code, cấu hình, hạ tầng) đi qua pipeline và có audit.</li>
+<li>Chi tiết chiến lược rolling/canary/blue-green: xem nhóm SDLC, CI/CD &amp; kiểm thử.</li></ul>
+<h3>Hỗ trợ sau triển khai</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khía cạnh</th><th scope="col">Thực hành</th></tr></thead><tbody><tr><td>On-call</td><td>Lịch trực, escalation, runbook; giới hạn tải on-call để tránh burnout</td></tr>
+<tr><td>Hỗ trợ từ Google</td><td>Chọn gói Cloud Customer Care phù hợp mức độ quan trọng (thời gian phản hồi P1, kênh hỗ trợ); mở case kèm project, resource, thời điểm, request ID</td></tr>
+<tr><td>Giảm toil</td><td>Tự động hóa thao tác lặp lại; mục tiêu SRE là giới hạn phần thời gian dành cho toil</td></tr>
+<tr><td>Capacity planning</td><td>Theo dõi xu hướng, quota, reservation cho sự kiện lớn</td></tr>
+<tr><td>Quality control</td><td>Theo dõi DORA metrics, tỷ lệ rollback, số sự cố theo release, kết quả postmortem; review kiến trúc định kỳ theo WAF</td></tr></tbody></table></div>
+<h3>Quy trình xử lý sự cố</h3>
+<div class="flow flow-h"><span class="node">Phát hiện (alert SLO)</span><span class="arrow">→</span><span class="node">Phân vai (incident commander, comms, ops)</span><span class="arrow">→</span><span class="node">Mitigate (rollback, drain, scale)</span><span class="arrow">→</span><span class="node">Khôi phục &amp; xác nhận</span><span class="arrow">→</span><span class="node">Postmortem blameless</span></div>
+</div>
+</details>
+<details class="topic" data-track="Độ tin cậy ở production: chaos, load &amp; penetration testing">
+<summary><span class="t-title">Độ tin cậy ở production: chaos, load &amp; penetration testing</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kỹ thuật</th><th scope="col">Mục tiêu</th><th scope="col">Cách làm trên Google Cloud</th></tr></thead><tbody><tr><td>Chaos engineering</td><td>Xác nhận hệ thống chịu lỗi như thiết kế (mất zone, mất instance, dependency chậm)</td><td>Giả thuyết steady state → tiêm lỗi có kiểm soát (xóa Pod, dừng VM trong MIG, chặn traffic bằng firewall rule, chèn độ trễ qua service mesh) → quan sát SLO; bắt đầu ở staging, phạm vi nhỏ, có điều kiện dừng; công cụ open-source chạy trên GKE</td></tr>
+<tr><td>Load testing</td><td>Tìm giới hạn, xác nhận autoscaling, quota, chi phí ở tải đỉnh</td><td>Công cụ phân tán (Locust, JMeter, k6) chạy trên GKE/Compute Engine; tải thực tế (mẫu traffic thật), ramp dần; so với SLO</td></tr>
+<tr><td>Penetration testing</td><td>Phát hiện lỗ hổng có thể khai thác</td><td>Được tự kiểm thử tài nguyên của mình mà không cần báo Google, nhưng phải tuân Acceptable Use Policy và điều khoản dịch vụ; chỉ nhắm vào project của mình</td></tr>
+<tr><td>DR test / game day</td><td>Xác nhận RTO/RPO thực tế</td><td>Failover sang region DR theo runbook, khôi phục từ Backup and DR, đo thời gian</td></tr></tbody></table></div>
+<ul><li>Google Cloud không có dịch vụ fault injection managed tương đương AWS Fault Injection Service; chaos thường làm bằng công cụ open-source hoặc tự động hóa gcloud/Kubernetes.</li>
+<li>Kiểm thử ở production chỉ khi có observability tốt, blast radius nhỏ và cơ chế dừng nhanh.</li>
+<li>Profiling và benchmarking: Cloud Profiler tìm điểm nóng CPU/heap; benchmark trước/sau khi đổi machine series để tối ưu giá/hiệu năng.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Đội đang dùng Prometheus trên GKE, storage tự quản hay lỗi, muốn giữ PromQL</td><td>Managed Service for Prometheus</td><td>Giữ PromQL, bỏ vận hành storage. Bẫy: viết lại dashboard sang metric khác.</td></tr>
+<tr><td>Quá nhiều alert CPU, on-call mệt mỏi, vẫn bỏ lỡ sự cố thật</td><td>Alert theo SLO burn rate, gửi page cho alert nghiêm trọng</td><td>Alert theo triệu chứng. Bẫy: tăng ngưỡng CPU.</td></tr>
+<tr><td>Ứng dụng tốn CPU bất thường ở production, không rõ hàm nào</td><td>Cloud Profiler</td><td>Profiling liên tục overhead thấp. Bẫy: Cloud Trace (đo latency giữa service, không phải hàm tốn CPU).</td></tr>
+<tr><td>Request chậm, đi qua 8 microservice</td><td>Cloud Trace (OpenTelemetry)</td><td>Thấy span chậm. Bẫy: đọc log từng service thủ công.</td></tr>
+<tr><td>Team muốn ra tính năng nhanh nhưng sự cố tăng</td><td>SLO + error budget policy</td><td>Cân bằng tốc độ và độ tin cậy bằng dữ liệu. Bẫy: cấm deploy vào giờ hành chính.</td></tr>
+<tr><td>Cần chứng minh hệ thống chịu được mất một zone trước mùa cao điểm</td><td>Chaos/game day có kiểm soát (dừng instance một zone, quan sát SLO) + load test</td><td>Kiểm chứng thực tế. Bẫy: chỉ review sơ đồ kiến trúc.</td></tr>
+<tr><td>Muốn pentest ứng dụng của mình trên Google Cloud</td><td>Tự thực hiện, tuân Acceptable Use Policy, chỉ nhắm tài nguyên của mình</td><td>Không cần xin phép trước. Bẫy: chờ Google phê duyệt.</td></tr>
+<tr><td>VM cần gửi log và metric ứng dụng (nginx, MySQL) lên Cloud Monitoring/Logging</td><td>Ops Agent</td><td>Một agent cho cả log và metric. Bẫy: script tự đẩy metric bằng API.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-observability-sre" class="exam-tips"><h3 id="exam-tips-observability-sre">Tóm tắt</h3><div class="body">
+<ul><li>Observability: Monitoring (metric, uptime, alert, SLO), Managed Service for Prometheus, Logging (Log Analytics, sink), Trace (latency), Profiler (CPU/heap), Error Reporting, Ops Agent.</li>
+<li>SLI → SLO → SLA; error budget = 1 − SLO; alert theo burn rate nhiều cửa sổ, không alert theo nguyên nhân lẻ.</li>
+<li>Notification theo mức độ: page vs ticket; tránh alert qua email không ai đọc.</li>
+<li>Release: progressive rollout gắn SLO, rollback nhanh; postmortem blameless; giảm toil.</li>
+<li>Reliability: chaos (open-source, không có FIS-tương-đương managed), load test, pentest không cần báo Google (tuân AUP), game day DR.</li></ul>
+</div></aside>

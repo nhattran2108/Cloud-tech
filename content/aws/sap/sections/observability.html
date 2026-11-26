@@ -1,0 +1,138 @@
+<details class="topic" data-track="Metric, log, trace chuẩn hóa &amp; SLO">
+<summary><span class="t-title">Metric, log, trace chuẩn hóa &amp; SLO</span></summary>
+<div class="body">
+<h3>Ba trụ cột và dịch vụ tương ứng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tín hiệu</th><th scope="col">Dịch vụ / tính năng</th><th scope="col">Điểm thiết kế</th></tr></thead><tbody><tr><td>Metric</td><td>CloudWatch metrics; CloudWatch agent (memory, disk); Embedded Metric Format; Amazon Managed Service for Prometheus</td><td>Alarm theo percentile (p99) thay vì trung bình; metric math, anomaly detection.</td></tr>
+<tr><td>Log</td><td>CloudWatch Logs, Logs Insights, metric filter, subscription filter</td><td>Log JSON có cấu trúc, kèm correlation ID/trace ID; retention theo log group.</td></tr>
+<tr><td>Trace</td><td>AWS X-Ray, AWS Distro for OpenTelemetry (ADOT)</td><td>Thấy đường đi request qua API Gateway, Lambda, SQS, Step Functions, container; sampling để kiểm soát chi phí.</td></tr>
+<tr><td>Service-level view</td><td>CloudWatch Application Signals</td><td>Tự instrument (EKS, ECS, EC2, Lambda), dashboard theo dịch vụ, SLO.</td></tr></tbody></table></div>
+<h3>Instrument chuẩn hóa với OpenTelemetry</h3>
+<ul><li><strong>ADOT</strong> là bản phân phối OpenTelemetry do AWS hỗ trợ: một chuẩn SDK/collector, gửi metric và trace tới CloudWatch, X-Ray, Managed Prometheus hoặc backend của đối tác mà không đổi code.</li>
+<li>Collector chạy dạng sidecar, DaemonSet hoặc add-on EKS; Lambda dùng layer.</li>
+<li>Đề hay hỏi "không bị khóa vào vendor", "chuẩn mở", "đổi backend quan sát sau này" → OpenTelemetry/ADOT.</li></ul>
+<h3>SLI, SLO, SLA</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Khái niệm</th><th scope="col">Ý nghĩa</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>SLI</td><td>Chỉ số đo được phản ánh trải nghiệm</td><td>Tỷ lệ request thành công; p99 latency của API checkout</td></tr>
+<tr><td>SLO</td><td>Mục tiêu nội bộ cho SLI trong một khoảng thời gian</td><td>99,9% request dưới 300 ms trong 28 ngày</td></tr>
+<tr><td>Error budget</td><td>Phần được phép vi phạm (100% − SLO)</td><td>Hết budget → dừng release tính năng, ưu tiên độ ổn định</td></tr>
+<tr><td>SLA</td><td>Cam kết hợp đồng với khách hàng, thường lỏng hơn SLO</td><td>99,5% uptime, có bồi hoàn</td></tr></tbody></table></div>
+<p>Application Signals tạo SLO từ metric độ trễ/lỗi hoặc metric CloudWatch bất kỳ và tạo alarm khi SLO bị vi phạm hoặc error budget cạn nhanh; dùng làm điều kiện dừng cho deployment và chaos experiment.</p>
+</div>
+</details>
+<details class="topic" data-track="Giám sát container &amp; trải nghiệm người dùng">
+<summary><span class="t-title">Giám sát container &amp; trải nghiệm người dùng</span></summary>
+<div class="body">
+<h3>Container</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>Metric cluster, service/node, task/pod, container; log hiệu năng</td><td>CloudWatch Container Insights cho ECS và EKS (bản enhanced observability chi tiết tới container)</td></tr>
+<tr><td>Đã dùng Prometheus/Grafana, muốn managed</td><td>Amazon Managed Service for Prometheus + Amazon Managed Grafana</td></tr>
+<tr><td>Thu log container</td><td>Fluent Bit (ECS FireLens, DaemonSet trên EKS) → CloudWatch Logs, S3, OpenSearch</td></tr>
+<tr><td>Trace giữa microservice</td><td>ADOT collector / Application Signals; ECS Service Connect và VPC Lattice cung cấp metric lưu lượng giữa service</td></tr></tbody></table></div>
+<p>Alarm điển hình: CPU/memory utilization so với reservation, số task/pod đang chạy thấp hơn desired, pod restart liên tục, pod pending (thiếu capacity), lỗi 5XX tại target group.</p>
+<h3>Trải nghiệm người dùng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Cách đo</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>CloudWatch Synthetics</td><td>Canary chạy script theo lịch (heartbeat, API, luồng nhiều bước, broken link, so sánh ảnh chụp); có thể chạy trong VPC cho endpoint nội bộ</td><td>Phát hiện lỗi trước người dùng, kể cả lúc không có traffic thật.</td></tr>
+<tr><td>CloudWatch RUM</td><td>Đoạn script trong web app gửi dữ liệu người dùng thật: thời gian tải trang, lỗi JavaScript, phiên</td><td>Biết người dùng thật gặp gì theo trình duyệt, vị trí; điều chỉnh tỷ lệ lấy mẫu để kiểm soát chi phí.</td></tr>
+<tr><td>CloudWatch Internet Monitor</td><td>Chất lượng Internet giữa người dùng và ứng dụng</td><td>Phân biệt lỗi do ISP/vùng mạng với lỗi ứng dụng.</td></tr>
+<tr><td>Network Synthetic Monitor</td><td>Độ trễ, packet loss từ AWS tới on-prem</td><td>Kết nối hybrid qua DX/VPN.</td></tr></tbody></table></div>
+<p>Synthetic (chủ động, lặp lại được) và RUM (thụ động, phản ánh thực tế) bổ sung cho nhau; câu hỏi "biết sự cố trước khách hàng" → Synthetics. Giám sát workload AI/ML (token, độ trễ inference, guardrail, drift): xem nhóm Bảo mật, quản trị &amp; chi phí AI.</p>
+</div>
+</details>
+<details class="topic" data-track="Log đa account, lưu trữ dài hạn &amp; cảnh báo">
+<summary><span class="t-title">Log đa account, lưu trữ dài hạn &amp; cảnh báo</span></summary>
+<div class="body">
+<h3>Ba cách gom dữ liệu quan sát</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Cơ chế</th><th scope="col">Khi chọn</th></tr></thead><tbody><tr><td>CloudWatch cross-account observability</td><td>Monitoring account liên kết source account (OAM); xem metric, log, trace không cần copy</td><td>Đội vận hành cần dashboard, alarm, truy vấn tập trung.</td></tr>
+<tr><td>CloudWatch Logs centralization rule</td><td>Quản lý từ management account/delegated admin; chép log mới của cả tổ chức, OU hoặc account chọn sang account và Region đích (có thể thêm Region backup); lọc theo log group hoặc nguồn dữ liệu</td><td>Cần một bản sao log tập trung trong CloudWatch; chỉ áp dụng cho log mới sau khi tạo rule; log mã hóa bằng customer managed key cần cấu hình key đích.</td></tr>
+<tr><td>Cross-account subscription</td><td>Subscription filter → destination ở account trung tâm → Kinesis Data Streams / Firehose → S3, OpenSearch, SIEM</td><td>Đẩy log sang hệ thống ngoài CloudWatch, xử lý gần real-time.</td></tr></tbody></table></div>
+<h3>Lưu trữ dài hạn</h3>
+<pre class="flow-diagram"><code class="language-text">CloudWatch Logs (retention ngắn, 7–30 ngày cho vận hành)
+   └── subscription → Firehose → S3 Log Archive (SSE-KMS, Object Lock nếu cần)
+          ├── 0–90 ngày: S3 Standard (truy vấn Athena)
+          ├── 90 ngày–1 năm: Glacier Instant Retrieval / Flexible Retrieval
+          └── trên 1 năm: Glacier Deep Archive (tuân thủ, hiếm khi đọc)</code></pre>
+<h3>Cảnh báo</h3>
+<ul><li>CloudWatch alarm: ngưỡng tĩnh, anomaly detection band, metric math, <strong>composite alarm</strong> để chỉ báo khi nhiều triệu chứng cùng xảy ra (giảm nhiễu).</li>
+<li>Đích: SNS (email, SMS, HTTP), Amazon Q Developer in chat applications (Slack, Teams), EventBridge → SSM Automation hoặc tạo OpsItem trong Systems Manager OpsCenter.</li>
+<li>Alarm trên metric log: metric filter (lưu ý log group lớp Essentials, trước đây là Infrequent Access, không hỗ trợ metric filter và subscription filter).</li>
+<li>Cảnh báo theo quota: Service Quotas tích hợp CloudWatch alarm theo mức sử dụng; xin tăng quota trước khi chạm trần, nhất là ở Region DR.</li>
+<li>Sự kiện từ AWS: AWS Health (organizational view) → EventBridge → thông báo/khắc phục.</li></ul>
+<h3>Observability tiết kiệm</h3>
+<ul><li>Log debug retention ngắn; log cần giữ lâu, ít đọc → S3 + Athena hoặc log class Essentials (ingest rẻ hơn, vẫn query được bằng Logs Insights).</li>
+<li>Lọc log trước khi ingest, sampling trace, gộp số liệu bằng EMF/metric thay vì ghi từng dòng log chi tiết; tránh dimension cardinality cao.</li>
+<li>Tỷ lệ lấy mẫu RUM và tần suất canary phù hợp với nhu cầu.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tự động hóa vận hành, runbook &amp; phục hồi">
+<summary><span class="t-title">Tự động hóa vận hành, runbook &amp; phục hồi</span></summary>
+<div class="body">
+<h3>AWS Systems Manager</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Capability</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Patch Manager</td><td>Patch baseline (auto-approval theo số ngày, severity), patch policy qua Quick Setup cho toàn tổ chức, maintenance window, báo cáo compliance</td></tr>
+<tr><td>Automation (runbook)</td><td>Quy trình nhiều bước: khắc phục, tạo golden AMI, scale, bước phê duyệt (<code>aws:approve</code>); chạy đa account/Region với rate control (concurrency, ngưỡng lỗi)</td></tr>
+<tr><td>State Manager</td><td>Giữ cấu hình mong muốn liên tục (association theo lịch)</td></tr>
+<tr><td>Run Command</td><td>Chạy lệnh hàng loạt không cần SSH, theo tag, có rate control</td></tr>
+<tr><td>Session Manager</td><td>Truy cập shell có audit, không mở port, không bastion</td></tr>
+<tr><td>Parameter Store</td><td>Cấu hình và secret đơn giản (SecureString với KMS)</td></tr>
+<tr><td>Inventory, Fleet Manager</td><td>Danh mục phần mềm, quản lý node tập trung (kể cả on-prem qua hybrid activation)</td></tr>
+<tr><td>OpsCenter</td><td>OpsItem tập trung để xử lý sự cố vận hành</td></tr></tbody></table></div>
+<p>Incident Manager và Change Manager đã ở trạng thái maintenance (không nhận khách hàng mới), không đưa vào thiết kế mới.</p>
+<h3>Mẫu tự động khắc phục</h3>
+<div class="flow"><div class="node">Phát hiện: Config rule non-compliant / CloudWatch alarm / GuardDuty finding / Health event</div>
+<div class="arrow">↓</div>
+<div class="node">EventBridge rule</div>
+<div class="arrow">↓</div>
+<div class="node">SSM Automation runbook / Lambda / Step Functions (có giới hạn an toàn)</div>
+<div class="arrow">↓</div>
+<div class="node">Khắc phục + ghi nhận (OpsItem, thông báo), leo thang cho người nếu thất bại</div></div>
+<ul><li>Config rule có remediation action gắn SSM Automation, tự động với số lần retry giới hạn.</li>
+<li>Runbook cho tác vụ định kỳ (patch, xoay secret, scale theo lịch) chạy theo maintenance window hoặc EventBridge Scheduler.</li>
+<li>Runbook vs playbook: runbook là các bước đạt kết quả đã biết (tự động hóa được); playbook là quy trình điều tra sự cố chưa rõ nguyên nhân.</li></ul>
+<h3>Phục hồi tự động theo health check</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Cơ chế</th></tr></thead><tbody><tr><td>EC2 trong Auto Scaling group</td><td>Health check ELB (không chỉ EC2 status) để thay instance hỏng ở tầng ứng dụng; health check grace period</td></tr>
+<tr><td>EC2 đơn lẻ</td><td>Auto recovery theo system status check</td></tr>
+<tr><td>ECS</td><td>Thay task unhealthy (container/ELB health check); deployment circuit breaker tự rollback khi deploy lỗi</td></tr>
+<tr><td>EKS</td><td>Liveness/readiness probe, ReplicaSet tạo lại pod, node tự thay qua managed node group/Karpenter</td></tr>
+<tr><td>Lambda</td><td>Retry async (mặc định 2 lần), on-failure destination, DLQ; ESM retry/bisect</td></tr>
+<tr><td>Scaling</td><td>Target tracking, scheduled, predictive scaling (chi tiết: nhóm Hiệu năng &amp; mở rộng)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Khắc phục có kiểm soát: mẫu an toàn">
+<summary><span class="t-title">Khắc phục có kiểm soát: mẫu an toàn</span></summary>
+<div class="body">
+<p>Tự động hóa sai có thể khuếch đại sự cố (retry storm, khởi động lại hàng loạt). SAP-C03 yêu cầu remediation có <strong>ràng buộc an toàn</strong>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mẫu</th><th scope="col">Ngăn điều gì</th><th scope="col">Triển khai trên AWS</th></tr></thead><tbody><tr><td>Retry + exponential backoff + jitter</td><td>Nhiều client retry cùng lúc làm dependency quá tải</td><td>AWS SDK có sẵn; Step Functions Retry (<code>BackoffRate</code>, <code>MaxDelaySeconds</code>, <code>JitterStrategy</code>); giới hạn số lần retry.</td></tr>
+<tr><td>Circuit breaker</td><td>Liên tục gọi dependency đang lỗi</td><td>Thư viện trong ứng dụng hoặc trạng thái lưu DynamoDB kiểm tra trong Step Functions; ECS deployment circuit breaker cho deploy.</td></tr>
+<tr><td>Rate limit / throttling</td><td>Khắc phục hoặc traffic vượt sức chịu của hệ thống</td><td>SSM Automation/Run Command max concurrency và max errors; API Gateway throttling/usage plan; SQS ESM maximum concurrency.</td></tr>
+<tr><td>Bulkhead</td><td>Một phần lỗi kéo sập toàn bộ</td><td>Reserved concurrency riêng cho từng Lambda, queue riêng theo loại việc/tenant, ASG hoặc cell tách biệt, account riêng.</td></tr>
+<tr><td>Timeout</td><td>Tài nguyên bị giữ vô hạn</td><td>Timeout ở mọi lời gọi; TimeoutSeconds/HeartbeatSeconds trong Step Functions.</td></tr>
+<tr><td>Idempotency</td><td>Retry gây tác dụng phụ trùng</td><td>Idempotency key trong DynamoDB với conditional write.</td></tr>
+<tr><td>Stop condition / phê duyệt</td><td>Tự động hóa tiếp tục khi tình hình xấu đi</td><td>CloudWatch alarm dừng runbook/experiment; bước <code>aws:approve</code> cho thao tác rủi ro cao.</td></tr>
+<tr><td>Load shedding</td><td>Quá tải làm mọi request đều chậm</td><td>Từ chối sớm request ít quan trọng (429), ưu tiên luồng quan trọng.</td></tr></tbody></table></div>
+<h3>Cải tiến liên tục</h3>
+<ul><li>Post-incident review không đổ lỗi; hành động sửa chữa vào backlog; cập nhật runbook và alarm.</li>
+<li>Game day và AWS Fault Injection Service kiểm chứng runbook (chi tiết chaos engineering: nhóm Thiết kế HA &amp; DR).</li>
+<li>AWS Well-Architected Tool và lens để review định kỳ; Trusted Advisor cho check tự động.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Chuẩn hóa instrument cho microservice nhiều ngôn ngữ, có thể đổi backend quan sát sau này</td><td>AWS Distro for OpenTelemetry (ADOT) gửi tới CloudWatch/X-Ray</td><td>Chuẩn mở, một lần instrument. Bẫy: SDK riêng của từng vendor.</td></tr>
+<tr><td>Cần biết p99 latency theo dịch vụ và cảnh báo khi vi phạm SLO</td><td>CloudWatch Application Signals (SLO) + trace</td><td>SLO dựa trên dữ liệu dịch vụ. Bẫy: chỉ theo dõi CPU trung bình.</td></tr>
+<tr><td>Phát hiện checkout hỏng lúc 3 giờ sáng khi chưa có người dùng</td><td>CloudWatch Synthetics canary chạy luồng checkout định kỳ</td><td>Chủ động, không cần traffic thật. Bẫy: RUM chỉ có dữ liệu khi có người dùng.</td></tr>
+<tr><td>Biết người dùng thật ở từng quốc gia gặp lỗi JavaScript và trang chậm</td><td>CloudWatch RUM</td><td>Dữ liệu từ trình duyệt thật. Bẫy: canary chỉ chạy từ vài Region.</td></tr>
+<tr><td>Metric chi tiết tới từng pod/container của EKS và ECS</td><td>Container Insights (enhanced observability)</td><td>Managed, không tự dựng stack. Bẫy: CloudWatch agent trên từng node tự cấu hình.</td></tr>
+<tr><td>Đội SRE muốn xem metric và trace của 50 account mà không copy dữ liệu</td><td>CloudWatch cross-account observability (monitoring account)</td><td>Truy vấn trực tiếp dữ liệu nguồn. Bẫy: subscription copy toàn bộ log.</td></tr>
+<tr><td>Bảo mật yêu cầu một bản sao log ứng dụng của mọi account về một account trung tâm, có Region dự phòng</td><td>CloudWatch Logs centralization rule (Organizations) với Region backup</td><td>Quản lý tập trung theo tổ chức/OU. Bẫy: tự dựng subscription ở từng account.</td></tr>
+<tr><td>Log phải giữ 7 năm, hiếm khi đọc, chi phí thấp</td><td>Firehose → S3, lifecycle sang Glacier Deep Archive, Athena khi cần</td><td>Lưu trữ rẻ nhất. Bẫy: CloudWatch Logs retention 7 năm.</td></tr>
+<tr><td>Cảnh báo quá nhiều, chỉ muốn báo khi nhiều triệu chứng cùng xảy ra</td><td>Composite alarm</td><td>Giảm nhiễu. Bẫy: tăng ngưỡng từng alarm làm bỏ sót sự cố.</td></tr>
+<tr><td>Runbook tự khởi động lại instance khi health check lỗi đã gây restart toàn bộ fleet</td><td>Rate control (max concurrency, max errors), circuit breaker, stop condition bằng alarm</td><td>Khắc phục có ràng buộc an toàn. Bẫy: tăng tốc độ khắc phục.</td></tr>
+<tr><td>Một tenant gửi đột biến làm cạn concurrency của mọi tenant</td><td>Bulkhead: queue/Lambda reserved concurrency riêng theo tier tenant, throttling theo usage plan</td><td>Cô lập tài nguyên. Bẫy: tăng quota chung của account.</td></tr>
+<tr><td>Patch hàng nghìn EC2 và server on-prem theo lịch, báo cáo tuân thủ</td><td>Systems Manager Patch Manager (patch policy, maintenance window), hybrid activation</td><td>Tập trung, không SSH. Bẫy: cron script trên từng server.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-observability" class="exam-tips"><h3 id="exam-tips-observability">Tóm tắt</h3><div class="body">
+<ul><li>Metric/log/trace: CloudWatch, X-Ray, ADOT (OpenTelemetry chuẩn mở); Application Signals cho SLO và error budget.</li>
+<li>Container: Container Insights (ECS/EKS), Managed Prometheus/Grafana, Fluent Bit; người dùng: Synthetics (chủ động) vs RUM (người dùng thật).</li>
+<li>Đa account: cross-account observability (không copy), Logs centralization rule (bản sao tập trung, Region backup), subscription → Firehose → S3 (lưu dài hạn, Glacier).</li>
+<li>Cảnh báo: composite/anomaly alarm, SNS, chat, EventBridge → SSM Automation/OpsCenter; Service Quotas alarm; AWS Health.</li>
+<li>Tự động hóa: Patch Manager, Automation runbook (rate control, <code>aws:approve</code>), Config remediation; phục hồi bằng ELB health check, ECS circuit breaker, Lambda destinations.</li>
+<li>Remediation an toàn: backoff + jitter, circuit breaker, rate limit, bulkhead, timeout, idempotency, stop condition.</li></ul>
+</div></aside>

@@ -1,0 +1,134 @@
+<details class="topic" data-track="Hub &amp; các loại spoke">
+<summary><span class="t-title">Hub &amp; các loại spoke</span></summary>
+<div class="body">
+<p>Network Connectivity Center (NCC) là mô hình hub-and-spoke để nối nhiều VPC và mạng hybrid với nhau, có tính <strong>transitive</strong> (khác VPC Network Peering). Hub là tài nguyên global.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại spoke</th><th scope="col">Thành phần</th><th scope="col">Route</th><th scope="col">Lưu ý</th></tr></thead><tbody>
+<tr><td>VPC spoke</td><td>Một VPC network (cùng/khác project, khác org)</td><td>Export subnet route; import subnet + dynamic route từ hub</td><td>Không hỗ trợ auto mode VPC, legacy network; một VPC chỉ thuộc một hub. Không export static route, PBR, subnet route của peering.</td></tr>
+<tr><td>Hybrid spoke</td><td>HA VPN tunnel, VLAN attachment (Dedicated, Partner, Cross-Cloud), Router appliance VM</td><td>Export dynamic route học từ BGP</td><td>Phải cùng project với hub; một spoke chỉ chứa một loại tài nguyên. Classic VPN không hỗ trợ.</td></tr>
+<tr><td>Producer VPC spoke</td><td>VPC của producer (ví dụ private services access) đang peer với một VPC spoke</td><td>Làm dải của producer tới được từ các spoke khác</td><td>Giải quyết giới hạn non-transitive của private services access.</td></tr>
+<tr><td>NCC Gateway spoke</td><td>Regional, cho kiểm tra bảo mật/SSE bên thứ ba</td><td>—</td><td>Dùng với topology hybrid inspection.</td></tr>
+</tbody></table></div>
+<ul>
+<li>Spoke ở project khác tạo <strong>spoke proposal</strong>; hub admin phải accept trước khi spoke ACTIVE.</li>
+<li>Shared VPC có thể làm VPC spoke; cấp <code>networkconnectivity.spokeAdmin</code> cho người quản lý spoke.</li>
+<li>BGP community không được hỗ trợ trên NCC.</li>
+<li><strong>So với AWS:</strong> NCC ~ Transit Gateway/Cloud WAN (VPC attachment, VPN/DX attachment, Connect cho SD-WAN ~ Router appliance).</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">                    NCC hub (global, mesh)
+       ┌──────────────┬───────┴───────┬──────────────────┐
+ VPC spoke prod   VPC spoke dev   hybrid spoke         hybrid spoke
+ (Shared VPC)     (project khác,  VLAN attachments     Router appliance
+                  accept proposal) us-east4 (DC1)       (SD-WAN, branch)
+ → prod, dev, DC1, branch tới được nhau (transitive) theo filter</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Topology: mesh, star &amp; hybrid inspection">
+<summary><span class="t-title">Topology: mesh, star &amp; hybrid inspection</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Preset topology</th><th scope="col">Spoke group</th><th scope="col">Kết nối</th></tr></thead><tbody>
+<tr><td>Mesh (mặc định)</td><td>Một group</td><td>Mọi spoke tới được nhau (theo filter).</td></tr>
+<tr><td>Star</td><td>center, edge</td><td>Center ↔ center, center ↔ edge; edge ↛ edge. Hybrid spoke có site-to-site data transfer phải ở center.</td></tr>
+<tr><td>Hybrid inspection</td><td>prod, non-prod, services, gateways</td><td>prod ↛ non-prod; services và gateways (NCC Gateway) nói chuyện với mọi group.</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Topology chọn khi tạo hub, không đổi được sau đó</strong> → muốn đổi phải tạo hub mới.</li>
+<li>Star dùng khi: nhiều VPC ứng dụng (edge) chỉ cần tới VPC dịch vụ dùng chung/hybrid (center), cấm app ↔ app.</li>
+</ul>
+<pre><code class="language-bash">gcloud network-connectivity hubs create corp-hub --preset-topology=star
+gcloud network-connectivity spokes linked-vpc-network create shared-svcs \
+    --hub=corp-hub --global \
+    --vpc-network=projects/net-prj/global/networks/shared-svcs-vpc \
+    --group=center
+gcloud network-connectivity spokes linked-vpc-network create app1 \
+    --hub=corp-hub --global \
+    --vpc-network=projects/app1-prj/global/networks/app1-vpc \
+    --group=edge \
+    --exclude-export-ranges=10.50.0.0/16</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Filter, PSC propagation, Private NAT &amp; so sánh với peering">
+<summary><span class="t-title">Filter, PSC propagation, Private NAT &amp; so sánh với peering</span></summary>
+<div class="body">
+<h3>IP/CIDR filter</h3>
+<ul>
+<li>VPC spoke: <strong>exclude export ranges</strong> và <strong>include export ranges</strong> — chỉ quảng bá một phần subnet lên hub (ví dụ giữ subnet quản trị riêng tư, hoặc che dải trùng).</li>
+<li>Hybrid spoke: import filter điều khiển việc nhận lại subnet route và (khi bật data transfer) dynamic route từ hybrid spoke khác.</li>
+</ul>
+<h3>PSC connection propagation</h3>
+<ul>
+<li>Endpoint PSC tạo trong một VPC spoke được <strong>lan truyền</strong> tới các spoke khác → client ở VPC khác (và on-prem qua hybrid spoke) dùng chung một endpoint, không phải tạo endpoint mỗi VPC.</li>
+<li>Bật ở cấp hub bằng <code>--export-psc</code> khi tạo/cập nhật hub.</li>
+<li>VPC Network Peering không hỗ trợ điều này.</li>
+</ul>
+<h3>Private NAT với NCC</h3>
+<ul>
+<li>VPC spoke có subnet <strong>trùng</strong> với spoke khác: tạo Private NAT gateway (subnet purpose <code>PRIVATE_NAT</code>) để traffic ra spoke khác dùng IP NAT không trùng; dải trùng bị exclude khỏi export.</li>
+<li>Dùng được cho VPC ↔ VPC (inter-VPC NAT) và VPC → on-prem qua hybrid spoke; Private NAT mặc định dùng dynamic port allocation.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">VPC Network Peering</th><th scope="col">NCC VPC spoke</th></tr></thead><tbody>
+<tr><td>Transitive</td><td>Không</td><td>Có (qua hub)</td></tr>
+<tr><td>Export filter</td><td>Không (chỉ bật/tắt custom routes)</td><td>Include/exclude ranges</td></tr>
+<tr><td>Inter-VPC NAT</td><td>Không</td><td>Có (Private NAT)</td></tr>
+<tr><td>PSC propagation</td><td>Không</td><td>Có</td></tr>
+<tr><td>IPv6-only exchange</td><td>Không</td><td>Có</td></tr>
+<tr><td>Static route exchange</td><td>Có (custom routes)</td><td>Không (trừ static route next hop ILB ở spoke khác)</td></tr>
+<tr><td>Hiệu năng</td><td>Như cùng VPC</td><td>Như peering</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Hybrid spoke, site-to-site data transfer &amp; Router appliance">
+<summary><span class="t-title">Hybrid spoke, site-to-site data transfer &amp; Router appliance</span></summary>
+<div class="body">
+<h3>Site-to-site data transfer</h3>
+<ul>
+<li>Dùng backbone Google nối các site on-prem với nhau: route học từ hybrid spoke này được Cloud Router quảng bá ra hybrid spoke khác.</li>
+<li>Các hybrid spoke tham gia phải cùng VPC; chỉ có ở một số location được hỗ trợ.</li>
+<li>Yêu cầu ASN: peer trong cùng một spoke dùng cùng ASN; các spoke khác nhau dùng ASN khác nhau (tránh BGP loop prevention loại route).</li>
+<li>Thêm VLAN attachment/VPN tunnel vào spoke, NCC tự cập nhật BGP session liên quan.</li>
+</ul>
+<pre class="flow-diagram"><code class="language-text">Branch NY (ASN 65010) ─ HA VPN ─ spoke-ny ─┐
+                                           ├─ hub (data transfer bật) ─ VPC transit
+DC Tokyo (ASN 65020) ─ VLAN att ─ spoke-tk ┘
+NY ↔ Tokyo đi qua backbone Google</code></pre>
+<h3>Router appliance</h3>
+<ul>
+<li>VM chạy NVA/SD-WAN có BGP, gắn làm hybrid spoke; peer BGP với Cloud Router bằng IP nội bộ RFC 1918 (Cloud Router cùng region với subnet peering).</li>
+<li>HA: ≥ 2 VM ở zone khác nhau, mỗi VM peer với cặp interface dự phòng của Cloud Router; Cloud Router khác region cần global routing.</li>
+<li>Chọn đường: AS path ngắn nhất → MED; cùng MED → ECMP giữa các appliance.</li>
+<li>Không quảng bá cùng prefix qua nhiều loại spoke (appliance + VPN + VLAN) — dễ lệch tải.</li>
+<li>Shared VPC: Router appliance phải đặt trong host project.</li>
+</ul>
+<h3>Giám sát &amp; troubleshoot NCC</h3>
+<ul>
+<li>Xem route table của hub (console hoặc gcloud) để biết route nào đã lên hub và đến từ spoke nào; so sánh với route table hiệu lực của VPC.</li>
+<li>Kiểm tra spoke state (ACTIVE / chờ accept), quota prefix động (vượt quota → mọi route của prefix bị loại), log và metric NCC trong Cloud Logging/Monitoring.</li>
+<li>Lỗi transitivity thường gặp: spoke trong star edge ↔ edge, dải bị exclude, peering subnet route không export lên hub, ASN trùng giữa các hybrid spoke.</li>
+</ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>30 VPC ở nhiều project cần nói chuyện với nhau và với on-prem, tránh mesh peering</td><td>NCC hub, VPC spoke + hybrid spoke (mesh)</td><td>Peering không transitive, mesh 30 VPC tốn quota và vận hành.</td></tr>
+<tr><td>VPC ứng dụng chỉ được tới VPC dịch vụ dùng chung, không tới nhau</td><td>NCC star: dịch vụ ở center, app ở edge</td><td>Mesh cho mọi spoke tới nhau. Topology không đổi sau khi tạo hub.</td></tr>
+<tr><td>Một VPC spoke có subnet trùng với spoke khác, vẫn cần gọi dịch vụ ở spoke đó</td><td>Exclude dải trùng + Private NAT cho spoke</td><td>Peering không hỗ trợ NAT giữa VPC.</td></tr>
+<tr><td>Endpoint PSC tới Cloud SQL/dịch vụ partner cần dùng chung cho nhiều VPC và on-prem</td><td>PSC connection propagation qua NCC</td><td>Tránh tạo endpoint ở mỗi VPC.</td></tr>
+<tr><td>Hai data center dùng GCP làm đường WAN nối với nhau</td><td>Hybrid spoke + site-to-site data transfer (ASN khác nhau mỗi spoke)</td><td>Không bật data transfer thì route on-prem không được quảng bá sang site khác.</td></tr>
+<tr><td>Đã có SD-WAN appliance, muốn tích hợp động với VPC qua BGP</td><td>Router appliance làm hybrid spoke</td><td>Static route tới VM không tự failover và không trao đổi route động.</td></tr>
+<tr><td>VPC spoke ở project khác không nhận route sau khi tạo</td><td>Hub admin accept spoke proposal</td><td>Spoke cross-project ở trạng thái chờ duyệt.</td></tr>
+<tr><td>Cloud SQL (private services access) trong VPC spoke A không tới được từ spoke B</td><td>Thêm producer VPC spoke</td><td>Peering với producer không transitive; producer spoke giải quyết.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ncc" class="exam-tips"><h3 id="exam-tips-ncc">Tóm tắt</h3><div class="body">
+<ul>
+<li>NCC: hub global, transitive; spoke: VPC, hybrid (VPN, VLAN attachment, Router appliance), producer VPC, NCC Gateway.</li>
+<li>Hybrid spoke cùng project hub; spoke cross-project cần accept.</li>
+<li>Topology mesh / star (center-edge) / hybrid inspection — cố định khi tạo hub.</li>
+<li>VPC spoke: include/exclude export ranges; không export static route/PBR.</li>
+<li>PSC propagation, Private NAT cho dải trùng, IPv6-only — các điểm peering không có.</li>
+<li>Site-to-site data transfer: hybrid spoke cùng VPC, ASN khác nhau giữa spoke.</li>
+<li>Router appliance: BGP với Cloud Router, AS path → MED, HA 2 VM khác zone.</li>
+</ul>
+</div></aside>

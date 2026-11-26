@@ -1,0 +1,123 @@
+<details class="topic" data-track="Metric &amp; Metrics Explorer">
+<summary><span class="t-title">Metric &amp; Metrics Explorer</span></summary>
+<div class="body">
+<h3>Loại metric</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ví dụ / prefix</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>System metric của Google Cloud</td><td><code>compute.googleapis.com/instance/cpu/utilization</code>, <code>run.googleapis.com/request_latencies</code></td><td>Có sẵn, miễn phí</td></tr>
+<tr><td>Agent metric</td><td><code>agent.googleapis.com/memory/percent_used</code> (Ops Agent)</td><td>Memory/disk VM cần agent</td></tr>
+<tr><td>Custom metric</td><td><code>custom.googleapis.com/...</code> (API), OpenTelemetry, <code>prometheus.googleapis.com/...</code></td><td>Tính phí; tối đa 10.000 descriptor/project, 30 label/descriptor</td></tr>
+<tr><td>Log-based metric</td><td><code>logging.googleapis.com/user/...</code></td><td>Trích từ log, không hồi tố</td></tr></tbody></table></div>
+<ul><li>Retention: 24 tháng cho custom, agent và đa số metric của Compute Engine, GKE, Cloud Storage, BigQuery, Cloud SQL, load balancer; 6 tuần cho các loại còn lại (kể cả log-based). Prometheus/OTLP giữ 24 tháng nhưng downsample sau tuần đầu.</li>
+<li><strong>Cardinality</strong>: mỗi tổ hợp giá trị label là một time series → không dùng label như user ID, request ID.</li></ul>
+<h3>Metrics Explorer</h3>
+<ul><li>Chọn metric + resource type → <strong>filter</strong> theo label → <strong>aligner</strong> (gom từng series theo khoảng thời gian: mean, rate, delta, percentile...) → <strong>reducer</strong>/group by (gộp nhiều series: sum, mean, p99 theo zone/service).</li>
+<li>Metric DELTA/CUMULATIVE (request count) nên dùng aligner rate/delta; distribution (latency) dùng percentile.</li>
+<li>Query bằng builder hoặc <strong>PromQL</strong> (cả với metric hệ thống). MQL đã ngừng hỗ trợ khách hàng từ 22/07/2025 và không còn tạo mới trong console; tài nguyên MQL cũ vẫn chạy.</li>
+<li>Metrics scope quyết định nhìn được những project nào.</li></ul>
+<pre><code class="language-text"># PromQL: tỉ lệ 5xx của Cloud Run service "web" (metric hệ thống qua PromQL)
+sum(rate(run_googleapis_com:request_count{monitored_resource="cloud_run_revision",service_name="web",response_code_class="5xx"}[5m]))
+/
+sum(rate(run_googleapis_com:request_count{monitored_resource="cloud_run_revision",service_name="web"}[5m]))</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Dashboard &amp; alerting policy">
+<summary><span class="t-title">Dashboard &amp; alerting policy</span></summary>
+<div class="body">
+<h3>Dashboard</h3>
+<ul><li>Predefined dashboard theo dịch vụ (GKE, Cloud Run, VM...) có sẵn; custom dashboard tạo bằng console hoặc <strong>JSON qua API/Terraform</strong> (<code>google_monitoring_dashboard</code>) để version control.</li>
+<li>Filter và biến (variable) cấp dashboard để đổi project/service/namespace; chart dùng builder hoặc PromQL; widget log panel, alert chart, text (link runbook).</li>
+<li>Chia sẻ bằng IAM (<code>monitoring.dashboardViewer</code>) hoặc link công khai có kiểm soát; đặt dashboard trong scoping project.</li></ul>
+<h3>Alerting policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại condition</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Metric threshold</td><td>Vượt ngưỡng trong khoảng thời gian (retest window/duration)</td></tr>
+<tr><td>Metric absence</td><td>Không có dữ liệu (job ngừng gửi heartbeat)</td></tr>
+<tr><td>Forecast</td><td>Dự báo sẽ vượt ngưỡng (đĩa sắp đầy)</td></tr>
+<tr><td>PromQL condition</td><td>Biểu thức PromQL phức tạp, tái sử dụng rule Prometheus</td></tr>
+<tr><td>SLO burn rate</td><td><code>select_slo_burn_rate</code> — khuyến nghị cho page</td></tr>
+<tr><td>Log match (log-based alert)</td><td>Một entry log cụ thể xuất hiện</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "displayName": "web - 5xx ratio cao",
+  "combiner": "OR",
+  "severity": "CRITICAL",
+  "conditions": [{
+    "displayName": "5xx ratio &gt; 5% trong 5 phút",
+    "conditionPrometheusQueryLanguage": {
+      "query": "sum(rate(http_requests_total{job=\"web\",code=~\"5..\"}[5m])) / sum(rate(http_requests_total{job=\"web\"}[5m])) &gt; 0.05",
+      "duration": "300s",
+      "evaluationInterval": "60s"
+    }
+  }],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "## Playbook\n1. Xem dashboard web-prod\n2. Nếu vừa deploy: rollback bằng Cloud Deploy\n3. Escalate #payments-oncall"
+  },
+  "notificationChannels": ["projects/prj-mon-sre/notificationChannels/1234567890"]
+}</code></pre>
+<ul><li><strong>Documentation</strong> của policy = playbook gửi kèm thông báo; dùng biến (ví dụ tên resource) để on-call hành động ngay.</li>
+<li>Notification channel: email, SMS, mobile app, Slack, Google Chat, PagerDuty, <strong>webhook</strong> (Discord, Rootly, hệ thống nội bộ), Pub/Sub (tự động hóa remediation).</li>
+<li>Giảm nhiễu: alert theo triệu chứng người dùng (SLO), dùng duration hợp lý, snooze khi bảo trì, auto-close khi hết dữ liệu.</li>
+<li>Kiểm soát chi phí: budget của Cloud Billing gửi tới notification channel của Monitoring hoặc Pub/Sub; alert trên metric dùng tài nguyên (ví dụ log bytes ingested, số time series).</li>
+<li>Gemini Cloud Assist có thể giải thích metric/chart và mở investigation từ alert.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Uptime check &amp; synthetic monitor">
+<summary><span class="t-title">Uptime check &amp; synthetic monitor</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Uptime check</th><th scope="col">Synthetic monitor</th></tr></thead><tbody><tr><td>Kiểm tra gì</td><td>Một endpoint: HTTP, HTTPS, TCP (public có thể ICMP ping)</td><td>Một luồng nhiều bước: đăng nhập, checkout, gọi API bên thứ ba</td></tr>
+<tr><td>Cài đặt</td><td>Cấu hình, không cần code; chọn các region checker</td><td>Code Node.js chạy trên Cloud Run functions (2nd gen) với Synthetics SDK: kiểu Mocha/custom hoặc broken-link checker</td></tr>
+<tr><td>Endpoint private</td><td>Có private uptime check tới IP nội bộ (VM, internal LB)</td><td>Function cần đường mạng tới đích</td></tr>
+<tr><td>Kết quả</td><td>Metric pass/fail, latency; log khi lỗi</td><td>Pass/fail, lỗi ở dòng nào, thời gian chạy, log, metric</td></tr>
+<tr><td>Giới hạn</td><td>100 cấu hình mỗi metrics scope</td><td>100 mỗi metrics scope (xin tăng được)</td></tr></tbody></table></div>
+<ul><li>Cả hai tạo alerting policy để báo lỗi; nên chạy từ nhiều region để tránh báo động giả do một vùng mạng.</li>
+<li>Đo được availability ngay cả khi không có traffic thật (ban đêm, dịch vụ mới) → bổ sung cho SLI dựa trên request thật.</li>
+<li>Trong VPC Service Controls perimeter: không tạo/sửa được public uptime check và synthetic monitor.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Managed Service for Prometheus &amp; metric hybrid">
+<summary><span class="t-title">Managed Service for Prometheus &amp; metric hybrid</span></summary>
+<div class="body">
+<h3>Cách thu thập</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Cách</th><th scope="col">Phù hợp</th></tr></thead><tbody><tr><td>Managed collection (khuyến nghị)</td><td>GKE và Kubernetes khác: operator quản lý scraping, cấu hình bằng CR <code>PodMonitoring</code> / <code>ClusterPodMonitoring</code></td></tr>
+<tr><td>Self-deployed collection</td><td>Thay binary Prometheus hiện có bằng bản drop-in; tự quản lý scale/sharding</td></tr>
+<tr><td>OpenTelemetry Collector</td><td>Một collector cho metric, log, trace; push được từ môi trường stateless như Cloud Run; multicloud</td></tr>
+<tr><td>Ops Agent</td><td>VM Compute Engine, cấu hình receiver kiểu Prometheus</td></tr></tbody></table></div>
+<pre><code class="language-yaml">apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: web
+  namespace: payments
+spec:
+  selector:
+    matchLabels:
+      app: web
+  endpoints:
+  - port: metrics
+    interval: 30s</code></pre>
+<h3>Điểm cần nhớ</h3>
+<ul><li>Backend là <strong>Monarch</strong> (cùng hạ tầng với Cloud Monitoring): truy vấn toàn cầu qua nhiều region và tới 3.500 project.</li>
+<li>Giữ dữ liệu 24 tháng không phí thêm (full granularity 1 tuần, sau đó downsample 1 phút rồi 10 phút).</li>
+<li>Query bằng PromQL trong Cloud Monitoring, Grafana, hoặc công cụ dùng Prometheus API; dashboard Grafana cũ dùng tiếp được.</li>
+<li>Rule/alert: PromQL alert trong Cloud Monitoring, hoặc rule evaluator độc lập gửi tới Alertmanager; dùng định dạng <code>rule_files</code> chuẩn.</li>
+<li>Không phải tự vận hành Prometheus HA, storage, federation — lý do chính chọn dịch vụ managed trong đề.</li></ul>
+<p><strong>So với AWS</strong>: Managed Service for Prometheus ≈ Amazon Managed Service for Prometheus; uptime check/synthetic monitor ≈ CloudWatch Synthetics; Cloud Monitoring alert ≈ CloudWatch alarm.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Team đang chạy Prometheus tự quản trên GKE, khó scale và giữ dữ liệu lâu</td><td>Managed Service for Prometheus (managed collection) + PromQL/Grafana</td><td>Viết lại toàn bộ metric sang custom metric API tốn công</td></tr>
+<tr><td>Cần kiểm tra luồng đăng nhập + thanh toán mỗi 5 phút từ bên ngoài</td><td>Synthetic monitor (Mocha) trên Cloud Run functions</td><td>Uptime check chỉ kiểm tra một endpoint</td></tr>
+<tr><td>Endpoint nội bộ sau internal load balancer cần giám sát availability</td><td>Private uptime check</td><td>Public uptime check không vào được IP nội bộ</td></tr>
+<tr><td>On-call nhận alert nhưng không biết làm gì</td><td>Điền documentation (playbook markdown) trong alerting policy</td><td>Gửi thêm email cho nhiều người không giúp hành động</td></tr>
+<tr><td>Gửi alert sang Discord / Rootly</td><td>Webhook notification channel</td><td>Không cần viết Cloud Run function trung gian nếu webhook đáp ứng</td></tr>
+<tr><td>Alert khi job batch ngừng gửi heartbeat metric</td><td>Metric absence condition</td><td>Threshold condition không kích hoạt khi không có dữ liệu</td></tr>
+<tr><td>Alert khi đĩa VM dự kiến đầy trong 24 giờ tới</td><td>Forecast condition</td><td>Threshold 90% có thể báo quá muộn với tăng trưởng nhanh</td></tr>
+<tr><td>Chi phí Monitoring tăng vọt sau khi thêm label userId vào custom metric</td><td>Bỏ label có cardinality cao, gộp theo nhóm</td><td>Giảm tần suất ghi không giải quyết số time series</td></tr>
+<tr><td>Team muốn tạo chart MQL mới trong console</td><td>Dùng PromQL hoặc builder</td><td>MQL không còn tạo mới trong console từ 07/2025</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-monitoring" class="exam-tips"><h3 id="exam-tips-monitoring">Tóm tắt</h3><div class="body">
+<ul><li>Metric: system (miễn phí), agent, custom/Prometheus/OTel (tính phí), log-based; tránh label cardinality cao.</li>
+<li>Metrics Explorer: filter → aligner → reducer; PromQL thay MQL (MQL ngừng hỗ trợ 07/2025).</li>
+<li>Alert: threshold, absence, forecast, PromQL, SLO burn rate, log match; documentation = playbook; channel webhook/PagerDuty/Slack/Pub/Sub.</li>
+<li>Uptime check (một endpoint, public/private) vs synthetic monitor (luồng nhiều bước, Cloud Run functions).</li>
+<li>Managed Service for Prometheus: managed collection (PodMonitoring), Monarch, 24 tháng, PromQL/Grafana.</li></ul>
+</div></aside>

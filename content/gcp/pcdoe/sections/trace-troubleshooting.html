@@ -1,0 +1,99 @@
+<details class="topic" data-track="OpenTelemetry &amp; Cloud Trace">
+<summary><span class="t-title">OpenTelemetry &amp; Cloud Trace</span></summary>
+<div class="body">
+<h3>Khái niệm</h3>
+<ul><li><strong>Trace</strong>: toàn bộ hành trình của một request qua nhiều service; gồm nhiều <strong>span</strong> (mỗi span một thao tác: gọi HTTP, query DB) có thời gian bắt đầu/kết thúc, attribute, quan hệ cha-con.</li>
+<li><strong>Waterfall</strong> trong Trace Explorer: span xếp theo thời gian → thấy span chiếm phần lớn latency, gọi tuần tự có thể song song hóa, retry lặp, N+1 query.</li>
+<li>Trace Explorer: heatmap latency tổng hợp, lọc theo service/span/attribute, xem chi tiết từng trace; <strong>trace scope</strong> gom trace từ nhiều project.</li>
+<li>Span lưu trong bucket <code>_Trace</code> 30 ngày; Observability Analytics cho phép SQL join trace với log.</li></ul>
+<h3>Instrumentation khuyến nghị</h3>
+<div class="flow"><div class="node">Ứng dụng + OpenTelemetry SDK (auto-instrumentation HTTP/gRPC/DB + span tự tạo)</div>
+<div class="arrow">↓</div>
+<div class="node">OpenTelemetry Collector (sidecar/DaemonSet/agent) — batch, lọc, sampling</div>
+<div class="arrow">↓</div>
+<div class="node">Telemetry API (OTLP) → Cloud Trace / Cloud Logging / Cloud Monitoring</div></div>
+<ul><li>Google khuyến nghị <strong>OpenTelemetry</strong> (vendor-neutral) thay vì client library riêng; Telemetry API (OTLP) là đường ingest được khuyến nghị.</li>
+<li>Cloud Run, Cloud Run functions tự gửi latency của request vào/ra; App Engine tự trace; GKE/Compute Engine cần instrument.</li>
+<li>Truyền ngữ cảnh trace giữa service bằng header W3C <code>traceparent</code> (hoặc <code>X-Cloud-Trace-Context</code> cũ); thiếu propagation → trace bị đứt thành nhiều mảnh.</li>
+<li><strong>Sampling</strong>: tỉ lệ thấp ở traffic lớn để giảm chi phí; dùng parent-based để cả chuỗi service theo cùng quyết định.</li></ul>
+<pre><code class="language-bash"># Cấu hình OpenTelemetry SDK bằng biến môi trường chuẩn
+OTEL_SERVICE_NAME=checkout
+OTEL_RESOURCE_ATTRIBUTES=service.version=1.8.2,deployment.environment=prod
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1          # lấy mẫu 10% trace gốc
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Liên kết trace với log &amp; Cloud Profiler">
+<summary><span class="t-title">Liên kết trace với log &amp; Cloud Profiler</span></summary>
+<div class="body">
+<h3>Correlate trace ID với structured log</h3>
+<ul><li>Ghi log JSON có <code>logging.googleapis.com/trace</code> = <code>projects/PROJECT_ID/traces/TRACE_ID</code> và <code>logging.googleapis.com/spanId</code>.</li>
+<li>Logs Explorer gom log theo trace; Trace Explorer mở log của span → từ span chậm nhảy thẳng tới log lỗi.</li>
+<li>Thư viện logging của OpenTelemetry/Google có thể tự chèn trace ID từ context hiện tại.</li></ul>
+<pre><code class="language-text">Logs Explorer:
+trace="projects/prj-web-prod/traces/4bf92f3577b34da6a3ce929d0e0e4736"</code></pre>
+<h3>Cloud Profiler</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Ngôn ngữ</th><th scope="col">Loại profile</th></tr></thead><tbody><tr><td>Go</td><td>CPU time, heap, allocated heap, contention, threads, wall time</td></tr>
+<tr><td>Java</td><td>CPU time, heap, wall time</td></tr>
+<tr><td>Node.js</td><td>Heap, wall time</td></tr>
+<tr><td>Python</td><td>CPU time, wall time</td></tr></tbody></table></div>
+<ul><li>Profiler thống kê, chạy liên tục trong production: overhead dưới 5% khi thu thập, trung bình thường dưới 0,5%; mỗi profile khoảng 10 giây, khoảng mỗi phút một lần mỗi instance.</li>
+<li>Dữ liệu giữ 30 ngày; so sánh theo version để tìm regression sau deploy.</li>
+<li>Trả lời câu hỏi "<strong>hàm nào</strong> trong code tốn CPU/memory" — điều mà trace (thời gian theo service/span) và metric (tổng CPU) không trả lời được.</li></ul>
+<pre><code class="language-text"># Python: bật Profiler khi khởi động ứng dụng
+import googlecloudprofiler
+googlecloudprofiler.start(service="checkout", service_version="1.8.2")</code></pre>
+<h3>Error Reporting</h3>
+<p>Tự gom stack trace từ log thành nhóm lỗi, đếm số lần, phiên bản đầu tiên xuất hiện, gửi thông báo khi có lỗi mới — giúp phát hiện lỗi do bản deploy mới.</p>
+</div>
+</details>
+<details class="topic" data-track="Quan sát ứng dụng AI agent">
+<summary><span class="t-title">Quan sát ứng dụng AI agent</span></summary>
+<div class="body">
+<ul><li>Agent xây bằng <strong>Agent Development Kit (ADK)</strong> hoặc chạy trên Gemini Enterprise Agent Platform (tên mới của Vertex AI) / Cloud Run / GKE nên phát telemetry qua OpenTelemetry: span cho mỗi lần gọi model, gọi tool, gọi MCP server.</li>
+<li>Thông tin cần quan sát: latency từng bước, số token vào/ra, tỉ lệ lỗi gọi model (429, timeout), tỉ lệ tool call thất bại, chi phí theo phiên.</li>
+<li>Prompt/response có thể được ghi để debug → coi là dữ liệu nhạy cảm: kiểm soát truy cập, che PII, retention ngắn.</li>
+<li>Metric Provisioned Throughput (dedicated / spillover / shared) cho biết agent có đang vượt capacity đặt trước.</li>
+<li>Antigravity và các coding agent cũng nên dùng danh tính riêng để audit log phân biệt thao tác của agent với người.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Câu hỏi</th><th scope="col">Tín hiệu</th></tr></thead><tbody><tr><td>Agent chậm ở bước nào?</td><td>Trace waterfall: span model vs span tool</td></tr>
+<tr><td>Vì sao chi phí tăng?</td><td>Metric token theo model/agent, số vòng lặp tool trong trace</td></tr>
+<tr><td>Agent bị lỗi 429?</td><td>Log/metric của model endpoint, quota, mức dùng Provisioned Throughput</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Troubleshooting theo loại sự cố">
+<summary><span class="t-title">Troubleshooting theo loại sự cố</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Triệu chứng</th><th scope="col">Hướng kiểm tra</th></tr></thead><tbody><tr><td>Hạ tầng</td><td>VM không khởi động, node NotReady, hết IP subnet, quota</td><td>Serial console/log khởi động, events của GKE, Cloud Audit Logs (ai đổi gì), quota metric, Network Intelligence Center (Connectivity Tests, firewall insights)</td></tr>
+<tr><td>CI/CD</td><td>Build fail, deploy fail, permission denied</td><td>Log Cloud Build theo step, rollout/job run của Cloud Deploy, quyền service account (actAs), Binary Authorization audit log, deploy policy</td></tr>
+<tr><td>Ứng dụng</td><td>5xx, crash, OOMKilled</td><td>Error Reporting, Logs Explorer theo revision/pod, so sánh trước/sau deploy, kiểm tra secret/env</td></tr>
+<tr><td>Observability</td><td>Thiếu log/metric/trace</td><td>Agent đã cài và chạy? SA có <code>logging.logWriter</code>/<code>monitoring.metricWriter</code>/quyền Telemetry API? Exclusion filter/sink loại mất? Metrics scope đúng project? Sampling quá thấp?</td></tr>
+<tr><td>Hiệu năng/latency</td><td>p99 tăng, timeout</td><td>Trace (span chậm), Profiler (hàm nóng), metric bão hòa (CPU, connection pool, concurrency), cold start, latency dependency, khoảng cách region</td></tr></tbody></table></div>
+<h3>Quy trình gợi ý</h3>
+<ol><li>Xác định phạm vi từ SLO/dashboard: dịch vụ, region, phiên bản nào bị ảnh hưởng.</li>
+<li>Tìm thay đổi gần nhất: deploy, cấu hình, IAM (audit log, lịch sử Cloud Deploy).</li>
+<li>Mitigate (rollback/drain) nếu ảnh hưởng người dùng.</li>
+<li>Đi từ metric → trace → log → profile để thu hẹp nguyên nhân; Gemini Cloud Assist investigation để gợi ý giả thuyết.</li>
+<li>Ghi lại vào postmortem, thêm alert/test để phát hiện sớm hơn.</li></ol>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Request qua 8 microservice chậm, không rõ service nào gây ra</td><td>Distributed tracing với OpenTelemetry → Cloud Trace, xem waterfall</td><td>Metric CPU từng service không chỉ ra đường đi của request</td></tr>
+<tr><td>Trace chỉ có span của service đầu tiên, các service sau rời rạc</td><td>Propagate trace context (<code>traceparent</code>) qua mọi lời gọi</td><td>Tăng sampling không nối được trace bị đứt</td></tr>
+<tr><td>CPU cao sau deploy, cần biết hàm nào gây ra</td><td>Cloud Profiler, so sánh theo service version</td><td>Trace cho biết span chậm nhưng không chỉ ra hàm trong code</td></tr>
+<tr><td>Muốn nhảy từ trace chậm tới log lỗi tương ứng</td><td>Ghi <code>logging.googleapis.com/trace</code> và <code>spanId</code> trong structured log</td><td>Tìm log theo thời gian dễ lẫn request khác</td></tr>
+<tr><td>Chi phí trace quá cao với hàng nghìn request/giây</td><td>Sampling parent-based tỉ lệ thấp</td><td>Tắt tracing hoàn toàn làm mất khả năng điều tra</td></tr>
+<tr><td>VM đã cài Ops Agent nhưng không thấy metric</td><td>Kiểm tra service account của VM có <code>monitoring.metricWriter</code>/<code>logging.logWriter</code> và access scope</td><td>Cài lại agent nhiều lần không sửa quyền</td></tr>
+<tr><td>Log có trong project nhưng không thấy trong dashboard trung tâm</td><td>Kiểm tra metrics scope/log scope hoặc sink và quyền writer identity</td><td>Nghĩ ứng dụng không ghi log</td></tr>
+<tr><td>Agent AI tốn token bất thường</td><td>Trace từng bước agent + metric token; tìm vòng lặp tool call</td><td>Chỉ xem hóa đơn cuối tháng thì phát hiện muộn</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-trace-troubleshooting" class="exam-tips"><h3 id="exam-tips-trace-troubleshooting">Tóm tắt</h3><div class="body">
+<ul><li>OpenTelemetry + Telemetry API (OTLP) là hướng chuẩn; trace/span/waterfall; propagation <code>traceparent</code>; sampling parent-based.</li>
+<li>Correlate: <code>logging.googleapis.com/trace</code> + <code>spanId</code> trong structured log.</li>
+<li>Cloud Profiler: hàm nào tốn CPU/heap, overhead thấp, giữ 30 ngày; Error Reporting gom stack trace.</li>
+<li>Agent: span cho model/tool/MCP call, metric token, prompt là dữ liệu nhạy cảm.</li>
+<li>Troubleshoot: phạm vi → thay đổi gần nhất → mitigate → metric → trace → log → profile.</li></ul>
+</div></aside>

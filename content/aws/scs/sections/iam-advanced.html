@@ -1,0 +1,170 @@
+<details class="topic" data-track="Các loại policy và logic đánh giá">
+<summary><span class="t-title">Các loại policy và logic đánh giá</span></summary>
+<div class="body">
+<h3>Loại policy</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Gắn vào</th><th scope="col">Cấp quyền?</th><th scope="col">Vai trò</th></tr></thead><tbody>
+<tr><td>Identity-based</td><td>User, group, role</td><td>Có</td><td>Principal được làm gì</td></tr>
+<tr><td>Resource-based</td><td>S3 bucket, KMS key, SQS, SNS, Lambda, Secrets Manager, role trust policy...</td><td>Có (có Principal)</td><td>Ai được truy cập tài nguyên; cơ chế cross-account chính</td></tr>
+<tr><td>Permission boundary</td><td>User, role</td><td>Không</td><td>Trần quyền tối đa của identity</td></tr>
+<tr><td>SCP</td><td>Root/OU/account</td><td>Không</td><td>Trần quyền của principal trong member account (kể cả root user của member)</td></tr>
+<tr><td>RCP</td><td>Root/OU/account</td><td>Không</td><td>Trần quyền trên tài nguyên của member account, bất kể principal từ đâu</td></tr>
+<tr><td>Session policy</td><td>Truyền khi AssumeRole/GetFederationToken</td><td>Không</td><td>Thu hẹp quyền của một session</td></tr>
+<tr><td>VPC endpoint policy</td><td>Interface/gateway endpoint</td><td>Không</td><td>Giới hạn request đi qua endpoint</td></tr>
+<tr><td>ACL</td><td>S3 (legacy)</td><td>Có</td><td>Nên tắt bằng Object Ownership = BucketOwnerEnforced</td></tr></tbody></table></div>
+<h3>Thứ tự đánh giá</h3>
+<div class="flow"><div class="node">1. Có explicit Deny ở bất kỳ policy nào? → DENY</div>
+<div class="arrow">↓ không</div>
+<div class="node">2. RCP của account sở hữu tài nguyên cho phép? (nếu không → DENY)</div>
+<div class="arrow">↓</div>
+<div class="node">3. SCP của account chứa principal cho phép? (nếu không → DENY)</div>
+<div class="arrow">↓</div>
+<div class="node">4. Resource-based policy cho phép? (cùng account: có thể đủ để ALLOW)</div>
+<div class="arrow">↓</div>
+<div class="node">5. Identity-based policy cho phép? (nếu không và bước 4 không cho → DENY)</div>
+<div class="arrow">↓</div>
+<div class="node">6. Permission boundary cho phép? 7. Session policy cho phép? → ALLOW</div></div>
+<h3>Cùng account vs cross-account</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Trường hợp</th><th scope="col">Điều kiện để ALLOW</th></tr></thead><tbody>
+<tr><td>Cùng account</td><td>Identity-based HOẶC resource-based cho phép (hợp), không bị chặn bởi Deny/SCP/RCP/boundary/session policy</td></tr>
+<tr><td>Ngoại lệ cùng account</td><td>KMS key policy và IAM role trust policy phải cho phép tường minh (hoặc key policy ủy quyền cho IAM qua statement root)</td></tr>
+<tr><td>Cross-account</td><td>Resource-based policy ở account sở hữu VÀ identity-based policy ở account gọi; SCP của account gọi + RCP của account sở hữu đều không chặn</td></tr></tbody></table></div>
+<p>Lưu ý tinh: trong cùng account, resource-based policy cấp trực tiếp cho ARN của IAM user hoặc role session thì implicit deny của permission boundary/session policy không giới hạn quyền đó; cấp cho ARN của role thì vẫn bị boundary giới hạn.</p>
+<p>SCP và RCP không ảnh hưởng service-linked role; không áp dụng cho management account.</p>
+</div>
+</details>
+<details class="topic" data-track="Permission boundary, session policy và STS">
+<summary><span class="t-title">Permission boundary, session policy và STS</span></summary>
+<div class="body">
+<h3>Mẫu ủy quyền an toàn với permission boundary</h3>
+<p>Cho developer tự tạo role cho ứng dụng nhưng không leo thang quyền: chỉ được tạo/sửa role khi gắn đúng boundary, và không được sửa/xóa boundary.</p>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CreateRoleOnlyWithBoundary",
+      "Effect": "Allow",
+      "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"],
+      "Resource": "arn:aws:iam::111122223333:role/app/*",
+      "Condition": { "StringEquals": {
+        "iam:PermissionsBoundary": "arn:aws:iam::111122223333:policy/AppBoundary" } }
+    },
+    {
+      "Sid": "NoBoundaryTampering",
+      "Effect": "Deny",
+      "Action": ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion",
+                 "iam:DeletePolicy", "iam:SetDefaultPolicyVersion"],
+      "Resource": ["arn:aws:iam::111122223333:policy/AppBoundary", "arn:aws:iam::111122223333:role/*"]
+    }
+  ]
+}</code></pre>
+<p>Kết hợp IAM path (<code>/app/</code>) để giới hạn phạm vi role được tạo và iam:PassRole.</p>
+<h3>Session policy, session tags, source identity</h3>
+<ul><li>Session policy (inline Policy hoặc PolicyArns khi AssumeRole/AssumeRoleWithSAML/AssumeRoleWithWebIdentity/GetFederationToken): quyền hiệu lực = giao của quyền role và session policy. Dùng để một role chung phục vụ nhiều tenant với quyền thu hẹp theo tenant.</li>
+<li>Session tags: truyền tag khi assume (cần <code>sts:TagSession</code> trong trust policy), dùng làm aws:PrincipalTag cho ABAC. Transitive tags được giữ qua role chaining.</li>
+<li>Source identity: đặt một lần (cần <code>sts:SetSourceIdentity</code>), giữ nguyên qua role chaining, ghi trong CloudTrail → truy vết người thật đứng sau role.</li>
+<li>Role chaining: session tối đa 1 giờ, bất kể MaxSessionDuration của role.</li></ul>
+<h3>Trust policy và confused deputy</h3>
+<pre><code class="language-json">{
+  "Effect": "Allow",
+  "Principal": { "AWS": "arn:aws:iam::999988887777:root" },
+  "Action": "sts:AssumeRole",
+  "Condition": { "StringEquals": { "sts:ExternalId": "customer-12345" } }
+}</code></pre>
+<ul><li>External ID: chống confused deputy khi bên thứ ba (SaaS) assume role vào account của bạn.</li>
+<li>Service principal truy cập tài nguyên thay mặt bạn: dùng <code>aws:SourceArn</code> / <code>aws:SourceAccount</code> / <code>aws:SourceOrgID</code> trong resource policy.</li>
+<li>Trust policy chỉ định <code>:root</code> = ủy quyền cho account; admin của account đó còn phải cấp sts:AssumeRole cho identity cụ thể.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="ABAC, RBAC và condition key quan trọng">
+<summary><span class="t-title">ABAC, RBAC và condition key quan trọng</span></summary>
+<div class="body">
+<h3>RBAC vs ABAC</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">RBAC</th><th scope="col">ABAC</th></tr></thead><tbody>
+<tr><td>Cấp quyền theo</td><td>Vai trò/job function (policy liệt kê ARN cụ thể)</td><td>Thuộc tính (tag) của principal và tài nguyên</td></tr>
+<tr><td>Mở rộng</td><td>Thêm tài nguyên/dự án → sửa policy</td><td>Tài nguyên mới có tag đúng → tự có quyền</td></tr>
+<tr><td>Rủi ro</td><td>Policy phình to</td><td>Phải kiểm soát ai được gắn/sửa tag</td></tr></tbody></table></div>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["ec2:StartInstances", "ec2:StopInstances"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/Project": "${aws:PrincipalTag/Project}" } }
+    },
+    {
+      "Effect": "Deny",
+      "Action": ["ec2:CreateTags", "ec2:DeleteTags"],
+      "Resource": "*",
+      "Condition": { "ForAnyValue:StringEquals": { "aws:TagKeys": ["Project"] } }
+    }
+  ]
+}</code></pre>
+<p>Ba key tag: <code>aws:PrincipalTag</code> (tag của người gọi), <code>aws:ResourceTag</code> (tag hiện có của tài nguyên), <code>aws:RequestTag</code> + <code>aws:TagKeys</code> (tag gửi trong request — ép gắn tag khi tạo). Với IAM Identity Center, thuộc tính từ IdP thành session tag cho ABAC.</p>
+<h3>Condition key hay gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Key</th><th scope="col">Ý nghĩa / dùng khi</th></tr></thead><tbody>
+<tr><td>aws:PrincipalOrgID / aws:PrincipalOrgPaths</td><td>Chỉ principal thuộc org/OU được truy cập tài nguyên (thay cho liệt kê account)</td></tr>
+<tr><td>aws:ResourceOrgID / aws:ResourceOrgPaths</td><td>Principal chỉ được truy cập tài nguyên thuộc org mình (chống exfiltrate sang bucket ngoài)</td></tr>
+<tr><td>aws:SourceOrgID, aws:SourceAccount, aws:SourceArn</td><td>Service principal hành động thay mặt tài nguyên nào (confused deputy)</td></tr>
+<tr><td>aws:SourceVpce / aws:SourceVpc / aws:VpcSourceIp</td><td>Request phải đi qua endpoint/VPC cụ thể; IP private trong VPC (aws:SourceIp không dùng được cho traffic qua VPC endpoint)</td></tr>
+<tr><td>aws:VpceAccount / aws:VpceOrgID</td><td>Endpoint thuộc account/org của bạn</td></tr>
+<tr><td>aws:SecureTransport</td><td>Deny khi false để bắt buộc TLS</td></tr>
+<tr><td>aws:MultiFactorAuthPresent / aws:MultiFactorAuthAge</td><td>Yêu cầu MFA (dùng BoolIfExists khi deny để không chặn nhầm request không có key)</td></tr>
+<tr><td>aws:RequestedRegion</td><td>Giới hạn Region (cẩn thận dịch vụ global)</td></tr>
+<tr><td>aws:CalledVia / aws:ViaAWSService</td><td>Request do dịch vụ AWS gửi thay principal (ví dụ CloudFormation, Athena gọi S3)</td></tr>
+<tr><td>aws:PrincipalIsAWSService</td><td>Loại trừ service principal khỏi điều kiện data perimeter</td></tr>
+<tr><td>aws:PrincipalArn</td><td>Ngoại lệ cho role cụ thể (break-glass, pipeline)</td></tr>
+<tr><td>aws:TokenIssueTime</td><td>Thu hồi session cũ</td></tr>
+<tr><td>aws:SourceIdentity</td><td>Điều kiện theo danh tính gốc</td></tr>
+<tr><td>iam:PassedToService, iam:PermissionsBoundary</td><td>Kiểm soát PassRole, ép boundary</td></tr>
+<tr><td>kms:ViaService, kms:CallerAccount, kms:EncryptionContext:*</td><td>Xem section kms</td></tr></tbody></table></div>
+<p>Toán tử: <code>...IfExists</code> khi key có thể vắng mặt; <code>ForAllValues</code> trả true khi tập rỗng (cẩn thận), <code>ForAnyValue</code> cho key đa giá trị.</p>
+</div>
+</details>
+<details class="topic" data-track="Phân tích lỗi phân quyền và quyền thừa">
+<summary><span class="t-title">Phân tích lỗi phân quyền và quyền thừa</span></summary>
+<div class="body">
+<h3>Đọc thông báo AccessDenied</h3>
+<p>Nhiều dịch vụ trả thông báo nêu loại policy gây từ chối, ví dụ "...with an explicit deny in a service control policy", "...because no identity-based policy allows...", "...with an explicit deny in a resource control policy". Dùng để khoanh vùng nhanh tầng nào chặn.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thông báo / triệu chứng</th><th scope="col">Hướng xử lý</th></tr></thead><tbody>
+<tr><td>no identity-based policy allows</td><td>Thêm quyền cho role/user</td></tr>
+<tr><td>explicit deny in a service control policy</td><td>Xem SCP ở mọi cấp: root, từng OU cha, account (SCP kế thừa theo kiểu giao)</td></tr>
+<tr><td>explicit deny in a resource-based policy</td><td>Bucket policy/key policy có Deny (aws:SourceVpce, aws:PrincipalOrgID...)</td></tr>
+<tr><td>no permissions boundary allows</td><td>Boundary không bao gồm action</td></tr>
+<tr><td>Cross-account S3 GetObject bị từ chối dù bucket policy đúng</td><td>Thiếu identity policy ở account gọi; hoặc object mã hóa SSE-KMS mà thiếu quyền key; hoặc object do account khác sở hữu (ACL cũ)</td></tr>
+<tr><td>AssumeRole thất bại</td><td>Trust policy, sts:ExternalId, sts:TagSession thiếu, STS Regional endpoint bị tắt, SCP chặn sts:AssumeRole</td></tr></tbody></table></div>
+<h3>Công cụ</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Dùng cho</th></tr></thead><tbody>
+<tr><td>IAM Policy Simulator</td><td>Mô phỏng identity policy, boundary, một số resource policy và SCP với context key giả lập — debug trước khi triển khai</td></tr>
+<tr><td>Access Analyzer policy validation</td><td>Lỗi cú pháp, cảnh báo bảo mật, gợi ý best practice khi viết policy</td></tr>
+<tr><td>Custom policy checks</td><td>CheckNoNewAccess (bản mới có thêm quyền?), CheckAccessNotGranted (có cấp action nhạy cảm?), CheckNoPublicAccess (resource policy có public?) — tích hợp CI/CD</td></tr>
+<tr><td>External access analyzer</td><td>Tài nguyên chia sẻ ra ngoài zone of trust (account hoặc org): S3, IAM role, KMS key, Lambda, SQS, SNS, Secrets Manager, EBS/RDS snapshot, ECR, EFS, DynamoDB. Regional</td></tr>
+<tr><td>Internal access analyzer</td><td>Principal nào trong org truy cập được tài nguyên quan trọng được chọn (S3, RDS snapshot, DynamoDB)</td></tr>
+<tr><td>Unused access analyzer</td><td>Role, access key, password, permission không dùng; có phí theo số identity</td></tr>
+<tr><td>Policy generation</td><td>Sinh policy least-privilege từ CloudTrail activity</td></tr>
+<tr><td>Last accessed information / credential report</td><td>Dịch vụ/action dùng lần cuối; trạng thái password, key, MFA</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Cho dev tự tạo IAM role cho Lambda nhưng không thể tạo role mạnh hơn mình</td><td>Permission boundary + điều kiện iam:PermissionsBoundary + deny sửa boundary</td><td>SCP áp cho cả account, không ủy quyền chi tiết theo người.</td></tr>
+<tr><td>User có AdministratorAccess vẫn bị AccessDenied với ec2:RunInstances ở eu-west-3</td><td>SCP giới hạn Region (aws:RequestedRegion)</td><td>Identity policy không thắng được SCP.</td></tr>
+<tr><td>Hàng trăm dự án, muốn quyền tự áp dụng cho tài nguyên mới, không sửa policy</td><td>ABAC với aws:PrincipalTag = aws:ResourceTag + chặn sửa tag</td><td>RBAC phải cập nhật ARN liên tục.</td></tr>
+<tr><td>Bucket chỉ cho principal trong tổ chức, account mới tự động có quyền</td><td>Bucket policy điều kiện aws:PrincipalOrgID</td><td>Liệt kê từng account ID không mở rộng được.</td></tr>
+<tr><td>SaaS bên thứ ba cần assume role vào account của bạn an toàn</td><td>Trust policy với account của SaaS + sts:ExternalId duy nhất</td><td>Bẫy: tạo IAM user và đưa access key.</td></tr>
+<tr><td>Một role chung cho ứng dụng multi-tenant, mỗi request chỉ thấy prefix S3 của tenant</td><td>Session policy (hoặc session tag + ABAC) khi AssumeRole</td><td>Tạo một role cho mỗi tenant không mở rộng được.</td></tr>
+<tr><td>Chặn pipeline merge policy IAM làm phát sinh quyền mới hoặc cấp iam:PassRole</td><td>Access Analyzer CheckNoNewAccess / CheckAccessNotGranted trong CI</td><td>Policy validation chỉ kiểm tra cú pháp/best practice.</td></tr>
+<tr><td>Tìm role không dùng 90 ngày trong toàn org</td><td>Access Analyzer unused access analyzer (org zone)</td><td>Credential report chỉ cho IAM user, theo từng account.</td></tr>
+<tr><td>Cần truy vết người thật đã thao tác qua chuỗi role</td><td>Source identity (sts:SetSourceIdentity)</td><td>Session name có thể bị đổi ở mỗi lần assume.</td></tr>
+<tr><td>Ngăn principal của org ghi dữ liệu vào bucket S3 của tổ chức khác</td><td>SCP/endpoint policy điều kiện aws:ResourceOrgID</td><td>aws:PrincipalOrgID kiểm soát phía người gọi vào tài nguyên của bạn, không phải chiều ngược lại.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-iam-advanced" class="exam-tips"><h3 id="exam-tips-iam-advanced">Tóm tắt</h3><div class="body">
+<ul><li>Thứ tự: explicit Deny → RCP → SCP → resource-based → identity-based → boundary → session policy.</li>
+<li>Cùng account: identity hoặc resource policy là đủ (trừ KMS key policy, trust policy). Cross-account: cần cả hai phía.</li>
+<li>SCP/RCP/boundary/session policy không cấp quyền; SCP/RCP không tác động service-linked role và management account.</li>
+<li>ABAC: PrincipalTag/ResourceTag/RequestTag/TagKeys + khóa việc sửa tag. Data perimeter: PrincipalOrgID, ResourceOrgID, SourceVpce, SourceArn/SourceAccount.</li>
+<li>Debug: đọc thông báo AccessDenied, Policy Simulator, Access Analyzer (external, internal, unused, custom checks, policy generation).</li></ul>
+</div></aside>

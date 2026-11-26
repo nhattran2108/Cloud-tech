@@ -1,0 +1,110 @@
+<details class="topic" data-track="Billing account và liên kết project">
+<summary><span class="t-title">Billing account và liên kết project</span></summary>
+<div class="body">
+<h3>Mô hình</h3>
+<pre class="flow-diagram"><code class="language-text">Payments profile (thông tin thanh toán pháp nhân)
+└── Cloud Billing account (self-serve: thẻ/tài khoản; invoiced: hóa đơn tháng)
+    ├── Project a-prod    ← mỗi project gắn tối đa 1 billing account tại một thời điểm
+    ├── Project a-dev
+    └── Project data-prod
+(Billing account có thể là subaccount của reseller)</code></pre>
+<ul><li>Một billing account trả tiền cho nhiều project; một project chỉ link <strong>một</strong> billing account.</li>
+<li>Project không có billing (hoặc billing bị tắt) → các dịch vụ trả phí bị dừng; resource có thể bị xóa nếu không khôi phục billing.</li>
+<li>Tạo nhiều billing account khi cần tách hóa đơn theo pháp nhân, đơn vị kinh doanh, hoặc tách chi phí khách hàng.</li>
+<li>Billing account có IAM riêng, <strong>không</strong> nằm trong project; có thể gắn dưới organization để quản lý tập trung.</li></ul>
+<h3>Role billing quan trọng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Gán ở</th><th scope="col">Cho phép</th></tr></thead><tbody><tr><td>Billing Account Creator</td><td>Organization</td><td>Tạo billing account mới</td></tr>
+<tr><td>Billing Account Administrator</td><td>Billing account</td><td>Quản trị toàn bộ: IAM billing, link/unlink project, budget, export, xem chi phí</td></tr>
+<tr><td>Billing Account User</td><td>Billing account</td><td>Link project vào billing account này</td></tr>
+<tr><td>Billing Account Viewer</td><td>Billing account</td><td>Xem chi phí, giao dịch (kế toán, kiểm toán)</td></tr>
+<tr><td>Billing Account Costs Manager</td><td>Billing account</td><td>Quản lý budget, export, xem chi phí; không quản trị IAM/thanh toán</td></tr>
+<tr><td>Project Billing Manager</td><td>Project / folder / org</td><td>Gắn/gỡ billing account cho project, không có quyền khác trên resource</td></tr></tbody></table></div>
+<p><strong>Link project vào billing account cần đồng thời</strong>: quyền trên project (Owner hoặc Project Billing Manager) <em>và</em> Billing Account User (hoặc Administrator) trên billing account.</p>
+<pre><code class="language-bash">gcloud billing accounts list
+gcloud billing projects link a-prod-4821 --billing-account=0X0X0X-0X0X0X-0X0X0X
+gcloud billing projects describe a-prod-4821     # billingEnabled: true/false
+gcloud billing projects unlink a-dev-1234         # tắt billing (dịch vụ trả phí dừng)</code></pre>
+<h3>So với AWS</h3>
+<p>AWS gộp billing theo management account của Organizations (consolidated billing). Google Cloud tách <strong>billing account</strong> thành resource riêng: project nào cũng chọn được billing account bất kỳ mà người link có quyền, không phụ thuộc vị trí trong resource hierarchy.</p>
+</div>
+</details>
+<details class="topic" data-track="Budget, alert và spend cap">
+<summary><span class="t-title">Budget, alert và spend cap</span></summary>
+<div class="body">
+<h3>Budget (alerts-only)</h3>
+<ul><li>Phạm vi: toàn billing account, hoặc một số folder/organization/project, dịch vụ, hoặc một label (label chỉ cho budget cấp billing account).</li>
+<li>Số tiền: cố định, hoặc theo chi tiêu tháng trước.</li>
+<li>Threshold mặc định: <strong>50%, 90%, 100%</strong> theo chi tiêu thực tế; thêm được threshold <em>forecasted</em> (dự báo cuối kỳ vượt mức).</li>
+<li>Email mặc định tới Billing Account Administrator và Billing Account User; thêm người khác qua <strong>Cloud Monitoring notification channel</strong>.</li>
+<li><strong>Budget alert không tự dừng chi tiêu.</strong> Muốn tự động hành động: gửi notification tới <strong>Pub/Sub topic</strong> → Cloud Run function xử lý (ví dụ gỡ billing khỏi project, gửi Slack).</li>
+<li>Tạo/sửa budget cần Billing Account Administrator hoặc Billing Account Costs Manager.</li></ul>
+<pre><code class="language-bash">gcloud billing budgets create \
+    --billing-account=0X0X0X-0X0X0X-0X0X0X \
+    --display-name="a-prod monthly" \
+    --budget-amount=1000USD \
+    --filter-projects=projects/a-prod-4821 \
+    --threshold-rule=percent=0.5 \
+    --threshold-rule=percent=0.9 \
+    --threshold-rule=percent=1.0,basis=forecasted-spend \
+    --notifications-rule-pubsub-topic=projects/a-prod-4821/topics/budget-alerts</code></pre>
+<h3>Tự động phản ứng khi vượt budget</h3>
+<div class="flow"><div class="node">Budget vượt threshold</div>
+<div class="arrow">↓</div>
+<div class="node">Pub/Sub topic nhận message JSON (costAmount, budgetAmount...)</div>
+<div class="arrow">↓</div>
+<div class="node">Cloud Run function</div>
+<div class="arrow">↓</div>
+<div class="node">Gửi chat / gỡ billing khỏi project (dừng dịch vụ trả phí — có thể làm mất resource)</div></div>
+<h3>Spend cap budget</h3>
+<p>Loại budget mới (Preview tại thời điểm viết) cho một số dịch vụ hỗ trợ: khi chi phí vượt 100% thì <strong>tạm dừng dịch vụ đó</strong> trong project cho tới khi gỡ cap thủ công. Phạm vi chỉ một project + một dịch vụ; không áp cho billing account/folder/label; chi phí cố định của resource lưu trữ, compute vẫn tiếp tục phát sinh. Với đề thi, mặc định hiểu "budget = cảnh báo, không chặn".</p>
+<h3>Công cụ quản lý chi phí khác</h3>
+<ul><li>Billing reports, Cost table: xem theo project/service/SKU/label.</li>
+<li>Pricing Calculator: ước tính trước khi triển khai.</li>
+<li>Committed use discounts (resource-based, spend-based) và sustained use discounts cho Compute Engine.</li>
+<li>FinOps hub, recommender (idle VM, rightsizing) — xem section Monitoring/Active Assist.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Billing export sang BigQuery">
+<summary><span class="t-title">Billing export sang BigQuery</span></summary>
+<div class="body">
+<h3>Loại export</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Export</th><th scope="col">Nội dung</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Standard usage cost</td><td>Chi phí theo service, SKU, project, label, location, credit</td><td>Phân tích xu hướng, dashboard chi phí theo team</td></tr>
+<tr><td>Detailed usage cost</td><td>Như standard + chi phí cấp <strong>resource</strong> (từng VM, disk...)</td><td>Tìm resource cụ thể gây tốn tiền</td></tr>
+<tr><td>Pricing</td><td>Bảng giá SKU, tier, đơn vị</td><td>Join để tính giá, so sánh giá niêm yết/thỏa thuận</td></tr>
+<tr><td>CUD metadata (Preview)</td><td>Thông tin committed use discount hằng ngày</td><td>Phân tích độ phủ cam kết</td></tr></tbody></table></div>
+<h3>Lưu ý cấu hình</h3>
+<ul><li>Bật tại <strong>Billing → Billing export</strong>, chọn project chứa dataset và dataset BigQuery đích (cần Billing Account Administrator/Costs Manager + quyền BigQuery trên project đích).</li>
+<li>Dataset <strong>multi-region (US/EU)</strong>: khi bật lần đầu được backfill dữ liệu từ đầu tháng trước. Dataset <strong>regional</strong>: chỉ có dữ liệu từ lúc bật, không backfill. Location dataset không đổi được — chọn đúng từ đầu.</li>
+<li>Bật càng sớm càng tốt: dữ liệu trước thời điểm bật (ngoài phạm vi backfill) không lấy lại được qua export.</li>
+<li>Đổi dataset đích không chuyển dữ liệu cũ — phải tự join hai dataset.</li>
+<li>Dùng <strong>label</strong> (env, team, cost-center) trên resource/project để group chi phí trong truy vấn.</li></ul>
+<pre><code class="language-bash">bq query --use_legacy_sql=false '
+SELECT project.id AS project, service.description AS service,
+       ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_cost
+FROM `billing-admin.billing_ds.gcp_billing_export_v1_XXXXXX`
+WHERE invoice.month = "202611"
+GROUP BY project, service
+ORDER BY net_cost DESC'</code></pre>
+<p>Trực quan hóa: Looker Studio đọc trực tiếp bảng export.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Developer tạo được project nhưng không bật được Compute Engine vì "billing not enabled"</td><td>Người có Billing Account User (+ quyền trên project) link project vào billing account</td><td>Owner của project chưa đủ nếu không có quyền trên billing account</td></tr>
+<tr><td>Team tài chính cần xem chi phí nhưng không được sửa gì</td><td>Billing Account Viewer trên billing account</td><td>Project Viewer không thấy hóa đơn billing account</td></tr>
+<tr><td>Cần dừng chi tiêu tự động khi dự án sandbox vượt ngân sách</td><td>Budget → Pub/Sub → Cloud Run function gỡ billing (hoặc spend cap cho dịch vụ hỗ trợ)</td><td>Budget alert email không tự chặn chi tiêu</td></tr>
+<tr><td>Báo trước khi chi tiêu dự kiến vượt mức trước cuối tháng</td><td>Threshold rule dạng forecasted spend</td><td>Threshold actual chỉ báo khi đã vượt</td></tr>
+<tr><td>Phân tích chi phí theo team bằng SQL, tìm VM nào tốn nhất</td><td>Billing export sang BigQuery (detailed usage cost) + label</td><td>Billing reports không truy vấn linh hoạt; standard export thiếu chi tiết resource</td></tr>
+<tr><td>Muốn có dữ liệu chi phí tháng trước ngay khi bật export</td><td>Dataset BigQuery multi-region (US/EU)</td><td>Dataset regional không backfill</td></tr>
+<tr><td>Hai công ty con cần hóa đơn riêng nhưng dùng chung organization</td><td>Hai billing account, link project tương ứng</td><td>Label chỉ tách báo cáo, không tách hóa đơn</td></tr>
+<tr><td>Quản lý viên dự án (không phải billing admin) cũng phải nhận email budget</td><td>Thêm Cloud Monitoring email notification channel vào budget</td><td>Không cần cấp role billing cho họ</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-billing" class="exam-tips"><h3 id="exam-tips-billing">Tóm tắt</h3><div class="body">
+<ul><li>Project link đúng một billing account; link cần quyền ở cả project và billing account (Billing Account User).</li>
+<li>Budget mặc định 50/90/100% actual; có forecasted; chỉ cảnh báo — muốn hành động dùng Pub/Sub + function.</li>
+<li>Spend cap (Preview, dịch vụ hỗ trợ) mới tạm dừng dịch vụ khi vượt 100%.</li>
+<li>Billing export → BigQuery: standard, detailed (cấp resource), pricing; multi-region dataset có backfill.</li>
+<li>Label để phân bổ chi phí; billing account riêng để tách hóa đơn.</li></ul>
+</div></aside>

@@ -1,0 +1,201 @@
+<details class="topic" data-track="AWS Snow Family">
+<summary><span class="t-title">[Không nhận khách hàng mới] AWS Snow Family</span></summary>
+<div class="body">
+<p>Lưu ý về tình trạng dịch vụ:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Tình trạng</th></tr></thead><tbody><tr><td>AWS Snowcone</td><td>Ngừng cung cấp từ 12/11/2024, kết thúc hỗ trợ từ 12/11/2025.</td></tr>
+<tr><td>AWS Snowball Edge</td><td>Không nhận khách hàng mới từ 07/11/2025.</td></tr>
+<tr><td>AWS Snow Family</td><td>Không còn cung cấp thiết bị cho khách hàng mới.</td></tr></tbody></table></div>
+<p>AWS khuyến nghị sử dụng DataSync, AWS Data Transfer Terminal hoặc AWS Outposts tùy nhu cầu. </p>
+<p>AWS Snowball Edge Developer Guide+2</p>
+<h3>Tổng quan</h3>
+<p>AWS Snow Family sử dụng thiết bị vật lý để chuyển lượng lớn dữ liệu hoặc xử lý dữ liệu tại nơi có kết nối Internet hạn chế.</p>
+<pre class="flow-diagram"><code class="language-text">Snowball Edge
+Tạo Job → Nhận thiết bị
+              ↓
+       Copy dữ liệu On-premises
+              ↓
+       Gửi thiết bị về AWS
+              ↓
+          Import vào S3</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Storage Optimized</td><td>Chuyển lượng lớn dữ liệu.</td></tr>
+<tr><td>Compute Optimized</td><td>Xử lý dữ liệu tại chỗ, Edge Computing, ML Inference.</td></tr></tbody></table></div>
+<p>Dữ liệu trên thiết bị được mã hóa. Muốn lưu trữ Archive, import vào S3 trước rồi sử dụng Lifecycle Rules để chuyển sang Glacier.</p>
+<p>Dùng khi: Chuyển hàng trăm TB dữ liệu nhưng đường truyền mạng quá chậm hoặc không có Internet.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Giải pháp thay thế</th></tr></thead><tbody><tr><td>Online Data Transfer</td><td>AWS DataSync</td></tr>
+<tr><td>Physical Data Transfer</td><td>AWS Data Transfer Terminal</td></tr>
+<tr><td>Edge Computing</td><td>AWS Outposts</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Amazon FSx managed file systems">
+<summary><span class="t-title">Amazon FSx managed file systems</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>Amazon FSx cung cấp các Managed File System chuyên biệt, giúp sử dụng những tính năng và giao thức filesystem có sẵn mà không cần tự vận hành máy chủ lưu trữ.</p>
+<h3>Các loại Amazon FSx</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Protocol / Tính năng</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>FSx for Windows File Server</td><td>SMB, NTFS, Active Directory</td><td>Windows File Share</td></tr>
+<tr><td>FSx for Lustre</td><td>Parallel File System, tích hợp S3</td><td>HPC, AI/ML, Media Processing</td></tr>
+<tr><td>FSx for NetApp ONTAP</td><td>NFS, SMB, iSCSI</td><td>NetApp Migration, Multi-protocol</td></tr>
+<tr><td>FSx for OpenZFS</td><td>NFS, Snapshot, Clone, Compression</td><td>Linux/ZFS, Low Latency</td></tr></tbody></table></div>
+<h3>FSx for Windows File Server</h3>
+<p>Managed File System hỗ trợ SMB và tích hợp Active Directory.</p>
+<div class="flow"><div class="node">Windows / Linux Client</div>
+<div class="arrow">↓ SMB</div>
+<div class="node">FSx for Windows File Server</div>
+<div class="arrow">↓</div>
+<div class="node">Active Directory Authentication</div></div>
+<p>Hỗ trợ NTFS Permissions, ACL, User Quota và Single-AZ/Multi-AZ Deployment. On-premises có thể truy cập qua VPN hoặc Direct Connect.</p>
+<h3>FSx for Lustre</h3>
+<p>Parallel File System hiệu năng cao, cho phép nhiều máy xử lý dữ liệu đồng thời.</p>
+<div class="flow"><div class="node">S3 Dataset</div>
+<div class="arrow">↕ Data Repository Association</div>
+<div class="node">FSx for Lustre</div>
+<div class="arrow">↕</div>
+<div class="node">EC2 / HPC / ML Training</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Deployment</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Scratch</td><td>Xử lý tạm thời, không có cơ chế bảo vệ dữ liệu như Persistent.</td></tr>
+<tr><td>Persistent</td><td>Lưu trữ lâu dài, có cơ chế bảo vệ khi File Server gặp lỗi.</td></tr></tbody></table></div>
+<p>Intelligent-Tiering: Tự động chuyển dữ liệu giữa các tầng lưu trữ theo tần suất truy cập.</p>
+<div class="flow"><div class="node">Frequent Access</div>
+<div class="arrow">↓ 30 ngày không truy cập</div>
+<div class="node">Infrequent Access</div>
+<div class="arrow">↓ 90 ngày không truy cập</div>
+<div class="node">Archive Instant Access</div></div>
+<h3>FSx for NetApp ONTAP &amp; OpenZFS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>NetApp ONTAP</td><td>Multi-protocol, Snapshot, Clone và tự động Tiering giữa SSD và Capacity Pool.</td></tr>
+<tr><td>OpenZFS</td><td>NFS, độ trễ thấp, Snapshot, Clone và Compression.</td></tr></tbody></table></div>
+<p>Phù hợp migrate ứng dụng đang sử dụng NetApp hoặc ZFS lên AWS mà vẫn giữ các tính năng filesystem tương ứng.</p>
+<h3>So sánh các loại FSx</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">FSx</th><th scope="col">Deployment</th><th scope="col">Storage</th><th scope="col">Tích hợp S3</th></tr></thead><tbody><tr><td>Windows</td><td>Single/Multi-AZ</td><td>SSD, HDD</td><td>DataSync</td></tr>
+<tr><td>Lustre</td><td>Single-AZ File Server</td><td>SSD, HDD, Intelligent-Tiering</td><td>Data Repository Association</td></tr>
+<tr><td>ONTAP</td><td>Single/Multi-AZ</td><td>SSD + Capacity Pool</td><td>S3 Access Points</td></tr>
+<tr><td>OpenZFS</td><td>Single/Multi-AZ</td><td>SSD, Intelligent-Tiering</td><td>S3 Access Points, DataSync</td></tr></tbody></table></div>
+<p>Lustre Intelligent-Tiering có dữ liệu được lưu trữ bền vững qua nhiều AZ, nhưng File Server vẫn chạy trong một AZ.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS Storage Gateway">
+<summary><span class="t-title">AWS Storage Gateway</span></summary>
+<div class="body">
+<h3>Tổng quan</h3>
+<p>AWS Storage Gateway kết nối hệ thống On-premises với AWS Storage, cho phép ứng dụng tiếp tục sử dụng các giao thức File, Block hoặc Tape quen thuộc.</p>
+<div class="flow"><div class="node">On-premises Application</div>
+<div class="arrow">↓</div>
+<div class="node">Storage Gateway + Local Cache</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Storage</div></div>
+<p>Local Cache giúp truy cập nhanh dữ liệu thường xuyên sử dụng.</p>
+<h3>Các loại Storage Gateway</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Gateway</th><th scope="col">Protocol</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>S3 File Gateway</td><td>NFS, SMB</td><td>Truy cập S3 Object dưới dạng File Share.</td></tr>
+<tr><td>Volume Gateway</td><td>iSCSI</td><td>Cung cấp Block Storage và Cloud Backup.</td></tr>
+<tr><td>Tape Gateway</td><td>iSCSI VTL</td><td>Thay thế băng từ vật lý bằng Virtual Tape.</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">S3 File Gateway
+On-premises App → NFS/SMB → File Gateway → S3</code></pre>
+<p>Ứng dụng nhìn thấy File System, nhưng dữ liệu trên AWS được lưu dưới dạng S3 Object. Hỗ trợ tích hợp AD khi sử dụng SMB.</p>
+<h3>Volume Gateway</h3>
+<p>Cung cấp Block Storage qua iSCSI, hỗ trợ hai chế độ:</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Cached Volumes</th><th scope="col">Stored Volumes</th></tr></thead><tbody><tr><td>Dữ liệu chính</td><td>AWS</td><td>On-premises</td></tr>
+<tr><td>Local Storage</td><td>Cache dữ liệu thường dùng</td><td>Toàn bộ dữ liệu</td></tr>
+<tr><td>Backup</td><td>EBS Snapshot</td><td>EBS Snapshot</td></tr>
+<tr><td>Mục đích</td><td>Giảm dung lượng On-premises</td><td>Truy cập toàn bộ dữ liệu với Local Latency</td></tr></tbody></table></div>
+<p>Cached Volumes:</p>
+<div class="flow flow-h"><span class="node">On-premises Cache</span>
+<span class="arrow">↔</span>
+<span class="node">AWS (Full Data)</span></div>
+<p>Stored Volumes:</p>
+<div class="flow flow-h"><span class="node">On-premises (Full Data)</span>
+<span class="arrow">→</span>
+<span class="node">AWS Backup</span></div>
+<h3>Tape Gateway</h3>
+<p>Cung cấp Virtual Tape Library (VTL) để phần mềm backup hiện có tiếp tục hoạt động mà không cần băng từ vật lý.</p>
+<div class="flow"><div class="node">Backup Software</div>
+<div class="arrow">↓ iSCSI</div>
+<div class="node">Tape Gateway</div>
+<div class="arrow">↓</div>
+<div class="node">Virtual Tape → S3 Glacier Flexible / Deep Archive</div></div>
+<h3>[Không nhận khách hàng mới] Amazon FSx File Gateway</h3>
+<p>Kết nối On-premises với FSx for Windows File Server, có Local Cache để tăng tốc truy cập.</p>
+<p>AWS ngừng cung cấp cho khách hàng mới từ 28/10/2024. Khách hàng hiện hữu vẫn có thể sử dụng. </p>
+<p>AWS Storage Gateway+1</p>
+</div>
+</details>
+<details class="topic" data-track="AWS DataSync &amp; Transfer Family">
+<summary><span class="t-title">AWS DataSync &amp; Transfer Family</span></summary>
+<div class="body">
+<h3>AWS DataSync</h3>
+<p>Managed Data Transfer Service giúp di chuyển và đồng bộ lượng lớn dữ liệu giữa các hệ thống Storage qua mạng.</p>
+<div class="flow"><div class="node">On-premises NAS</div>
+<div class="arrow">↓ NFS / SMB</div>
+<div class="node">DataSync Agent</div>
+<div class="arrow">↓ DataSync Task</div>
+<div class="node">S3 / EFS / FSx</div></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chức năng</th></tr></thead><tbody><tr><td>Protocol</td><td>NFS, SMB, HDFS, Object Storage.</td></tr>
+<tr><td>Scheduling</td><td>Chạy Transfer Task theo lịch.</td></tr>
+<tr><td>Data Verification</td><td>Kiểm tra tính toàn vẹn dữ liệu.</td></tr>
+<tr><td>Bandwidth Limit</td><td>Giới hạn băng thông sử dụng.</td></tr>
+<tr><td>Metadata</td><td>Giữ Metadata và Permissions khi Source/Destination hỗ trợ.</td></tr>
+<tr><td>Encryption</td><td>Mã hóa dữ liệu khi truyền bằng TLS.</td></tr></tbody></table></div>
+<p>On-premises thường cần DataSync Agent; nhiều trường hợp AWS-to-AWS không cần Agent.</p>
+<p>Dùng khi: Migration NAS lên AWS, chuyển dữ liệu giữa Storage Service hoặc đồng bộ file định kỳ. Không phải cơ chế Real-time Replication.</p>
+<h3>AWS Transfer Family</h3>
+<p>Managed File Transfer Service cho phép người dùng hoặc đối tác truyền file bằng SFTP, FTP, FTPS hoặc AS2 mà không cần tự vận hành File Transfer Server.</p>
+<div class="flow"><div class="node">Partner / SFTP Client</div>
+<div class="arrow">↓</div>
+<div class="node">AWS Transfer Family</div>
+<div class="arrow">↓</div>
+<div class="node">S3 / EFS</div></div>
+<h3>SFTP Server vs SFTP Connector</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">SFTP Server</th><th scope="col">SFTP Connector</th></tr></thead><tbody><tr><td>Bên chủ động kết nối</td><td>Client bên ngoài</td><td>AWS</td></tr>
+<tr><td>Mục đích</td><td>Cung cấp SFTP Endpoint</td><td>Kết nối đến SFTP Server bên ngoài</td></tr>
+<tr><td>Storage</td><td>S3 / EFS</td><td>S3</td></tr></tbody></table></div>
+<p>SFTP Server:</p>
+<div class="flow flow-h"><span class="node">Partner Client</span>
+<span class="arrow">→</span>
+<span class="node">Transfer Family</span>
+<span class="arrow">→</span>
+<span class="node">S3</span></div>
+<p>SFTP Connector:</p>
+<pre class="flow-diagram"><code class="language-text">S3 → Transfer Family → Partner SFTP Server (SEND)
+S3 ← Transfer Family ← Partner SFTP Server (RETRIEVE)</code></pre>
+<h3>Identity Providers</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Cơ chế xác thực</th></tr></thead><tbody><tr><td>Service-managed</td><td>Username và SSH Public Key.</td></tr>
+<tr><td>Active Directory</td><td>Tài khoản AD qua Managed Microsoft AD hoặc AD Connector phù hợp.</td></tr>
+<tr><td>Custom IdP</td><td>Lambda/API Gateway tích hợp hệ thống xác thực riêng.</td></tr></tbody></table></div>
+<p>FTP không mã hóa dữ liệu và chỉ hỗ trợ Endpoint trong VPC. Ưu tiên SFTP hoặc FTPS cho dữ liệu nhạy cảm.</p>
+</div>
+</details>
+<details class="topic" data-track="AWS storage selection guide">
+<summary><span class="t-title">AWS storage selection guide</span></summary>
+<div class="body">
+<h3>Chọn Storage Service</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Dịch vụ</th></tr></thead><tbody><tr><td>Object, Backup, Data Lake, Static Content</td><td>Amazon S3</td></tr>
+<tr><td>Archive dài hạn</td><td>S3 Glacier</td></tr>
+<tr><td>Boot Disk, Database Disk</td><td>Amazon EBS</td></tr>
+<tr><td>Shared Linux File System</td><td>Amazon EFS</td></tr>
+<tr><td>Windows SMB + Active Directory</td><td>FSx for Windows</td></tr>
+<tr><td>HPC, AI/ML, Parallel File System</td><td>FSx for Lustre</td></tr>
+<tr><td>NetApp, NFS/SMB/iSCSI</td><td>FSx for NetApp ONTAP</td></tr>
+<tr><td>ZFS, NFS, Low Latency</td><td>FSx for OpenZFS</td></tr>
+<tr><td>Local Temporary Storage</td><td>Instance Store</td></tr></tbody></table></div>
+<h3>Chọn Data Transfer Service</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Dịch vụ</th></tr></thead><tbody><tr><td>Truy cập Hybrid Storage liên tục</td><td>Storage Gateway</td></tr>
+<tr><td>Migration dữ liệu qua mạng</td><td>DataSync</td></tr>
+<tr><td>Đồng bộ Storage theo lịch</td><td>DataSync</td></tr>
+<tr><td>Cung cấp SFTP Server cho đối tác</td><td>Transfer Family Server</td></tr>
+<tr><td>Chủ động kết nối SFTP Server bên ngoài</td><td>Transfer Family Connector</td></tr>
+<tr><td>Chuyển dữ liệu bằng thiết bị vật lý</td><td>Data Transfer Terminal hoặc Snowball Edge đối với khách hàng hiện hữu</td></tr>
+<tr><td>Kết nối mạng riêng đến AWS</td><td>Direct Connect / VPN</td></tr></tbody></table></div>
+<pre class="flow-diagram"><code class="language-text">Storage Gateway → Truy cập dữ liệu liên tục
+DataSync        → Copy / Sync dữ liệu
+Transfer Family → Trao đổi file
+Snow Family     → Vận chuyển dữ liệu vật lý
+Direct Connect  → Cung cấp đường kết nối mạng</code></pre>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-awsstorageextras" class="exam-tips"><h3 id="exam-tips-awsstorageextras">Tóm tắt</h3><div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Kiến thức chính</th></tr></thead><tbody><tr><td>Snow Family</td><td>Offline Data Transfer, Edge Computing. Không nhận khách hàng mới.</td></tr>
+<tr><td>FSx Windows</td><td>SMB và Active Directory.</td></tr>
+<tr><td>FSx Lustre</td><td>HPC, Parallel File System, tích hợp S3.</td></tr>
+<tr><td>FSx ONTAP</td><td>Multi-protocol, Auto Tiering.</td></tr>
+<tr><td>FSx OpenZFS</td><td>NFS, Low Latency, Snapshot/Clone.</td></tr>
+<tr><td>Storage Gateway</td><td>Hybrid Storage qua File, Block, Tape.</td></tr>
+<tr><td>DataSync</td><td>Migration và đồng bộ dữ liệu qua mạng.</td></tr>
+<tr><td>Transfer Family</td><td>Managed SFTP/FTP/FTPS/AS2.</td></tr></tbody></table></div>
+</div></aside>

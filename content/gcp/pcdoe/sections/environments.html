@@ -1,0 +1,111 @@
+<details class="topic" data-track="Quản lý nhiều môi trường &amp; ephemeral environment">
+<summary><span class="t-title">Quản lý nhiều môi trường &amp; ephemeral environment</span></summary>
+<div class="body">
+<h3>Nguyên tắc</h3>
+<ul><li>Tách <strong>project</strong> theo môi trường (dev / stg / prod) để cô lập IAM, quota, billing; prod chặt hơn bằng Org Policy và IAM ở folder.</li>
+<li><strong>Build once, deploy many</strong>: cùng một image digest được promote qua các môi trường; khác biệt chỉ nằm ở cấu hình (Kustomize overlay, Skaffold profile, Cloud Deploy target).</li>
+<li>Cấu hình lưu trong Git; secret ở Secret Manager; tham số theo môi trường ở Parameter Manager hoặc overlay.</li></ul>
+<pre class="flow-diagram"><code class="language-text">k8s/
+├── base/            deployment.yaml  service.yaml  kustomization.yaml
+└── overlays/
+    ├── dev/         kustomization.yaml (replicas: 1, resources nhỏ)
+    ├── staging/     kustomization.yaml
+    └── prod/        kustomization.yaml (replicas: 6, HPA, PDB)</code></pre>
+<h3>Ephemeral environment (môi trường tạm theo PR)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nền tảng</th><th scope="col">Cách làm</th></tr></thead><tbody><tr><td>Cloud Run</td><td>Deploy revision <code>--no-traffic --tag pr-123</code> → URL riêng <code>https://pr-123---svc-xxx.a.run.app</code>; xóa tag khi đóng PR</td></tr>
+<tr><td>GKE</td><td>Namespace riêng mỗi PR (<code>pr-123</code>), cleanup khi merge/đóng</td></tr>
+<tr><td>Hạ tầng đầy đủ</td><td>Terraform/Infra Manager tạo project hoặc stack tạm, gắn label <code>ttl</code>, job dọn dẹp định kỳ</td></tr></tbody></table></div>
+<p>Rủi ro chính của ephemeral environment là <strong>chi phí rò rỉ</strong> (không xóa) → tự động hóa teardown, gắn label, đặt budget alert cho project non-prod.</p>
+</div>
+</details>
+<details class="topic" data-track="GKE fleet, Config Sync &amp; Policy Controller">
+<summary><span class="t-title">GKE fleet, Config Sync &amp; Policy Controller</span></summary>
+<div class="body">
+<h3>Fleet</h3>
+<ul><li>Nhóm logic các cluster (GKE, GKE attached clusters, cluster ngoài Google Cloud) để quản lý chung. Mỗi project là <strong>fleet host project</strong> của tối đa một fleet; mỗi cluster thuộc một fleet.</li>
+<li><strong>Sameness</strong>: namespace cùng tên coi là một namespace trên toàn fleet; service cùng namespace + tên coi là một service; namespace + KSA cùng tên chia sẻ một identity → chỉ gom các cluster có mức tin cậy tương đương (ví dụ fleet prod riêng).</li>
+<li><strong>Team scope</strong>: chia fleet cho từng team, namespace giới hạn trong tập cluster.</li></ul>
+<h3>Tính năng theo fleet</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Config Sync</td><td>GitOps: đồng bộ cấu hình từ Git/OCI/Helm vào mọi cluster</td></tr>
+<tr><td>Policy Controller</td><td>Guardrail dựa trên OPA Gatekeeper: constraint template + constraint, policy bundle (ví dụ Pod Security Standards, CIS); chế độ audit hoặc deny</td></tr>
+<tr><td>Fleet Workload Identity</td><td>Danh tính thống nhất cho workload trên nhiều cluster</td></tr>
+<tr><td>Multi Cluster Ingress / multi-cluster Gateway</td><td>Cân bằng tải giữa các cluster, failover vùng</td></tr>
+<tr><td>Cloud Service Mesh</td><td>mTLS, traffic splitting, telemetry giữa service</td></tr>
+<tr><td>Rollout sequencing</td><td>Thứ tự nâng cấp giữa các nhóm cluster (dev → stg → prod)</td></tr>
+<tr><td>Connect gateway</td><td>Truy cập API server của cluster thành viên qua Google, kể cả cluster private</td></tr></tbody></table></div>
+<pre><code class="language-yaml"># Constraint Policy Controller: bắt mọi Deployment có label owner
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequiredLabels
+metadata:
+  name: require-owner-label
+spec:
+  enforcementAction: dryrun      # đổi thành deny khi sẵn sàng
+  match:
+    kinds:
+    - apiGroups: ["apps"]
+      kinds: ["Deployment"]
+  parameters:
+    labels:
+    - key: owner</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Nâng cấp &amp; vá lỗi an toàn: GKE, VM, serverless">
+<summary><span class="t-title">Nâng cấp &amp; vá lỗi an toàn: GKE, VM, serverless</span></summary>
+<div class="body">
+<h3>GKE release channel</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Channel</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td>Rapid</td><td>Phiên bản mới nhất sớm nhất; không thuộc GKE SLA — chỉ dùng thử nghiệm</td></tr>
+<tr><td>Regular (mặc định)</td><td>Cân bằng tính năng và ổn định; khuyến nghị cho đa số</td></tr>
+<tr><td>Stable</td><td>Nhận thay đổi cuối cùng, ưu tiên ổn định</td></tr>
+<tr><td>Extended</td><td>Hỗ trợ dài: 14 tháng chuẩn + khoảng 10 tháng mở rộng (tối đa 24 tháng)</td></tr></tbody></table></div>
+<p>Mẫu thường gặp: dev ở Rapid/Regular, prod ở Regular/Stable → phát hiện lỗi tương thích sớm trước khi bản đó tới prod. "No channel" đã deprecated.</p>
+<h3>Kiểm soát thời điểm nâng cấp</h3>
+<ul><li><strong>Maintenance window</strong>: khung giờ cho phép auto-upgrade.</li>
+<li><strong>Maintenance exclusion</strong>: "No upgrades" tối đa 90 ngày; "No minor upgrades" và "No minor or node upgrades" kéo dài tới hết thời gian hỗ trợ của phiên bản (cluster thuộc release channel). Bản vá bảo mật quan trọng vẫn có thể được áp.</li>
+<li>Rollout sequencing giữa các fleet/nhóm cluster.</li></ul>
+<h3>Chiến lược nâng cấp node pool</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Chiến lược</th><th scope="col">Cơ chế</th><th scope="col">Khi dùng</th></tr></thead><tbody><tr><td>Surge (mặc định)</td><td>Rolling theo <code>maxSurge</code> (mặc định 1) và <code>maxUnavailable</code> (mặc định 0); tôn trọng PDB tối đa 1 giờ</td><td>Đa số workload; ít tốn tài nguyên</td></tr>
+<tr><td>Blue-green</td><td>Tạo pool green → cordon blue → drain theo batch → soak (mặc định 1 giờ, tối đa 7 ngày) → xóa blue; rollback được trong lúc soak</td><td>Workload nhạy cảm, cần rollback nhanh; tạm thời tốn gấp đôi tài nguyên</td></tr>
+<tr><td>Autoscaled blue-green (Preview)</td><td>Pool green bắt đầu từ 0 node và scale dần</td><td>Batch cần chạy xong, tiết kiệm hơn blue-green thường</td></tr></tbody></table></div>
+<p>Autopilot luôn dùng surge, không đổi được. Luôn đặt <strong>PodDisruptionBudget</strong> và readiness probe để drain không làm gián đoạn.</p>
+<h3>VM và serverless</h3>
+<ul><li>Compute Engine: <strong>VM Manager OS patch management</strong> (patch job, patch deployment theo lịch, rollout theo zone) hoặc thay image qua MIG rolling update (immutable).</li>
+<li>Container: rebuild image khi base image có bản vá; Artifact Analysis cảnh báo CVE mới.</li>
+<li>Cloud Run / Cloud Run functions: hạ tầng do Google vá; bạn chịu trách nhiệm image/runtime và dependency. Mỗi môi trường thường là một service ở project riêng; thay đổi cấu hình tạo revision mới, rollback bằng chuyển traffic.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Cô lập môi trường chạy agent: GKE Agent Sandbox">
+<summary><span class="t-title">Cô lập môi trường chạy agent: GKE Agent Sandbox</span></summary>
+<div class="body">
+<h3>Bài toán</h3>
+<p>AI agent có thể sinh và thực thi code không tin cậy. Chạy trong container thường chia sẻ kernel với node → rủi ro thoát container. Cần cô lập kernel, khởi động nhanh, và quản lý vòng đời theo phiên.</p>
+<h3>Thành phần</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Resource</th><th scope="col">Ý nghĩa</th></tr></thead><tbody><tr><td><code>Sandbox</code></td><td>Pod có trạng thái, identity ổn định, storage bền; có thể suspend (xóa Pod, giữ volume)</td></tr>
+<tr><td><code>SandboxTemplate</code></td><td>Mẫu cấu hình Pod; controller tạo NetworkPolicy mặc định deny</td></tr>
+<tr><td><code>SandboxClaim</code></td><td>Yêu cầu một Sandbox; lấy từ warm pool hoặc tạo mới</td></tr>
+<tr><td><code>SandboxWarmPool</code></td><td>Giữ sẵn Sandbox đã khởi động → cấp phát thường dưới 1 giây</td></tr></tbody></table></div>
+<ul><li>Runtime cô lập: <strong>GKE Sandbox</strong> (gVisor) hoặc microVM. Pod không chạy runtime sandbox thì không có cô lập kernel.</li>
+<li>Pod snapshot (cần gVisor) cho phép lưu/khôi phục trạng thái để tạm dừng và tiếp tục.</li>
+<li>Hardening đi kèm: không mount token service account mặc định, giới hạn CPU/memory, cấm hostNetwork/hostPID/hostIPC, egress hạn chế.</li></ul>
+<p>Khi đề nói "agent thực thi code do LLM sinh ra, cần cô lập mạnh trên GKE" → Agent Sandbox / GKE Sandbox (gVisor), không phải chỉ dùng namespace riêng.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Muốn phát hiện sớm lỗi tương thích phiên bản GKE trước khi tới prod</td><td>Cluster dev ở release channel sớm hơn (Rapid/Regular), prod ở Stable/Regular</td><td>Tắt auto-upgrade prod (No channel) đã deprecated, gây nợ bảo mật</td></tr>
+<tr><td>Không cho nâng cấp GKE trong mùa sale cuối năm 3 tuần</td><td>Maintenance exclusion "No upgrades" (tối đa 90 ngày)</td><td>Maintenance window chỉ chọn giờ, không chặn cả giai đoạn</td></tr>
+<tr><td>Nâng cấp node pool nhưng cần rollback nhanh nếu ứng dụng lỗi</td><td>Blue-green node pool upgrade với soak time</td><td>Surge đã nâng node nào thì không rollback node đó</td></tr>
+<tr><td>Upgrade node làm gián đoạn vì nhiều Pod bị evict cùng lúc</td><td>Đặt PodDisruptionBudget + readiness probe; giữ maxUnavailable thấp</td><td>Tăng maxSurge không ngăn được evict đồng thời nếu thiếu PDB</td></tr>
+<tr><td>Bắt buộc mọi cluster trong fleet có label owner, thử trước không chặn</td><td>Policy Controller constraint với <code>enforcementAction: dryrun</code>, rồi deny</td><td>Org Policy không kiểm tra object Kubernetes</td></tr>
+<tr><td>Mỗi pull request cần URL preview Cloud Run không ảnh hưởng người dùng</td><td><code>gcloud run deploy --no-traffic --tag pr-N</code></td><td>Tạo service mới mỗi PR tốn công dọn và cấu hình IAM</td></tr>
+<tr><td>Vá OS định kỳ cho hàng trăm VM theo lịch, từng zone</td><td>VM Manager OS patch management (patch deployment)</td><td>SSH chạy script thủ công là toil</td></tr>
+<tr><td>Agent chạy code không tin cậy trên GKE, cần cô lập kernel và khởi động nhanh</td><td>Agent Sandbox với GKE Sandbox (gVisor) + warm pool</td><td>Namespace/NetworkPolicy không cô lập kernel</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-environments" class="exam-tips"><h3 id="exam-tips-environments">Tóm tắt</h3><div class="body">
+<ul><li>Project riêng mỗi môi trường; build once, promote cùng digest; khác biệt qua overlay/profile.</li>
+<li>Ephemeral env: Cloud Run tag + <code>--no-traffic</code>, namespace theo PR, TTL label + dọn tự động.</li>
+<li>Fleet + Config Sync + Policy Controller để quản lý cluster quy mô doanh nghiệp; sameness đòi hỏi mức tin cậy tương đương.</li>
+<li>GKE: release channel (Regular mặc định), maintenance window/exclusion, surge vs blue-green, PDB.</li>
+<li>Agent Sandbox: Sandbox/Template/Claim/WarmPool trên gVisor hoặc microVM.</li></ul>
+</div></aside>

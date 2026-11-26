@@ -1,0 +1,122 @@
+<details class="topic" data-track="IAM cho pipeline: role, PassRole &amp; least privilege">
+<summary><span class="t-title">IAM cho pipeline: role, PassRole &amp; least privilege</span></summary>
+<div class="body">
+<h3>Các role trong một pipeline</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Ai dùng</th><th scope="col">Quyền điển hình</th></tr></thead><tbody><tr><td>CodePipeline service role</td><td>CodePipeline</td><td>Đọc/ghi artifact bucket, gọi CodeBuild/CodeDeploy/CloudFormation, assume action role</td></tr>
+<tr><td>Action role (roleArn)</td><td>Một action cụ thể, thường ở account khác</td><td>Chỉ đủ cho action đó</td></tr>
+<tr><td>CodeBuild service role</td><td>Container build</td><td>Logs, artifact S3, ECR push, đọc secret cần thiết</td></tr>
+<tr><td>CloudFormation execution role</td><td>CloudFormation khi tạo resource</td><td>Quyền tạo resource của stack; pipeline cần <code>iam:PassRole</code> để giao role này</td></tr>
+<tr><td>CodeDeploy service role</td><td>CodeDeploy</td><td>Thao tác ASG, ELB, ECS, Lambda alias</td></tr>
+<tr><td>EC2 instance profile / ECS task role / Lambda role</td><td>Ứng dụng chạy</td><td>Quyền runtime của ứng dụng (không lẫn với quyền deploy)</td></tr></tbody></table></div>
+<h3>Kiểm soát quyền mà pipeline có thể cấp</h3>
+<ul><li><strong>iam:PassRole</strong> giới hạn theo ARN role (và điều kiện <code>iam:PassedToService</code>) — tránh pipeline giao role admin cho resource.</li>
+<li><strong>Permissions boundary</strong>: bắt buộc mọi role do pipeline/developer tạo phải gắn boundary (điều kiện <code>iam:PermissionsBoundary</code> trên <code>iam:CreateRole</code>) → không leo thang quyền.</li>
+<li>SCP chặn sửa/xóa role nền tảng (role pipeline, role bảo mật) trong account workload.</li>
+<li>Tách role deploy theo môi trường; Prod chỉ được assume từ pipeline (điều kiện trust trên principal ARN), không từ người dùng.</li></ul>
+<h3>IAM Access Analyzer trong pipeline</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Dùng để</th></tr></thead><tbody><tr><td>Policy validation</td><td>Kiểm tra cú pháp, cảnh báo bảo mật trong policy JSON/CloudFormation</td></tr>
+<tr><td>Custom policy checks: CheckNoNewAccess</td><td>Policy mới không rộng hơn phiên bản tham chiếu</td></tr>
+<tr><td>Custom policy checks: CheckAccessNotGranted</td><td>Policy không cấp action nhạy cảm chỉ định (ví dụ <code>iam:CreateUser</code>, <code>s3:DeleteBucket</code>)</td></tr>
+<tr><td>Custom policy checks: CheckNoPublicAccess</td><td>Resource policy không mở public</td></tr>
+<tr><td>External / unused access findings</td><td>Phát hiện chia sẻ ra ngoài và quyền không dùng sau khi deploy</td></tr></tbody></table></div>
+<p>Chạy check trong CodeBuild trước bước deploy (ví dụ với template đã synth); fail → chặn pipeline.</p>
+</div>
+</details>
+<details class="topic" data-track="CI bên ngoài AWS: OIDC &amp; credential tạm thời">
+<summary><span class="t-title">CI bên ngoài AWS: OIDC &amp; credential tạm thời</span></summary>
+<div class="body">
+<h3>GitHub Actions / GitLab CI qua OIDC</h3>
+<div class="flow"><div class="node">Workflow xin OIDC token từ GitHub</div>
+<div class="arrow">↓</div>
+<div class="node">sts:AssumeRoleWithWebIdentity vào role AWS</div>
+<div class="arrow">↓</div>
+<div class="node">Trust policy kiểm tra aud và sub (repo, branch, environment)</div>
+<div class="arrow">↓</div>
+<div class="node">Credential tạm thời, không lưu access key trong secret của CI</div></div>
+<pre><code class="language-text">"Condition": {
+  "StringEquals": {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:sub": "repo:my-org/my-repo:ref:refs/heads/main"
+  }
+}</code></pre>
+<p>Lỗi bảo mật thường gặp: điều kiện <code>sub</code> dùng wildcard quá rộng (<code>repo:my-org/*</code>) cho role Prod.</p>
+<h3>Các lựa chọn khác</h3>
+<ul><li>Jenkins/on-premises: IAM Roles Anywhere (chứng chỉ X.509) hoặc chạy agent trên EC2 với instance profile.</li>
+<li>CodeBuild làm runner cho GitHub Actions: dùng service role của CodeBuild.</li>
+<li>Tránh IAM user + access key dài hạn; nếu bắt buộc, rotate và giám sát qua Credential Report, Access Analyzer unused access.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Secrets Manager vs Parameter Store">
+<summary><span class="t-title">Secrets Manager vs Parameter Store</span></summary>
+<div class="body">
+<h3>So sánh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Secrets Manager</th><th scope="col">Parameter Store</th></tr></thead><tbody><tr><td>Mục đích</td><td>Secret cần rotation, vòng đời</td><td>Cấu hình + SecureString</td></tr>
+<tr><td>Rotation tự động</td><td>Có (managed rotation hoặc Lambda rotation function)</td><td>Không (tự xây)</td></tr>
+<tr><td>Kích thước</td><td>Tới 64 KB</td><td>Standard 4 KB, Advanced 8 KB</td></tr>
+<tr><td>Số lượng / chi phí</td><td>Tính phí mỗi secret + API call</td><td>Standard miễn phí (tới 10.000 parameter); Advanced tính phí (tới 100.000) và có parameter policy (expiration, notification)</td></tr>
+<tr><td>Cross-account</td><td>Resource policy + customer managed KMS key</td><td>Chia sẻ Advanced parameter qua AWS RAM</td></tr>
+<tr><td>Multi-Region</td><td>Replica secret</td><td>Không có replication sẵn</td></tr>
+<tr><td>Phân cấp</td><td>Tên tự do</td><td>Đường dẫn <code>/app/prod/db</code>, GetParametersByPath, versioning, label</td></tr></tbody></table></div>
+<h3>Rotation của Secrets Manager</h3>
+<div class="flow"><div class="node">createSecret: tạo version mới gắn nhãn AWSPENDING</div>
+<div class="arrow">↓</div>
+<div class="node">setSecret: cập nhật mật khẩu trên database/dịch vụ</div>
+<div class="arrow">↓</div>
+<div class="node">testSecret: thử đăng nhập bằng AWSPENDING</div>
+<div class="arrow">↓</div>
+<div class="node">finishSecret: chuyển AWSCURRENT sang version mới (bản cũ thành AWSPREVIOUS)</div></div>
+<ul><li>Lambda rotation trong VPC cần đường tới database và tới endpoint Secrets Manager (VPC endpoint hoặc NAT).</li>
+<li>Chiến lược single user vs alternating users (hai user luân phiên, tránh gián đoạn kết nối).</li>
+<li>Ứng dụng nên cache và lấy lại secret khi xác thực thất bại; không hard-code.</li>
+<li>RDS/Aurora có thể để RDS tự quản lý master password trong Secrets Manager.</li></ul>
+<h3>Cách tiêu thụ secret</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nơi dùng</th><th scope="col">Cách</th></tr></thead><tbody><tr><td>CodeBuild</td><td><code>env/secrets-manager</code>, <code>env/parameter-store</code> trong buildspec</td></tr>
+<tr><td>ECS</td><td><code>secrets</code> trong container definition (<code>valueFrom</code> ARN); task execution role cần quyền đọc + kms:Decrypt; giá trị chỉ lấy lúc task khởi động</td></tr>
+<tr><td>Lambda</td><td>SDK hoặc AWS Parameters and Secrets Lambda Extension (cache cục bộ)</td></tr>
+<tr><td>EKS</td><td>Secrets Store CSI Driver với AWS provider</td></tr>
+<tr><td>CloudFormation</td><td>Dynamic reference <code>{{resolve:secretsmanager:...}}</code>; <code>ssm-secure</code> chỉ hỗ trợ một số property; tạo secret ngẫu nhiên bằng <code>GenerateSecretString</code> + <code>AWS::SecretsManager::SecretTargetAttachment</code> + <code>RotationSchedule</code></td></tr></tbody></table></div>
+<p>Không truyền secret qua CloudFormation Parameter dạng plaintext; <code>NoEcho</code> chỉ che hiển thị, không thay thế secret store.</p>
+</div>
+</details>
+<details class="topic" data-track="KMS, ký artifact &amp; bảo vệ chuỗi cung ứng">
+<summary><span class="t-title">KMS, ký artifact &amp; bảo vệ chuỗi cung ứng</span></summary>
+<div class="body">
+<h3>KMS cho CI/CD</h3>
+<ul><li><strong>Key policy</strong> là điều kiện bắt buộc: principal phải được key policy cho phép (trực tiếp hoặc ủy quyền cho IAM của account).</li>
+<li>AWS managed key (<code>aws/s3</code>, <code>aws/secretsmanager</code>...) không sửa được key policy → không dùng cross-account. Cross-account luôn cần customer managed key.</li>
+<li><strong>Grant</strong>: ủy quyền tạm thời, có thể thu hồi (dịch vụ như EBS, Auto Scaling dùng grant).</li>
+<li>Rotation tự động key material (chu kỳ cấu hình được, mặc định 1 năm); key ID giữ nguyên, dữ liệu cũ vẫn giải mã được.</li>
+<li>Multi-Region key cho dữ liệu replicate; encryption context + điều kiện <code>kms:EncryptionContext</code> để giới hạn ngữ cảnh dùng key.</li>
+<li>Điều kiện <code>kms:ViaService</code>: chỉ cho dùng key qua dịch vụ cụ thể (ví dụ chỉ qua S3).</li></ul>
+<h3>Ký và xác minh</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Cơ chế</th></tr></thead><tbody><tr><td>Lambda code</td><td>AWS Signer signing profile + code signing configuration trên function (Enforce: chặn code không ký/không hợp lệ; Warn: chỉ log)</td></tr>
+<tr><td>Container image</td><td>AWS Signer với Notation; xác minh ở admission (EKS) hoặc trong pipeline</td></tr>
+<tr><td>Artifact S3</td><td>Versioning, SSE-KMS, bucket policy chỉ cho role pipeline ghi; Object Lock khi cần bất biến</td></tr></tbody></table></div>
+<h3>Bảo vệ pipeline</h3>
+<ul><li>Branch protection + review bắt buộc; pipeline Prod chỉ trigger từ nhánh/tag được bảo vệ.</li>
+<li>Quét secret bị commit nhầm (công cụ như git-secrets) trong pre-commit và CodeBuild.</li>
+<li>CloudTrail ghi mọi thay đổi pipeline (<code>UpdatePipeline</code>), manual approval (<code>PutApprovalResult</code>); EventBridge cảnh báo khi pipeline Prod bị sửa.</li>
+<li>Chạy CodeBuild trong VPC private, chỉ ra Internet qua NAT/proxy kiểm soát; dùng CodeArtifact/ECR pull through cache thay cho Internet trực tiếp.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Mật khẩu RDS phải tự đổi mỗi 30 ngày, ứng dụng không gián đoạn</td><td>Secrets Manager rotation (alternating users nếu cần)</td><td>Parameter Store không có rotation tự động</td></tr>
+<tr><td>Lưu 500 giá trị cấu hình không nhạy cảm, chi phí thấp nhất</td><td>Parameter Store Standard</td><td>Secrets Manager tính phí theo secret</td></tr>
+<tr><td>Account B cần đọc secret của account A</td><td>Resource policy trên secret + customer managed KMS key có key policy cho account B</td><td>Secret mã hóa bằng <code>aws/secretsmanager</code> không chia sẻ được</td></tr>
+<tr><td>GitHub Actions deploy lên AWS không lưu access key</td><td>IAM OIDC provider + role trust giới hạn <code>sub</code> theo repo/branch</td><td>IAM user access key trong GitHub secret là giải pháp cũ, rủi ro</td></tr>
+<tr><td>Developer được tạo role cho Lambda qua pipeline nhưng không được leo thang quyền</td><td>Bắt buộc permissions boundary khi CreateRole + giới hạn iam:PassRole</td><td>Chỉ review thủ công không ngăn được</td></tr>
+<tr><td>Chặn template cấp quyền <code>iam:*</code> hoặc mở bucket public trước khi deploy</td><td>Access Analyzer custom policy checks (CheckAccessNotGranted, CheckNoPublicAccess) trong CodeBuild</td><td>Access Analyzer external access chỉ phát hiện sau khi deploy</td></tr>
+<tr><td>Chỉ cho Lambda chạy code đã được team bảo mật ký</td><td>Signer + code signing configuration chế độ Enforce</td><td>Chế độ Warn không chặn</td></tr>
+<tr><td>ECS task cần biến môi trường DB_PASSWORD từ Secrets Manager</td><td><code>secrets.valueFrom</code> trong task definition, quyền cho task execution role</td><td>Đặt plaintext trong <code>environment</code> lộ trong task definition</td></tr>
+<tr><td>Secret đã đổi nhưng ECS task vẫn dùng giá trị cũ</td><td>Force new deployment để task khởi động lại lấy giá trị mới</td><td>ECS chỉ inject secret lúc khởi động task</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-pipeline-security" class="exam-tips"><h3 id="exam-tips-pipeline-security">Tóm tắt</h3><div class="body">
+<ul><li>Tách role: pipeline service role, action role, CodeBuild role, CloudFormation execution role, role runtime; giới hạn iam:PassRole; permissions boundary chống leo thang.</li>
+<li>CI bên ngoài: OIDC + AssumeRoleWithWebIdentity, trust giới hạn sub.</li>
+<li>Secrets Manager: rotation, replica, cross-account (CMK); Parameter Store: cấu hình, Standard/Advanced, rẻ.</li>
+<li>KMS: key policy bắt buộc, AWS managed key không cross-account, multi-Region key, kms:ViaService.</li>
+<li>Access Analyzer custom policy checks trong pipeline; Signer cho Lambda/container.</li></ul>
+</div></aside>

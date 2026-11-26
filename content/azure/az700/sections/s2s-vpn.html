@@ -1,0 +1,147 @@
+<details class="topic">
+<summary><span class="t-title">Chọn SKU VPN gateway (2026)</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">SKU (Gen)</th><th scope="col">S2S tunnel</th><th scope="col">P2S IKEv2/OpenVPN</th><th scope="col">Throughput tổng (benchmark)</th><th scope="col">BGP</th></tr></thead><tbody>
+<tr><td>Basic (Gen1)</td><td>10</td><td>IKEv2 (không OpenVPN), SSTP 128</td><td>100 Mbps</td><td>Không</td></tr>
+<tr><td>VpnGw1AZ (Gen1)</td><td>30</td><td>250</td><td>650 Mbps</td><td>Có</td></tr>
+<tr><td>VpnGw2AZ (Gen2)</td><td>30</td><td>500</td><td>1,25 Gbps</td><td>Có</td></tr>
+<tr><td>VpnGw3AZ (Gen2)</td><td>30</td><td>1.000</td><td>2,5 Gbps</td><td>Có</td></tr>
+<tr><td>VpnGw4AZ (Gen2)</td><td>100</td><td>5.000</td><td>5 Gbps</td><td>Có</td></tr>
+<tr><td>VpnGw5AZ (Gen2)</td><td>100</td><td>10.000</td><td>10 Gbps</td><td>Có</td></tr>
+</tbody></table></div>
+<h3>Thay đổi SKU cần nhớ</h3>
+<ul>
+<li>Từ <strong>1/11/2025</strong> không tạo mới được VpnGw1–5 không-AZ; các gateway này phải nâng lên SKU <strong>AZ</strong> tương ứng (giai đoạn migrate tới tháng 9/2026, sau đó deprecate). Gateway non-AZ chưa migrate không cho thay đổi cấu hình. SKU AZ đã được giảm giá; ở region không có zone, SKU AZ vẫn tạo được (regional).</li>
+<li>Legacy SKU Standard/HighPerformance retire 30/9/2025 (được migrate sang SKU mới).</li>
+<li>Gateway mới bắt buộc <strong>Standard public IP</strong>; Basic public IP trên gateway cũ phải migrate.</li>
+<li><strong>Basic</strong>: không retire nhưng chỉ cho dev/test – không BGP, không active-active, không RADIUS, không IPv6, chỉ cấu hình bằng PowerShell/CLI, không coexist ExpressRoute.</li>
+<li>Cần &gt; 100 S2S tunnel → dùng <strong>Virtual WAN</strong>.</li>
+<li>Throughput một tunnel thấp hơn tổng; thuật toán GCMAES256 cho hiệu năng tốt nhất. Resize trong cùng family (VpnGw1AZ → VpnGw3AZ) không cần tạo lại; đổi generation/family có thể cần tạo lại.</li>
+</ul>
+<pre><code class="language-bash">az network public-ip create -g rg-net -n pip-vpngw1 --sku Standard --zone 1 2 3
+az network vnet-gateway create -g rg-net -n vpngw-hub --vnet vnet-hub \
+  --gateway-type Vpn --vpn-type RouteBased --sku VpnGw2AZ --vpn-gateway-generation Generation2 \
+  --public-ip-addresses pip-vpngw1 --asn 65515 --no-wait</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Route-based vs policy-based, local network gateway, connection</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Route-based</th><th scope="col">Policy-based</th></tr></thead><tbody>
+<tr><td>Traffic selector</td><td>Any-to-any (0.0.0.0/0), định tuyến bằng route table/BGP</td><td>Theo cặp prefix (ACL) cấu hình cố định</td></tr>
+<tr><td>IKE</td><td>IKEv2 (và IKEv1)</td><td>IKEv1</td></tr>
+<tr><td>SKU</td><td>Mọi SKU</td><td>Chỉ Basic, 1 tunnel</td></tr>
+<tr><td>Tính năng</td><td>P2S, BGP, active-active, VNet-to-VNet, coexistence ER, custom IPsec policy, NAT</td><td>Không P2S, không BGP</td></tr>
+</tbody></table></div>
+<ul>
+<li>Thiết bị on-prem chỉ hỗ trợ policy-based nhưng cần SKU production: dùng route-based gateway + <strong>custom IPsec/IKE policy</strong> + <code>UsePolicyBasedTrafficSelectors</code>.</li>
+<li>Loại VPN (route/policy) không đổi được sau khi tạo – phải xóa và tạo lại gateway.</li>
+</ul>
+<h3>Local network gateway (LNG)</h3>
+<ul>
+<li>Đại diện site on-prem: <strong>public IP hoặc FQDN</strong> của thiết bị VPN, <strong>address prefixes</strong> on-prem (static), hoặc với BGP chỉ cần BGP peer IP + ASN (prefix là /32 của BGP peer).</li>
+<li>Có thể cập nhật prefix LNG khi đang có connection (không cần xóa).</li>
+</ul>
+<h3>Connection</h3>
+<ul>
+<li>Loại: <strong>IPsec</strong> (S2S), <strong>Vnet2Vnet</strong>, <strong>ExpressRoute</strong>. Shared key (PSK) phải khớp hai đầu.</li>
+<li>Tùy chọn: enable BGP, custom IPsec policy, DPD timeout, connection mode (Default/InitiatorOnly/ResponderOnly), NAT rules (SKU từ VpnGw2 trở lên) để xử lý dải trùng.</li>
+</ul>
+<pre><code class="language-bash">az network local-gateway create -g rg-net -n lng-hanoi \
+  --gateway-ip-address 198.51.100.10 --local-address-prefixes 172.16.0.0/16
+az network vpn-connection create -g rg-net -n cn-hanoi \
+  --vnet-gateway1 vpngw-hub --local-gateway2 lng-hanoi --shared-key "$VPN_PSK"
+# PSK lấy từ Key Vault / biến môi trường, không hardcode</code></pre>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">IPsec/IKE policy &amp; BGP</span></summary>
+<div class="body">
+<h3>Custom IPsec/IKE policy (theo từng connection)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Phase</th><th scope="col">Tham số</th><th scope="col">Ví dụ giá trị</th></tr></thead><tbody>
+<tr><td>IKE (Phase 1, main mode)</td><td>Encryption, Integrity, DH group</td><td>GCMAES256 / AES256, SHA384, DHGroup24 / ECP384</td></tr>
+<tr><td>IPsec (Phase 2, quick mode)</td><td>Encryption, Integrity, PFS group, SA lifetime (giây/KB)</td><td>GCMAES256, GCMAES256, PFS24 / ECP384, 27.000 s</td></tr>
+</tbody></table></div>
+<ul>
+<li>Phải chỉ định <strong>đầy đủ</strong> mọi thuật toán trong policy (không chỉ một phần). Policy không khớp thiết bị on-prem → tunnel không lên (IKE mismatch).</li>
+<li>Dùng cho yêu cầu compliance (bắt buộc thuật toán mạnh) hoặc thiết bị policy-based.</li>
+</ul>
+<pre><code class="language-bash">az network vpn-connection ipsec-policy add -g rg-net --connection-name cn-hanoi \
+  --ike-encryption GCMAES256 --ike-integrity SHA384 --dh-group DHGroup24 \
+  --ipsec-encryption GCMAES256 --ipsec-integrity GCMAES256 --pfs-group PFS24 \
+  --sa-lifetime 27000 --sa-max-size 102400000</code></pre>
+<h3>BGP trên VPN gateway</h3>
+<ul>
+<li>ASN mặc định Azure 65515; có thể đặt ASN private khác (không dùng ASN Azure dành riêng: 8074, 8075, 12076, 65515, 65517–65520). Thiết bị on-prem phải dùng ASN khác ASN của gateway.</li>
+<li>BGP peer IP của gateway lấy từ GatewaySubnet; có thể dùng APIPA (<code>169.254.21.x</code>–<code>169.254.22.x</code>) cho thiết bị yêu cầu link-local.</li>
+<li>Lợi ích: failover tự động giữa nhiều tunnel, transit route giữa nhiều site, cần cho active-active với nhiều thiết bị, forced tunneling linh hoạt.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Thiết kế HA cho S2S</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">(1) Active-standby (mặc định)      (2) Active-active             (3) Dual-redundancy (khuyến nghị)
+ On-prem dev ══ IPsec ══ inst A     On-prem dev ══ inst A (pip1)    On-prem dev1 ══ inst A
+                       (inst B chờ)            ╚═ inst B (pip2)     On-prem dev1 ══ inst B
+ failover: ~10–15 s bảo trì,        2 tunnel đồng thời, ECMP       On-prem dev2 ══ inst A
+          ~1–3 phút sự cố         (BGP hoặc static)              On-prem dev2 ══ inst B   → 4 tunnel, BGP
+SKU AZ: instance phân bố qua zone (zone-redundant)</code></pre>
+<ul>
+<li><strong>Active-active</strong>: cần 2 public IP, mỗi instance một tunnel tới thiết bị on-prem. Chuyển active-standby ↔ active-active không cần tạo lại gateway.</li>
+<li><strong>Nhiều thiết bị on-prem</strong>: mỗi thiết bị một LNG; dùng BGP để chia tải/failover; prefix có thể giống nhau.</li>
+<li><strong>Zone-redundant</strong>: SKU AZ + Standard public IP zone-redundant → chịu lỗi một zone.</li>
+<li><strong>VPN làm backup cho ExpressRoute</strong>: coexistence gateway trong cùng GatewaySubnet (/27+); cùng prefix → Azure ưu tiên ExpressRoute.</li>
+<li>Đa region: gateway ở mỗi region, on-prem kết nối tới cả hai; hoặc dùng Virtual WAN.</li>
+</ul>
+<h3>Azure Extended Network</h3>
+<ul>
+<li>Kéo dài (stretch) một subnet on-prem lên Azure ở Layer 2 (VXLAN) để VM migrate <strong>giữ nguyên IP</strong>.</li>
+<li>Dùng VM <strong>Windows Server 2022 Datacenter: Azure Edition</strong> làm appliance ở cả on-prem và Azure (mỗi VM 2 NIC: một internal, một tới subnet được mở rộng), quản lý bằng Windows Admin Center; cần kết nối S2S VPN hoặc ExpressRoute sẵn có.</li>
+<li>Giải pháp tạm thời cho migrate, không thay thế routing L3 lâu dài.</li>
+</ul>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Chẩn đoán sự cố VPN gateway</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Triệu chứng</th><th scope="col">Nguyên nhân thường gặp</th><th scope="col">Kiểm tra / xử lý</th></tr></thead><tbody>
+<tr><td>Connection status <em>Not connected</em>, IKE lỗi</td><td>PSK sai, IKE/IPsec policy không khớp, thiết bị policy-based vs gateway route-based</td><td>VPN troubleshoot (Network Watcher), <code>IKEDiagnosticLog</code>, tải file cấu hình thiết bị mẫu</td></tr>
+<tr><td>Tunnel lên nhưng không có traffic</td><td>Prefix LNG thiếu/sai, NSG chặn, UDR sai, dải trùng</td><td>Effective routes, learned routes, IP flow verify</td></tr>
+<tr><td>Tunnel rớt định kỳ</td><td>SA lifetime/DPD lệch, thiết bị on-prem NAT-T, rekey</td><td>Chỉnh SA lifetime khớp, <code>TunnelDiagnosticLog</code></td></tr>
+<tr><td>BGP không lên</td><td>Sai BGP peer IP/ASN, thiếu route tới peer IP, ASN trùng</td><td><code>az network vnet-gateway list-bgp-peer-status</code>, <code>RouteDiagnosticLog</code></td></tr>
+<tr><td>Throughput thấp</td><td>SKU nhỏ, thuật toán yếu, MTU/MSS</td><td>Đặt TCP MSS clamp ~1350 trên thiết bị, nâng SKU, GCMAES256</td></tr>
+<tr><td>Gateway không phản hồi</td><td>Lỗi instance</td><td><strong>Reset gateway</strong> (reboot từng instance) hoặc reset connection</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">az network watcher troubleshooting start -g rg-net --resource vpngw-hub \
+  --resource-type vnetGateway --storage-account stnetdiag \
+  --storage-path https://stnetdiag.blob.core.windows.net/vpnlogs
+az network vpn-connection show -g rg-net -n cn-hanoi --query connectionStatus
+az network vnet-gateway reset -g rg-net -n vpngw-hub</code></pre>
+<p><strong>So với AWS:</strong> VPN gateway ~ Virtual Private Gateway / TGW VPN attachment; LNG ~ Customer Gateway. Azure không cấp sẵn 2 tunnel như AWS – phải bật active-active.</p>
+</div>
+</details>
+<details class="topic">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Production, 20 site, cần BGP, chịu lỗi zone, khoảng 1 Gbps</td><td>VpnGw2AZ route-based, active-active</td><td>Basic không BGP; VpnGw2 non-AZ không tạo mới được.</td></tr>
+<tr><td>150 branch S2S</td><td>Virtual WAN</td><td>VPN gateway tối đa 100 tunnel.</td></tr>
+<tr><td>Thiết bị on-prem chỉ policy-based, cần SKU production</td><td>Route-based + custom IPsec policy + UsePolicyBasedTrafficSelectors</td><td>Policy-based chỉ có trên Basic, 1 tunnel.</td></tr>
+<tr><td>Chính sách bảo mật bắt buộc AES-GCM 256 + DH 24</td><td>Custom IPsec/IKE policy trên connection</td><td>Default policy không đảm bảo thuật toán cố định.</td></tr>
+<tr><td>Muốn chuyển gateway policy-based thành route-based</td><td>Xóa và tạo lại gateway</td><td>VPN type không sửa được.</td></tr>
+<tr><td>Hai site on-prem cùng dải 192.168.1.0/24 cần kết nối</td><td>NAT rule trên VPN gateway (VpnGw2+)</td><td>Peering/LNG không xử lý trùng dải.</td></tr>
+<tr><td>VPN là đường dự phòng cho ExpressRoute</td><td>Coexistence ER + VPN gateway, GatewaySubnet /27+</td><td>ER và VPN cùng prefix → ER được ưu tiên tự nhiên; Basic SKU không coexist.</td></tr>
+<tr><td>Migrate VM lên Azure giữ nguyên IP, subnet còn dùng ở on-prem</td><td>Azure Extended Network</td><td>Peering/VPN chỉ định tuyến L3, không cho trùng dải.</td></tr>
+</tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-s2s-vpn" class="exam-tips"><h3 id="exam-tips-s2s-vpn">Tóm tắt</h3><div class="body">
+<ul>
+<li>Tạo mới: chỉ Basic (dev/test) hoặc VpnGw1AZ–5AZ; non-AZ dừng tạo từ 1/11/2025; Standard public IP bắt buộc.</li>
+<li>Tunnel: 30 (Gw1–3AZ), 100 (Gw4–5AZ); &gt; 100 → Virtual WAN.</li>
+<li>Route-based cho mọi trường hợp; policy-based chỉ Basic; type không đổi được.</li>
+<li>LNG = IP/FQDN + prefix (hoặc BGP peer). IPsec policy phải đầy đủ tham số, theo connection.</li>
+<li>HA: active-active + 2 thiết bị on-prem + BGP + SKU AZ. Troubleshoot: VPN troubleshoot, diagnostic logs, reset gateway.</li>
+</ul>
+</div></aside>

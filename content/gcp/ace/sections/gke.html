@@ -1,0 +1,152 @@
+<details class="topic" data-track="Chọn compute: Compute Engine, GKE, Cloud Run, Agent Runtime">
+<summary><span class="t-title">Chọn compute: Compute Engine, GKE, Cloud Run, Agent Runtime</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Sản phẩm</th><th scope="col">Bạn quản lý</th><th scope="col">Chọn khi</th></tr></thead><tbody><tr><td>Compute Engine</td><td>OS, patch, scaling (MIG)</td><td>Lift-and-shift, phần mềm cần OS/kernel riêng, license theo máy, GPU tùy biến</td></tr>
+<tr><td>GKE Standard</td><td>Node pool, cấu hình node, bin-packing</td><td>Cần kiểm soát node (privileged Pod, DaemonSet đặc biệt, machine type cụ thể)</td></tr>
+<tr><td>GKE Autopilot</td><td>Chỉ workload (Pod spec)</td><td>Chạy Kubernetes mà không quản lý node; mode được khuyến nghị cho đa số workload</td></tr>
+<tr><td>Cloud Run (service/job)</td><td>Container image hoặc source</td><td>HTTP/API stateless, scale về 0, job batch ngắn; không cần Kubernetes</td></tr>
+<tr><td>Cloud Run functions</td><td>Một hàm + trigger</td><td>Xử lý sự kiện nhỏ (Pub/Sub, Cloud Storage, HTTP webhook)</td></tr>
+<tr><td>Agent Runtime (Gemini Enterprise Agent Platform, tên cũ Vertex AI Agent Engine)</td><td>Logic agent (ADK, LangGraph...)</td><td>Host agent AI có session/memory được quản lý</td></tr></tbody></table></div>
+<p>Từ khóa: "không muốn quản lý hạ tầng", "scale to zero", "trả theo request" → Cloud Run. "Đã dùng Kubernetes manifest/Helm", "nhiều microservice cần service mesh, StatefulSet" → GKE. "Cần quyền root trên OS, phần mềm legacy" → Compute Engine.</p>
+<h3>So với AWS</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Google Cloud</th><th scope="col">AWS</th></tr></thead><tbody><tr><td>GKE Standard / Autopilot</td><td>EKS managed node group / EKS Auto Mode, Fargate</td></tr>
+<tr><td>Cloud Run</td><td>App Runner, ECS Fargate (Cloud Run đơn giản hơn, scale về 0)</td></tr>
+<tr><td>Cloud Run functions</td><td>Lambda</td></tr>
+<tr><td>Artifact Registry</td><td>ECR (+ CodeArtifact cho package)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="GKE Autopilot vs Standard, zonal vs regional">
+<summary><span class="t-title">GKE Autopilot vs Standard, zonal vs regional</span></summary>
+<div class="body">
+<h3>Mode of operation</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Autopilot</th><th scope="col">Standard</th></tr></thead><tbody><tr><td>Node</td><td>Google quản lý, tự provision theo Pod spec</td><td>Bạn tạo/scale node pool</td></tr>
+<tr><td>Tính tiền</td><td>Chủ yếu theo resource Pod request</td><td>Theo VM node (dù Pod dùng ít)</td></tr>
+<tr><td>Bảo mật mặc định</td><td>Áp best practice, chặn privileged Pod; Workload Identity Federation for GKE luôn bật</td><td>Tự cấu hình, cho phép privileged</td></tr>
+<tr><td>Location</td><td>Luôn regional</td><td>Zonal (single-zone/multi-zonal) hoặc regional</td></tr>
+<tr><td>Linh hoạt</td><td>Chọn phần cứng qua ComputeClass/nodeSelector</td><td>Toàn quyền machine type, GPU, OS image</td></tr></tbody></table></div>
+<p>Standard cluster cũng chạy được workload kiểu Autopilot qua <strong>compute class</strong>.</p>
+<h3>Zonal vs regional</h3>
+<ul><li><strong>Zonal</strong>: một control plane ở một zone; nâng cấp control plane gây gián đoạn API server ngắn. Multi-zonal: node nhiều zone nhưng control plane vẫn một zone.</li>
+<li><strong>Regional</strong>: control plane nhân bản qua nhiều zone, node mặc định ở 3 zone → HA cho control plane và workload. Lưu ý <code>--num-nodes</code> là số node <em>mỗi zone</em>.</li></ul>
+<h3>Network isolation (trước đây gọi là "private cluster")</h3>
+<ul><li><strong>Private nodes</strong>: node chỉ có internal IP (cần Cloud NAT để ra Internet, ví dụ pull image ngoài Google).</li>
+<li><strong>Control plane access</strong>: DNS-based endpoint (khuyến nghị) hoặc IP-based endpoint (external + internal, hoặc chỉ internal) kèm <strong>authorized networks</strong> giới hạn dải IP được gọi API server.</li>
+<li>Cluster nên là <strong>VPC-native</strong> (alias IP: secondary range cho Pod và Service).</li></ul>
+<pre><code class="language-bash"># Autopilot cluster
+gcloud container clusters create-auto web-ap --location=asia-southeast1
+
+# Standard regional cluster, private nodes, authorized networks, autoscaling node pool
+gcloud container clusters create web-std --location=asia-southeast1 \
+    --num-nodes=1 --machine-type=e2-standard-4 \
+    --enable-ip-alias --enable-private-nodes \
+    --enable-master-authorized-networks --master-authorized-networks=203.0.113.0/24 \
+    --workload-pool=a-prod-4821.svc.id.goog \
+    --service-account=gke-nodes@a-prod-4821.iam.gserviceaccount.com \
+    --enable-autoscaling --min-nodes=1 --max-nodes=5 \
+    --release-channel=regular
+
+gcloud container clusters list</code></pre>
+<p><strong>Release channel</strong> (Rapid, Regular, Stable, Extended) quyết định tốc độ GKE tự nâng cấp; dùng maintenance window/exclusion để kiểm soát thời điểm.</p>
+</div>
+</details>
+<details class="topic" data-track="kubectl và triển khai ứng dụng container">
+<summary><span class="t-title">kubectl và triển khai ứng dụng container</span></summary>
+<div class="body">
+<h3>Cài và kết nối kubectl</h3>
+<pre><code class="language-bash">gcloud components install kubectl gke-gcloud-auth-plugin   # Cloud Shell đã có sẵn
+gcloud container clusters get-credentials web-std --location=asia-southeast1
+kubectl config current-context
+kubectl get nodes</code></pre>
+<p><code>get-credentials</code> ghi entry vào <code>~/.kube/config</code>; xác thực dùng plugin <code>gke-gcloud-auth-plugin</code>. Quyền gọi API cluster = IAM (ví dụ <code>roles/container.developer</code>) và/hoặc Kubernetes RBAC.</p>
+<h3>Build và đẩy image lên Artifact Registry</h3>
+<pre><code class="language-bash">gcloud artifacts repositories create web-repo --repository-format=docker \
+    --location=asia-southeast1
+gcloud auth configure-docker asia-southeast1-docker.pkg.dev
+gcloud builds submit --tag asia-southeast1-docker.pkg.dev/a-prod-4821/web-repo/web:v1 .</code></pre>
+<p><strong>Container Registry (gcr.io) đã ngừng nhận image mới từ 18/03/2025</strong>; dùng Artifact Registry (format Docker, Maven, npm, Python, OS packages...). Đường dẫn <code>gcr.io</code> có thể được host trên Artifact Registry để giữ tương thích.</p>
+<h3>Deployment + Service</h3>
+<pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      containers:
+      - name: web
+        image: asia-southeast1-docker.pkg.dev/a-prod-4821/web-repo/web:v1
+        ports: [{ containerPort: 8080 }]
+        resources:
+          requests: { cpu: "250m", memory: "512Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  type: LoadBalancer        # external passthrough Network Load Balancer
+  selector: { app: web }
+  ports: [{ port: 80, targetPort: 8080 }]</code></pre>
+<pre><code class="language-bash">kubectl apply -f web.yaml
+kubectl get deploy,pods,svc -o wide
+# Cách nhanh không cần YAML
+kubectl create deployment web --image=asia-southeast1-docker.pkg.dev/a-prod-4821/web-repo/web:v1
+kubectl expose deployment web --type=LoadBalancer --port=80 --target-port=8080</code></pre>
+<h3>Expose ứng dụng</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Đối tượng</th><th scope="col">Kết quả trên Google Cloud</th></tr></thead><tbody><tr><td>Service ClusterIP</td><td>Chỉ trong cluster</td></tr>
+<tr><td>Service NodePort</td><td>Port trên mọi node</td></tr>
+<tr><td>Service LoadBalancer</td><td>Passthrough Network Load Balancer (L4); thêm annotation để tạo internal LB</td></tr>
+<tr><td>Ingress (GKE Ingress) / Gateway API</td><td>Application Load Balancer (L7, HTTP(S)), route theo host/path, TLS, hỗ trợ chia traffic theo weight (Gateway)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Kubernetes resource cần nhớ">
+<summary><span class="t-title">Kubernetes resource cần nhớ</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Resource</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td>Pod</td><td>Đơn vị chạy nhỏ nhất, một hoặc nhiều container chung network</td></tr>
+<tr><td>Deployment / ReplicaSet</td><td>App stateless, rolling update, rollback</td></tr>
+<tr><td>StatefulSet</td><td>App stateful cần tên ổn định và PersistentVolume riêng mỗi Pod (DB, Kafka tự quản)</td></tr>
+<tr><td>DaemonSet</td><td>Một Pod trên mỗi node (agent log/monitoring)</td></tr>
+<tr><td>Job / CronJob</td><td>Tác vụ chạy xong rồi dừng / theo lịch</td></tr>
+<tr><td>ConfigMap / Secret</td><td>Cấu hình, thông tin nhạy cảm (có thể dùng Secret Manager qua CSI driver/add-on)</td></tr>
+<tr><td>PersistentVolumeClaim + StorageClass</td><td>Gắn Persistent Disk/Hyperdisk, Filestore cho Pod</td></tr>
+<tr><td>Namespace</td><td>Tách môi trường/team trong cluster, kết hợp RBAC và ResourceQuota</td></tr></tbody></table></div>
+<pre><code class="language-bash">kubectl get pods -n prod --show-labels
+kubectl describe pod web-7d9c...        # xem Events: ImagePullBackOff, Pending (thiếu resource)
+kubectl logs deploy/web --tail=100
+kubectl exec -it web-7d9c... -- sh
+kubectl rollout status deploy/web
+kubectl rollout undo deploy/web</code></pre>
+<h4>Lỗi triển khai hay gặp</h4>
+<ul><li><strong>ImagePullBackOff</strong>: sai đường dẫn image hoặc service account của node thiếu <code>roles/artifactregistry.reader</code>; private nodes kéo image ngoài Google cần Cloud NAT.</li>
+<li><strong>Pending</strong>: không đủ CPU/RAM trên node (Standard) — bật cluster autoscaler hoặc thêm node pool.</li>
+<li><strong>CrashLoopBackOff</strong>: container khởi động lỗi — xem <code>kubectl logs --previous</code>.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Chạy Kubernetes nhưng không muốn quản lý/vá node, trả tiền theo Pod</td><td>GKE Autopilot</td><td>Standard tính tiền theo node và phải quản lý node pool</td></tr>
+<tr><td>Workload cần privileged container hoặc kernel module</td><td>GKE Standard</td><td>Autopilot chặn privileged Pod</td></tr>
+<tr><td>Control plane không được gián đoạn khi một zone lỗi hoặc khi nâng cấp</td><td>Regional cluster</td><td>Multi-zonal vẫn chỉ có một control plane</td></tr>
+<tr><td>Node không được có external IP, nhưng vẫn kéo image Docker Hub</td><td>Private nodes + Cloud NAT</td><td>Bẫy: gán external IP cho node</td></tr>
+<tr><td>Chỉ mạng văn phòng được gọi Kubernetes API</td><td>Authorized networks (hoặc DNS-based endpoint + IAM)</td><td>Firewall VPC không áp cho control plane do Google quản lý</td></tr>
+<tr><td>Pod báo ImagePullBackOff với image ở Artifact Registry cùng project</td><td>Cấp Artifact Registry Reader cho service account của node</td><td>Org mới không còn tự cấp Editor cho default compute SA</td></tr>
+<tr><td>Expose web HTTP(S) với route theo path và TLS</td><td>Ingress hoặc Gateway API → Application Load Balancer</td><td>Service LoadBalancer là L4, không route theo path</td></tr>
+<tr><td>Database tự quản trên GKE cần volume riêng ổn định mỗi replica</td><td>StatefulSet + PVC (volumeClaimTemplates)</td><td>Deployment dùng chung volume/tên Pod ngẫu nhiên</td></tr>
+<tr><td>Pipeline cần lưu Docker image và package npm</td><td>Artifact Registry (repo docker và npm)</td><td>Container Registry đã ngừng ghi từ 03/2025</td></tr>
+<tr><td>Cần chạy app web container đơn giản, scale về 0, không cần Kubernetes</td><td>Cloud Run</td><td>GKE quá nặng cho nhu cầu này</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-gke" class="exam-tips"><h3 id="exam-tips-gke">Tóm tắt</h3><div class="body">
+<ul><li>Compute Engine (kiểm soát OS) → GKE (Kubernetes) → Cloud Run (container serverless) → functions (sự kiện nhỏ) → Agent Runtime (agent AI).</li>
+<li>Autopilot: Google quản lý node, tính theo Pod request, luôn regional, khuyến nghị mặc định; Standard khi cần quyền node/privileged.</li>
+<li>Regional cluster = control plane HA; <code>--num-nodes</code> tính mỗi zone.</li>
+<li>Private nodes + Cloud NAT; control plane bảo vệ bằng DNS-based endpoint hoặc authorized networks.</li>
+<li><code>get-credentials</code> rồi <code>kubectl apply</code>; image ở Artifact Registry, node SA cần Artifact Registry Reader.</li>
+<li>Service LoadBalancer = L4; Ingress/Gateway = Application Load Balancer L7.</li></ul>
+</div></aside>

@@ -1,0 +1,158 @@
+<details class="topic" data-track="Kiểm soát trong VPC và phân đoạn mạng">
+<summary><span class="t-title">Kiểm soát trong VPC và phân đoạn mạng</span></summary>
+<div class="body">
+<h3>Security group vs network ACL</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Security group</th><th scope="col">Network ACL</th></tr></thead><tbody>
+<tr><td>Phạm vi</td><td>ENI (instance, endpoint, ALB...)</td><td>Subnet</td></tr>
+<tr><td>Trạng thái</td><td>Stateful: return traffic tự cho phép</td><td>Stateless: phải mở cả chiều về (ephemeral ports 1024–65535)</td></tr>
+<tr><td>Rule</td><td>Chỉ Allow</td><td>Allow và Deny, xét theo số thứ tự tăng dần, khớp rule đầu tiên</td></tr>
+<tr><td>Tham chiếu</td><td>SG khác (kể cả qua peering cùng Region), managed prefix list</td><td>Chỉ CIDR</td></tr>
+<tr><td>Khi đổi rule</td><td>Kết nối đang tracked không bị cắt</td><td>Có hiệu lực ngay với packet tiếp theo</td></tr>
+<tr><td>Dùng khi</td><td>Micro-segmentation theo tier</td><td>Chặn nhanh dải IP xấu ở cấp subnet, guardrail thô</td></tr></tbody></table></div>
+<h3>Phân đoạn (Skill 3.3.4)</h3>
+<ul><li><strong>North-south</strong> (internet ↔ VPC): CloudFront/WAF ở edge, ALB public subnet, Network Firewall cho egress/ingress, NAT cho egress có kiểm soát.</li>
+<li><strong>East-west</strong> (VPC ↔ VPC, tier ↔ tier): SG tham chiếu SG, Transit Gateway route tables tách domain (prod/dev/shared), Network Firewall inspection giữa VPC, VPC Lattice / PrivateLink để chỉ phơi bày service cụ thể thay vì cả mạng.</li>
+<li><strong>Isolated subnet</strong>: không route tới IGW/NAT; truy cập AWS API qua VPC endpoints (xem section data-s3 về endpoint policy).</li>
+<li><strong>VPC Block Public Access</strong>: chặn traffic qua IGW/egress-only IGW ở cấp account/Region (bidirectional hoặc ingress-only), có exclusion cho VPC/subnet cụ thể; ép toàn org bằng declarative policy.</li>
+<li><strong>VPC Encryption Controls</strong>: monitor/enforce mã hóa in-transit trong và giữa các VPC trong Region (cũng có thể ép bằng declarative policy).</li></ul>
+<h3>Tìm truy cập mạng thừa (Skill 3.3.5)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Công cụ</th><th scope="col">Trả lời</th></tr></thead><tbody>
+<tr><td>Network Access Analyzer</td><td>Định nghĩa Network Access Scope ("không DB nào được truy cập từ IGW") và liệt kê mọi path vi phạm — kiểm tra tuân thủ toàn diện</td></tr>
+<tr><td>Reachability Analyzer</td><td>Debug một cặp nguồn → đích cụ thể: có tới được không, bị chặn ở đâu</td></tr>
+<tr><td>Inspector network reachability findings</td><td>Port của EC2 mở ra internet/VPC khác qua path nào (gắn với vulnerability)</td></tr>
+<tr><td>Security Hub CSPM / Config rules</td><td>SG mở 0.0.0.0/0 cổng nhạy cảm, NACL mặc định</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="AWS Network Firewall và DNS Firewall">
+<summary><span class="t-title">AWS Network Firewall và DNS Firewall</span></summary>
+<div class="body">
+<h3>Network Firewall</h3>
+<p>Managed firewall stateful/stateless cho VPC, chặn ở L3–L7: IP/port, domain (SNI/Host header), Suricata-compatible IPS rules, TLS inspection.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Stateless rule group</td><td>Xét theo priority, action pass/drop/forward to stateful. Packet-by-packet.</td></tr>
+<tr><td>Stateful rule group</td><td>5-tuple, domain list (allowlist/denylist), Suricata rules. Có ngữ cảnh luồng.</td></tr>
+<tr><td>Rule order</td><td>Strict order (khuyến nghị, xét theo thứ tự, có default action) hoặc action order (pass → drop → reject → alert).</td></tr>
+<tr><td>TLS inspection</td><td>Giải mã/kiểm tra/mã hóa lại, dùng certificate trong ACM (CA riêng cho outbound).</td></tr>
+<tr><td>Managed threat signatures</td><td>Rule group do AWS duy trì (malware domain, botnet...).</td></tr>
+<tr><td>Logging</td><td>Alert, flow, TLS logs → S3, CloudWatch Logs, Firehose.</td></tr></tbody></table></div>
+<h3>Mô hình triển khai</h3>
+<pre class="flow-diagram"><code class="language-text">Distributed: mỗi VPC có firewall endpoint riêng trong firewall subnet
+  IGW ⇄ firewall subnet (endpoint) ⇄ workload subnet   (route table đẩy traffic qua endpoint)
+
+Centralized (east-west / egress):
+  Spoke VPCs → Transit Gateway → firewall → NAT → IGW
+  - Cách cũ: inspection VPC + TGW attachment bật appliance mode (routing đối xứng)
+  - Cách mới (07/2025): TGW-attached firewall — AWS quản lý VPC/endpoint, appliance
+    mode tự bật, chỉ static route; không khuyến nghị cho centralized ingress</code></pre>
+<p>Firewall bên thứ ba (appliance) → Gateway Load Balancer (GENEVE) + GWLB endpoint.</p>
+<h3>Route 53 Resolver DNS Firewall</h3>
+<ul><li>Lọc truy vấn DNS ra ngoài từ VPC theo domain list (tự định nghĩa hoặc AWS managed: malware, botnet C&amp;C).</li>
+<li>Action: ALLOW, BLOCK (NODATA/NXDOMAIN/override), ALERT.</li>
+<li>Fail mode: fail-open (ưu tiên availability) hoặc fail-closed (ưu tiên bảo mật).</li>
+<li>Chặn DNS exfiltration mà Network Firewall không thấy (traffic tới Amazon DNS resolver không đi qua firewall endpoint).</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Yêu cầu</th><th scope="col">Chọn</th></tr></thead><tbody>
+<tr><td>Chỉ cho EC2 gọi ra một số domain HTTPS</td><td>Network Firewall stateful domain allowlist (SNI)</td></tr>
+<tr><td>Chặn phân giải domain độc hại</td><td>DNS Firewall</td></tr>
+<tr><td>IPS signature, chặn exploit trong payload</td><td>Network Firewall Suricata rules (+ TLS inspection nếu mã hóa)</td></tr>
+<tr><td>Lọc HTTP request (SQLi, XSS, bot) trước ứng dụng web</td><td>AWS WAF</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Bảo vệ edge: CloudFront và AWS WAF">
+<summary><span class="t-title">Bảo vệ edge: CloudFront và AWS WAF</span></summary>
+<div class="body">
+<h3>CloudFront như lớp bảo vệ</h3>
+<ul><li>S3 origin: Origin Access Control (OAC) + bucket policy chỉ cho service principal cloudfront.amazonaws.com với điều kiện AWS:SourceArn = ARN distribution. OAI là cơ chế cũ.</li>
+<li>ALB/custom origin: chống bypass bằng (1) SG của ALB chỉ cho managed prefix list <code>com.amazonaws.global.cloudfront.origin-facing</code>, (2) custom header bí mật CloudFront thêm vào, ALB/WAF chỉ chấp nhận request có header đúng. Hoặc dùng CloudFront VPC origins để ALB/EC2 hoàn toàn private.</li>
+<li>Signed URLs / signed cookies (trusted key group) cho nội dung riêng tư; geo restriction ở cấp distribution.</li>
+<li>Field-level encryption: mã hóa field nhạy cảm (số thẻ) tại edge bằng public key, chỉ backend có private key giải mã.</li>
+<li>Viewer protocol policy redirect/HTTPS only; security policy TLS tối thiểu; origin protocol policy HTTPS only.</li>
+<li>Response headers policy: HSTS, CSP, X-Frame-Options. S3 CORS: chỉ cho origin cần thiết, không dùng "*" với credential.</li></ul>
+<h3>AWS WAF</h3>
+<p>Gắn vào CloudFront (web ACL scope global, tạo ở us-east-1), ALB, API Gateway REST, AppSync, Cognito user pool, App Runner, Verified Access. Console mới gọi web ACL là "protection pack (web ACL)". WAF Classic đã hết hỗ trợ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Rule / tính năng</th></tr></thead><tbody>
+<tr><td>OWASP Top 10 cơ bản</td><td>AWS managed: Core rule set, Known bad inputs, SQL database, OS/application specific</td></tr>
+<tr><td>IP xấu, proxy ẩn danh</td><td>Amazon IP reputation list, Anonymous IP list; IP set tự quản lý</td></tr>
+<tr><td>Bot</td><td>Bot Control (common / targeted), CAPTCHA, Challenge (silent browser challenge), token</td></tr>
+<tr><td>Credential stuffing / tạo tài khoản giả</td><td>Account Takeover Prevention (ATP), Account Creation Fraud Prevention (ACFP)</td></tr>
+<tr><td>HTTP flood</td><td>Rate-based rule (aggregation key: IP, forwarded IP, header, cookie, query, label...; cửa sổ 1/2/5/10 phút); Anti-DDoS managed rule group</td></tr>
+<tr><td>Theo vị trí</td><td>Geo match (quốc gia/vùng), kết hợp label để xử lý tiếp</td></tr>
+<tr><td>Client fingerprinting</td><td>JA3/JA4 fingerprint (CloudFront và ALB), header order</td></tr>
+<tr><td>Rule của bên thứ ba</td><td>AWS Marketplace managed rule groups</td></tr></tbody></table></div>
+<ul><li>Rule action: Allow, Block (custom response), Count (thử nghiệm), CAPTCHA, Challenge. Label giúp rule sau xử lý theo kết quả rule trước.</li>
+<li>Giới hạn inspect body: ALB/AppSync 8 KB; CloudFront, API Gateway, Cognito, App Runner, Verified Access mặc định 16 KB, nâng được tới 64 KB. Phải cấu hình oversize handling.</li>
+<li>Web ACL capacity unit (WCU) giới hạn độ phức tạp.</li>
+<li>Triển khai rule mới: Count trước, xem log/metric, rồi chuyển Block.</li></ul>
+<h3>AWS IoT Core</h3>
+<p>Thiết bị xác thực bằng X.509 certificate (mutual TLS); IoT policy gắn với certificate, dùng policy variable như <code>${iot:Connection.Thing.ThingName}</code> để thiết bị chỉ publish/subscribe topic của chính nó. Device Defender audit cấu hình (policy quá rộng, certificate dùng chung).</p>
+</div>
+</details>
+<details class="topic" data-track="Shield Advanced và Firewall Manager">
+<summary><span class="t-title">Shield Advanced và Firewall Manager</span></summary>
+<div class="body">
+<h3>Shield Advanced</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Chi tiết</th></tr></thead><tbody>
+<tr><td>Tài nguyên bảo vệ</td><td>CloudFront, Route 53 hosted zone, Global Accelerator, ALB, CLB, Elastic IP (EC2, NLB)</td></tr>
+<tr><td>Phát hiện</td><td>Baseline theo tài nguyên; health-based detection khi gắn Route 53 health check</td></tr>
+<tr><td>L7</td><td>WAF miễn phí cho tài nguyên được bảo vệ; automatic application layer DDoS mitigation (CloudFront, ALB) cần web ACL; từ 26/03/2026 Anti-DDoS managed rule group là giải pháp mặc định cho HTTP flood, thay thế dần L7 auto mitigation</td></tr>
+<tr><td>Shield Response Team</td><td>Cần Business hoặc Enterprise Support; cấp quyền SRT qua IAM role; proactive engagement cần health check + contact</td></tr>
+<tr><td>Cost protection</td><td>Credit cho chi phí scale-out do DDoS (EC2, ELB, CloudFront, Route 53...)</td></tr>
+<tr><td>Protection groups</td><td>Gom tài nguyên để phát hiện/giảm thiểu như một đơn vị</td></tr>
+<tr><td>Phí</td><td>Thuê bao theo tổ chức (một phí cho mọi account trong consolidated billing) + data transfer</td></tr></tbody></table></div>
+<p>Thiết kế chống DDoS: dùng edge (CloudFront, Route 53, Global Accelerator) để hấp thụ, giảm bề mặt tấn công (không phơi EC2 trực tiếp), auto scaling, WAF rate-based, Shield Advanced cho tài nguyên quan trọng.</p>
+<h3>AWS Firewall Manager</h3>
+<p>Điều kiện: Organizations all features, chỉ định Firewall Manager administrator account, AWS Config bật ở các account/Region áp dụng.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Policy type</th><th scope="col">Làm gì</th></tr></thead><tbody>
+<tr><td>AWS WAF</td><td>Ép rule group bắt buộc (first/last) vào web ACL của mọi ALB/CloudFront/API trong phạm vi; tự gắn cho tài nguyên mới</td></tr>
+<tr><td>Shield Advanced</td><td>Tự bật bảo vệ cho tài nguyên theo tag/loại, kể cả automatic L7 mitigation</td></tr>
+<tr><td>Security group (common / content audit / usage audit)</td><td>Gắn SG chung; audit và tự sửa rule quá rộng; dọn SG không dùng/trùng</td></tr>
+<tr><td>Network Firewall</td><td>Triển khai firewall + policy vào VPC trong phạm vi (distributed hoặc centralized)</td></tr>
+<tr><td>Route 53 Resolver DNS Firewall</td><td>Gắn rule group DNS cho VPC</td></tr>
+<tr><td>Third-party firewall</td><td>Quản lý firewall đối tác (ví dụ Palo Alto Cloud NGFW, Fortigate CNF)</td></tr>
+<tr><td>Network ACL</td><td>Ép rule NACL first/last cho subnet</td></tr></tbody></table></div>
+<p>Phạm vi theo account, OU, tag tài nguyên; có chế độ chỉ báo cáo (không auto remediate). Firewall Manager quản lý policy; việc lọc traffic vẫn do WAF/SG/Network Firewall thực hiện.</p>
+</div>
+</details>
+<details class="topic" data-track="Kết nối hybrid và zero trust">
+<summary><span class="t-title">Kết nối hybrid và zero trust</span></summary>
+<div class="body">
+<h3>So sánh kết nối</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Mã hóa</th><th scope="col">Dùng khi</th></tr></thead><tbody>
+<tr><td>Site-to-Site VPN</td><td>IPsec qua internet, 2 tunnel/connection</td><td>Nhanh triển khai, chi phí thấp, backup cho DX</td></tr>
+<tr><td>Direct Connect</td><td>Không mã hóa mặc định</td><td>Băng thông ổn định, private</td></tr>
+<tr><td>DX + MACsec</td><td>Mã hóa L2 hop-by-hop giữa thiết bị của bạn và DX location</td><td>Dedicated connection tốc độ cao tại location hỗ trợ, cần hiệu năng line-rate</td></tr>
+<tr><td>VPN over DX (public VIF hoặc transit VIF + private IP VPN)</td><td>IPsec end-to-end</td><td>Yêu cầu mã hóa đầu-cuối trên DX</td></tr>
+<tr><td>AWS Client VPN</td><td>TLS (OpenVPN)</td><td>Người dùng từ xa vào VPC; xác thực mutual certificate, Active Directory, SAML; authorization rules theo nhóm; SG cho endpoint</td></tr>
+<tr><td>AWS Verified Access</td><td>TLS, không cần VPN</td><td>Zero trust: mỗi request đánh giá identity (IAM Identity Center/OIDC) + device posture (trust provider) bằng policy Cedar</td></tr></tbody></table></div>
+<h3>AWS Verified Access</h3>
+<ul><li>Endpoint HTTP(S): ALB, ENI; non-HTTP(S) (GA 2025): TCP/SSH/RDP qua NLB, ENI, Network CIDR, RDS — client cần cài connectivity client.</li>
+<li>Gắn WAF vào Verified Access instance cho ứng dụng web; log truy cập chi tiết gửi S3/CloudWatch/Firehose (OCSF).</li>
+<li>Khác Client VPN: không cấp quyền vào cả mạng, mà đánh giá từng request theo ứng dụng.</li></ul>
+<h3>Đa cloud và OCSF (Skill 3.1.4)</h3>
+<p>Log của edge (WAF, Verified Access, Network Firewall) chuẩn hóa OCSF để đưa vào Security Lake hoặc SIEM chung giữa nhiều cloud; WAF dùng được rule group bên thứ ba từ Marketplace.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody>
+<tr><td>Chặn gấp một dải IP đang tấn công vào subnet</td><td>NACL deny rule (số thứ tự nhỏ)</td><td>SG không có Deny.</td></tr>
+<tr><td>Chỉ cho instance private gọi ra *.example.com qua HTTPS, chặn mọi domain khác</td><td>Network Firewall stateful domain allowlist</td><td>SG chỉ hiểu IP; DNS Firewall không chặn kết nối bằng IP trực tiếp.</td></tr>
+<tr><td>Kiểm tra stateful giữa nhiều VPC qua TGW, ít quản lý hạ tầng nhất</td><td>TGW-attached Network Firewall</td><td>Inspection VPC tự quản cần appliance mode và nhiều route table.</td></tr>
+<tr><td>Ngăn người dùng truy cập thẳng ALB, bỏ qua CloudFront/WAF</td><td>SG của ALB chỉ cho CloudFront origin-facing prefix list + custom header được kiểm tra</td><td>Chỉ dùng prefix list vẫn cho distribution CloudFront của người khác vào; cần header bí mật hoặc VPC origin.</td></tr>
+<tr><td>Bot đổi IP liên tục, giữ nguyên cấu hình TLS client</td><td>WAF rule match JA4/JA3 fingerprint hoặc Bot Control targeted</td><td>Rate-based theo IP kém hiệu quả.</td></tr>
+<tr><td>Đăng nhập bị credential stuffing</td><td>WAF ATP managed rule group</td><td>Shield không xử lý tấn công lớp ứng dụng kiểu này.</td></tr>
+<tr><td>Ép rule WAF bắt buộc cho mọi ALB hiện tại và tương lai trong 200 account</td><td>Firewall Manager WAF policy (cần Config + admin account)</td><td>Bẫy: StackSets tạo web ACL — không tự gắn tài nguyên mới, team có thể gỡ.</td></tr>
+<tr><td>Cần DDoS cost protection và hỗ trợ 24/7 từ AWS khi bị tấn công</td><td>Shield Advanced (+ Business/Enterprise Support cho SRT)</td><td>Shield Standard miễn phí nhưng không có SRT/cost protection.</td></tr>
+<tr><td>Kết nối DX phải mã hóa, cần hiệu năng cao ở 100 Gbps</td><td>MACsec trên dedicated connection</td><td>VPN over DX giới hạn băng thông mỗi tunnel.</td></tr>
+<tr><td>Nhân viên từ xa truy cập ứng dụng nội bộ, kiểm tra identity và thiết bị mỗi request, không VPN</td><td>AWS Verified Access</td><td>Client VPN cấp truy cập mạng, không đánh giá theo request.</td></tr>
+<tr><td>Kiểm tra toàn tổ chức: không database nào có đường từ internet</td><td>Network Access Analyzer với Network Access Scope</td><td>Reachability Analyzer chỉ cho một cặp nguồn–đích.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-network-security" class="exam-tips"><h3 id="exam-tips-network-security">Tóm tắt</h3><div class="body">
+<ul><li>SG stateful/chỉ Allow/không cắt kết nối đang tracked; NACL stateless/Allow+Deny/có hiệu lực ngay.</li>
+<li>Network Firewall: domain allowlist, Suricata, TLS inspection; TGW-attached (2025) hoặc inspection VPC + appliance mode. DNS Firewall cho truy vấn DNS.</li>
+<li>CloudFront: OAC cho S3, prefix list + custom header hoặc VPC origin cho ALB, signed URL, field-level encryption.</li>
+<li>WAF: managed rules, Bot Control, ATP/ACFP, rate-based, geo, JA3/JA4; CloudFront scope ở us-east-1; Count trước Block.</li>
+<li>Shield Advanced: SRT, cost protection, health-based detection, Anti-DDoS AMR / L7 auto mitigation. Firewall Manager ép policy toàn org (cần Config).</li>
+<li>Hybrid: DX không mã hóa mặc định → MACsec hoặc VPN over DX; Verified Access = zero trust theo request.</li></ul>
+</div></aside>

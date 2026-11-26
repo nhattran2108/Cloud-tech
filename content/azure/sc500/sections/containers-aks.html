@@ -1,0 +1,109 @@
+<details class="topic" data-track="Defender for Containers">
+<summary><span class="t-title">Defender for Containers</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Thành phần</th><th scope="col">Chức năng</th></tr></thead><tbody>
+<tr><td>Agentless discovery for Kubernetes</td><td>Inventory cluster, workload, cấu hình qua API; attack path, cloud security explorer</td></tr>
+<tr><td>Registry/container vulnerability assessment (MDVM)</td><td>Quét image trong ACR, ECR, GAR/GCR, Docker Hub…; image đang chạy</td></tr>
+<tr><td>Defender sensor (DaemonSet, eBPF)</td><td>Runtime threat detection trên node: process lạ, crypto mining, reverse shell, truy cập metadata đáng ngờ</td></tr>
+<tr><td>Azure Policy add-on for Kubernetes (Gatekeeper)</td><td>Phát hiện/chặn misconfiguration: privileged container, hostPath, image ngoài registry tin cậy</td></tr>
+<tr><td>Kubernetes audit log analysis</td><td>Phát hiện hành vi control plane bất thường (tạo ClusterRoleBinding cho anonymous…)</td></tr>
+<tr><td>Gating (admission control)</td><td>Chặn/audit deploy image có lỗ hổng nghiêm trọng theo security rule</td></tr></tbody></table></div>
+<ul><li>Hỗ trợ AKS, Arc-enabled Kubernetes, EKS, GKE (qua connector).</li>
+<li>Bật ở subscription; các component có thể bật/tắt riêng; Defender CSPM bổ sung posture agentless cho container.</li></ul>
+<pre><code class="language-bash">az security pricing create -n Containers --tier Standard
+az aks update -g rg-aks -n aks-prod --enable-defender
+az aks enable-addons -g rg-aks -n aks-prod --addons azure-policy</code></pre>
+</div>
+</details>
+<details class="topic" data-track="AKS: network isolation và xác thực">
+<summary><span class="t-title">AKS: network isolation và xác thực</span></summary>
+<div class="body">
+<h3>Network</h3>
+<ul><li><strong>Private cluster</strong>: API server chỉ có IP private (private endpoint/API Server VNet Integration); hoặc giữ public với <strong>authorized IP ranges</strong>.</li>
+<li>Network plugin Azure CNI (Overlay) + <strong>network policy</strong> (Azure, Calico, hoặc Cilium với Azure CNI Powered by Cilium) để cô lập namespace/pod (default deny).</li>
+<li>Egress: <code>outboundType=userDefinedRouting</code> qua Azure Firewall với FQDN tag AzureKubernetesService; hoặc NAT gateway.</li>
+<li>Ingress qua Application Gateway for Containers / ingress controller + WAF; node không có IP public.</li></ul>
+<h3>Authentication và authorization</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+<tr><td>Microsoft Entra ID integration (AKS-managed)</td><td>User đăng nhập kubectl bằng Entra (kubelogin), CA/MFA áp dụng</td></tr>
+<tr><td>Azure RBAC for Kubernetes authorization</td><td>Role Azure Kubernetes Service RBAC Reader/Writer/Admin/Cluster Admin gán ở cluster/namespace</td></tr>
+<tr><td>Kubernetes RBAC + Entra group</td><td>RoleBinding/ClusterRoleBinding tới group object ID</td></tr>
+<tr><td><strong>Disable local accounts</strong></td><td>Tắt credential admin tĩnh (<code>--disable-local-accounts</code>)</td></tr>
+<tr><td>Microsoft Entra Workload ID</td><td>Pod dùng federated credential (service account → managed identity) thay pod-managed identity cũ</td></tr></tbody></table></div>
+<pre><code class="language-bash">az aks create -g rg-aks -n aks-prod --enable-private-cluster \
+  --enable-aad --enable-azure-rbac --disable-local-accounts \
+  --network-plugin azure --network-plugin-mode overlay --network-policy cilium --network-dataplane cilium \
+  --enable-oidc-issuer --enable-workload-identity --outbound-type userDefinedRouting \
+  --vnet-subnet-id &lt;subnet-id&gt;</code></pre>
+</div>
+</details>
+<details class="topic" data-track="AKS: bảo mật và giám sát workload">
+<summary><span class="t-title">AKS: bảo mật và giám sát workload</span></summary>
+<div class="body">
+<ul><li><strong>Secrets</strong>: Key Vault provider for Secrets Store CSI Driver (mount secret từ Key Vault, dùng workload identity); bật KMS etcd encryption với key trong Key Vault.</li>
+<li><strong>Pod security</strong>: Pod Security Admission (baseline/restricted) và Azure Policy initiative "Kubernetes cluster pod security restricted standards".</li>
+<li><strong>Cập nhật</strong>: auto-upgrade channel cho Kubernetes version và node OS image (SecurityPatch/NodeImage); planned maintenance.</li>
+<li><strong>Giám sát</strong>: Container Insights (Azure Monitor Agent, managed Prometheus), diagnostic setting cho control plane log (kube-audit, kube-audit-admin, guard) → Log Analytics/Sentinel; Defender for Containers alert.</li>
+<li>Image từ ACR riêng (attach ACR qua kubelet identity với AcrPull), không dùng tag <code>latest</code>.</li></ul>
+<pre><code class="language-text">// KQL: ai tạo ClusterRoleBinding trong 24h (kube-audit)
+AKSAudit
+| where TimeGenerated &gt; ago(24h)
+| where ObjectRef.resource == "clusterrolebindings" and Verb == "create"
+| project TimeGenerated, User.username, ObjectRef.name, SourceIps</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Container Registry">
+<summary><span class="t-title">Azure Container Registry</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Cơ chế</th><th scope="col">Khi dùng</th></tr></thead><tbody>
+<tr><td>Entra identity + RBAC: AcrPull, AcrPush, AcrDelete, AcrImageSigner…</td><td>Mặc định; managed identity cho AKS/App Service/ACI/ACA</td></tr>
+<tr><td>Repository-scoped permissions với ABAC (role-assignment permissions mode "RBAC Registry + ABAC Repository Permissions", role Container Registry Repository Reader/Writer…)</td><td>Giới hạn quyền theo repository</td></tr>
+<tr><td>Token + scope map</td><td>Quyền pull/push theo repository cho client không dùng được Entra (IoT, CI bên ngoài)</td></tr>
+<tr><td>Admin user</td><td>Tắt (credential dùng chung, toàn quyền)</td></tr>
+<tr><td>Anonymous pull</td><td>Chỉ cho image public có chủ đích</td></tr></tbody></table></div>
+<ul><li>Network (Premium SKU): private endpoint, tắt public network access, firewall IP rule; "Allow trusted services".</li>
+<li>CMK (Premium), geo-replication, retention policy cho manifest không tag.</li>
+<li>Ký image bằng Notation (Notary Project) với certificate trong Key Vault; Docker Content Trust cũ đang bị khai tử.</li>
+<li>Quét lỗ hổng: Defender for Containers / Defender CSPM (MDVM).</li></ul>
+<pre><code class="language-bash">az acr update -n acrprod --admin-enabled false --public-network-enabled false
+az role assignment create --assignee &lt;kubelet-identity-object-id&gt; --role AcrPull \
+  --scope &lt;acr-resource-id&gt;</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Container Instances và Azure Container Apps">
+<summary><span class="t-title">Azure Container Instances và Azure Container Apps</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểm soát</th><th scope="col">Container Instances (ACI)</th><th scope="col">Container Apps (ACA)</th></tr></thead><tbody>
+<tr><td>Network</td><td>Deploy vào subnet delegated (VNet), không IP public; NSG trên subnet</td><td>Environment với custom VNet, <strong>internal</strong> environment (không public), ingress internal/external, IP restrictions, mTLS giữa app (peer encryption)</td></tr>
+<tr><td>Identity</td><td>Managed identity (pull ACR, đọc Key Vault)</td><td>Managed identity; secret tham chiếu Key Vault</td></tr>
+<tr><td>Xác thực người dùng</td><td>Tự xây</td><td>Built-in authentication (Easy Auth) với Entra ID và IdP khác</td></tr>
+<tr><td>Isolation</td><td>Confidential containers (SKU confidential) cho dữ liệu nhạy cảm</td><td>Workload profiles dedicated; dynamic sessions cô lập Hyper-V cho code không tin cậy</td></tr>
+<tr><td>Giám sát bảo mật</td><td>Log container/event gửi Log Analytics (<code>ContainerInstanceLog_CL</code>/diagnostic); image quét bởi Defender trong ACR</td><td>Log Analytics (ContainerAppConsoleLogs, ContainerAppSystemLogs), Azure Monitor metrics/alerts; Defender for Cloud recommendation và quét image</td></tr></tbody></table></div>
+<ul><li>Không lưu secret trong biến môi trường plaintext của template; dùng secure environment variables (ACI) hoặc secret của ACA tham chiếu Key Vault.</li>
+<li>Diagnostic setting/ Log Analytics workspace là điều kiện để Sentinel phân tích.</li></ul>
+<pre><code class="language-bash">az containerapp env create -g rg-aca -n env-prod --infrastructure-subnet-resource-id &lt;subnet-id&gt; \
+  --internal-only true --logs-workspace-id &lt;workspace-guid&gt; --logs-workspace-key "&lt;workspace-key-placeholder&gt;"
+az containerapp ingress access-restriction set -g rg-aca -n api-orders \
+  --rule-name corp --ip-address 203.0.113.0/24 --action Allow</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody>
+<tr><td>Phát hiện reverse shell trong pod AKS</td><td>Defender for Containers với Defender sensor (runtime)</td><td>Azure Policy add-on chỉ kiểm tra cấu hình lúc admission.</td></tr>
+<tr><td>Chặn deploy container privileged trên mọi cluster</td><td>Azure Policy for Kubernetes (Gatekeeper) effect Deny</td><td>Network policy không kiểm tra securityContext.</td></tr>
+<tr><td>API server AKS không được truy cập từ Internet</td><td>Private cluster</td><td>Authorized IP ranges vẫn để endpoint public.</td></tr>
+<tr><td>Developer dùng kubectl bằng tài khoản công ty với MFA, cấm credential tĩnh</td><td>Entra integration + Azure RBAC for Kubernetes + disable local accounts</td><td>az aks get-credentials --admin dùng cert tĩnh.</td></tr>
+<tr><td>Pod đọc secret Key Vault không lưu credential</td><td>Workload identity + Secrets Store CSI Driver</td><td>Kubernetes Secret chỉ base64, vẫn phải đưa giá trị vào cluster.</td></tr>
+<tr><td>CI bên ngoài chỉ được push vào một repository ACR, không dùng Entra</td><td>ACR token + scope map</td><td>Admin user cấp toàn quyền registry.</td></tr>
+<tr><td>Container Apps chỉ phục vụ nội bộ VNet</td><td>Internal environment với custom VNet</td><td>IP restriction trên external ingress vẫn để endpoint public.</td></tr>
+<tr><td>Image có CVE critical không được chạy</td><td>Defender for Containers gating rule (admission) dựa trên vulnerability assessment</td><td>Chỉ quét registry không ngăn deploy.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside class="exam-tips"><h3>Tóm tắt</h3><ul>
+<li>Defender for Containers: agentless discovery, VA registry (MDVM), sensor runtime, Policy add-on, audit log, gating.</li>
+<li>AKS: private cluster/authorized IP, network policy, egress qua firewall (UDR), Entra + Azure RBAC, disable local accounts, workload identity.</li>
+<li>Secrets Store CSI + Key Vault; KMS etcd; Pod Security Admission; auto-upgrade; kube-audit logs.</li>
+<li>ACR: RBAC AcrPull/AcrPush, ABAC repo permission, token/scope map, tắt admin user, private endpoint (Premium), Notation signing.</li>
+<li>ACI: VNet subnet, managed identity, confidential container; ACA: internal environment, Easy Auth, IP restrictions, Log Analytics.</li></ul></aside>

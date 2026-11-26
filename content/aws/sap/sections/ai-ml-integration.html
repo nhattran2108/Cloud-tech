@@ -1,0 +1,177 @@
+<details class="topic" data-track="Chọn lớp dịch vụ AI: Bedrock, SageMaker AI, AI service chuyên dụng">
+<summary><span class="t-title">Chọn lớp dịch vụ AI: Bedrock, SageMaker AI, AI service chuyên dụng</span></summary>
+<div class="body">
+<h3>Phạm vi của đề</h3>
+<p>SAP-C03 hỏi cách <strong>tích hợp</strong> AI/ML vào kiến trúc (chọn dịch vụ, luồng dữ liệu, bảo mật, chi phí, vận hành). Huấn luyện model, fine-tuning và quy trình data science nằm ngoài phạm vi. Danh sách service in-scope chỉ còn hai mục cha cho AI/ML: <strong>Amazon Bedrock</strong> và <strong>Amazon SageMaker AI</strong>; các AI service chuyên dụng không còn được liệt kê riêng nhưng vẫn nên biết vai trò để loại đáp án.</p>
+<h3>Ba lớp lựa chọn</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Lớp</th><th scope="col">Dịch vụ</th><th scope="col">Khi chọn</th><th scope="col">Bạn quản lý</th></tr></thead><tbody><tr><td>AI service chuyên dụng (API dựng sẵn)</td><td>Textract (trích xuất form, bảng), Comprehend (NLP, phát hiện PII), Rekognition (ảnh/video), Transcribe, Translate, Polly, Lex</td><td>Bài toán hẹp, có API đáp ứng sẵn, không cần prompt</td><td>Chỉ gọi API</td></tr>
+<tr><td>Generative AI được quản lý</td><td>Amazon Bedrock: foundation model của nhiều nhà cung cấp qua một API serverless, kèm Knowledge Bases, Guardrails, AgentCore, Evaluations, batch inference</td><td>Chatbot, tóm tắt, trích xuất ngữ nghĩa, RAG, agent gọi tool</td><td>Prompt, dữ liệu RAG, cấu hình an toàn; không quản lý hạ tầng model</td></tr>
+<tr><td>Nền tảng ML tự host</td><td>Amazon SageMaker AI endpoint (real-time, serverless, async, batch transform)</td><td>Model tự train hoặc open-weight cần kiểm soát container, instance (GPU/Inferentia), cách scale</td><td>Model artifact, container, instance, scaling</td></tr></tbody></table></div>
+<div class="flow"><div class="node">Có AI service chuyên dụng giải quyết trực tiếp?</div>
+<div class="arrow">↓ Không</div>
+<div class="node">Cần generative AI / LLM dùng model có sẵn → Amazon Bedrock</div>
+<div class="arrow">↓ Cần model riêng hoặc kiểm soát hạ tầng inference</div>
+<div class="node">SageMaker AI endpoint</div></div>
+<h3>Nguyên tắc tích hợp</h3>
+<ul><li>Coi lời gọi model như một dependency bên ngoài: có timeout, retry với backoff, giới hạn quota (token/phút, request/phút theo account và Region), fallback sang model khác hoặc trả lời mặc định.</li>
+<li>Tách prompt và cấu hình model khỏi code (Bedrock Prompt management, Parameter Store/AppConfig) để đổi model không cần deploy lại.</li>
+<li>Tác vụ dài, không cần đồng bộ: đưa qua hàng đợi hoặc Step Functions thay vì giữ kết nối API Gateway (timeout tích hợp mặc định 29 giây).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Tích hợp Amazon Bedrock &amp; mô hình đa account">
+<summary><span class="t-title">Tích hợp Amazon Bedrock &amp; mô hình đa account</span></summary>
+<div class="body">
+<h3>Cách gọi model</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Hình thức</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Converse / ConverseStream</td><td>API thống nhất giữa các model, hỗ trợ hội thoại nhiều lượt và tool use</td><td>Mặc định cho ứng dụng mới; dễ đổi model.</td></tr>
+<tr><td>InvokeModel / InvokeModelWithResponseStream</td><td>Request body theo định dạng riêng của từng model</td><td>Cần tham số đặc thù của model.</td></tr>
+<tr><td>Batch inference</td><td>Đặt file JSONL trên S3, kết quả ghi về S3, xử lý bất đồng bộ; thông báo trạng thái qua EventBridge</td><td>Khối lượng lớn không cần trả lời ngay (phân loại tài liệu, tóm tắt hàng loạt).</td></tr>
+<tr><td>Provisioned Throughput</td><td>Mua model unit theo giờ (không cam kết, 1 tháng, 6 tháng tùy model)</td><td>Cần throughput ổn định hoặc model tùy chỉnh yêu cầu; không dùng chung với inference profile.</td></tr></tbody></table></div>
+<h3>Inference profile và cross-Region inference</h3>
+<ul><li><strong>Inference profile</strong> là resource định nghĩa model và các Region có thể nhận request. Loại system-defined dùng để định tuyến cross-Region; loại <strong>application inference profile</strong> do bạn tạo, gắn tag để theo dõi chi phí và usage theo ứng dụng/team.</li>
+<li>Cross-Region inference tăng throughput và khả dụng bằng cách định tuyến request sang Region khác; dữ liệu đi trên mạng AWS, được mã hóa; không phí định tuyến thêm, giá tính theo Region gọi.</li>
+<li>CloudTrail ghi request ở Region nguồn; trường <code>additionalEventData.inferenceRegion</code> cho biết Region xử lý thực tế.</li></ul>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Geographic (US, EU, APAC...)</th><th scope="col">Global</th></tr></thead><tbody><tr><td>Nơi xử lý</td><td>Trong biên địa lý của profile</td><td>Bất kỳ Region thương mại được hỗ trợ</td></tr>
+<tr><td>Chi phí</td><td>Giá chuẩn</td><td>Rẻ hơn khoảng 10%</td></tr>
+<tr><td>SCP cần cho phép</td><td>Mọi Region đích trong profile</td><td><code>aws:RequestedRegion</code> = <code>unspecified</code></td></tr>
+<tr><td>Chọn khi</td><td>Có yêu cầu data residency</td><td>Ưu tiên chi phí và khả dụng, không ràng buộc địa lý</td></tr></tbody></table></div>
+<p>Bẫy hay gặp: SCP chỉ cho phép Region "nhà" sẽ làm request cross-Region bị từ chối; phải liệt kê các Region đích của profile.</p>
+<h3>Mô hình triển khai đa account</h3>
+<pre class="flow-diagram"><code class="language-text">Mô hình 1: mỗi workload account tự gọi Bedrock
+  Workload account ── IAM role ──→ Bedrock (Region được phép)
+  + Organizations Bedrock policy ép guardrail, SCP giới hạn model/Region
+  + Invocation log trong account → tập trung về Log Archive
+  Ưu: quota và chi phí tách tự nhiên theo account; ít điểm nghẽn.
+
+Mô hình 2: AI platform (gateway) account tập trung
+  Workload accounts ── PrivateLink / API Gateway ──→ AI gateway (Lambda/ECS)
+       └─ xác thực, quota theo team, cache, chọn model, log tập trung
+          └─→ Bedrock qua application inference profile cho từng team
+  Ưu: chính sách và quan sát một chỗ; Nhược: quota Bedrock của một account
+  dùng chung, cần thiết kế HA cho gateway.</code></pre>
+<h3>Mạng và bảo vệ dữ liệu</h3>
+<ul><li>Gọi Bedrock từ subnet private qua <strong>interface VPC endpoint</strong> (PrivateLink); endpoint policy giới hạn action/model; điều kiện <code>aws:SourceVpce</code> trong policy để chặn truy cập từ ngoài VPC.</li>
+<li>Model chạy trong model deployment account do đội Bedrock vận hành; nhà cung cấp model không truy cập được log, prompt hay completion của khách hàng.</li>
+<li>Data retention cấu hình theo Region (ví dụ chế độ <code>none</code> là zero data retention); có thể ép bằng SCP với condition key về chế độ retention.</li>
+<li>Giới hạn model được phép: IAM/SCP theo ARN của foundation model hoặc inference profile.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="RAG với Amazon Bedrock Knowledge Bases">
+<summary><span class="t-title">RAG với Amazon Bedrock Knowledge Bases</span></summary>
+<div class="body">
+<h3>Luồng ingestion và retrieval</h3>
+<pre class="flow-diagram"><code class="language-text">INGESTION (đồng bộ theo lịch hoặc khi dữ liệu đổi)
+ Nguồn: S3, SharePoint, Confluence, web crawler...
+   → Parsing (text mặc định; parsing nâng cao cho PDF có bảng, hình)
+   → Chunking (fixed-size, hierarchical, semantic, không chia, hoặc Lambda tùy biến)
+   → Embedding model → vector + metadata
+   → Vector store
+
+RETRIEVAL (mỗi câu hỏi)
+ Câu hỏi → embedding → tìm kiếm vector (semantic/hybrid) + metadata filter
+   → rerank → chèn ngữ cảnh vào prompt → foundation model
+   → câu trả lời kèm citation</code></pre>
+<h3>Managed vs customer-managed knowledge base</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tiêu chí</th><th scope="col">Managed Knowledge Base</th><th scope="col">Customer-managed (tự chọn vector store)</th></tr></thead><tbody><tr><td>Hạ tầng</td><td>Bedrock quản lý ingestion, index, storage, retrieval, tự scale</td><td>Bạn tạo và vận hành vector store, cấu hình parsing/chunking</td></tr>
+<tr><td>Connector</td><td>S3, SharePoint, Confluence, Google Drive, OneDrive, Web Crawler</td><td>Theo loại data source hỗ trợ</td></tr>
+<tr><td>Quyền theo tài liệu</td><td>Lọc theo ACL tài liệu lúc truy vấn (trừ Web Crawler)</td><td>Tự làm bằng metadata filter</td></tr>
+<tr><td>Agent</td><td>Tích hợp sẵn AgentCore Gateway (tool MCP), agentic retrieval nhiều bước</td><td>Tự tích hợp</td></tr></tbody></table></div>
+<h3>Chọn vector store (customer-managed)</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Vector store</th><th scope="col">Điểm mạnh</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>OpenSearch Serverless</td><td>Quick-create từ Bedrock, hybrid search, hỗ trợ binary vector</td><td>Có chi phí capacity tối thiểu; phổ biến nhất trong ví dụ.</td></tr>
+<tr><td>Amazon S3 Vectors</td><td>Chi phí thấp, lưu trữ bền, truy vấn dưới một giây</td><td>Hợp với truy vấn không thường xuyên, tập vector lớn; chỉ float, giới hạn metadata mỗi vector.</td></tr>
+<tr><td>Aurora PostgreSQL (pgvector)</td><td>Tận dụng Aurora sẵn có, kết hợp SQL và metadata</td><td>Cluster phải cùng account với knowledge base; credential qua Secrets Manager.</td></tr>
+<tr><td>Neptune Analytics</td><td>GraphRAG: khai thác quan hệ giữa thực thể</td><td>Dữ liệu có nhiều liên kết (tài liệu kỹ thuật, tri thức doanh nghiệp).</td></tr>
+<tr><td>OpenSearch managed cluster</td><td>Kiểm soát cấu hình domain</td><td>Knowledge base không hỗ trợ domain đặt trong VPC.</td></tr>
+<tr><td>Pinecone, Redis Enterprise Cloud, MongoDB Atlas</td><td>Dùng nền tảng bên thứ ba đã có</td><td>Credential trong Secrets Manager; dữ liệu rời AWS theo điều khoản bên thứ ba.</td></tr></tbody></table></div>
+<p>Ngoài vector store, knowledge base còn kết nối được structured data store (sinh truy vấn SQL từ câu hỏi tự nhiên, ví dụ trên Redshift) và Kendra GenAI index.</p>
+<h3>Retrieve vs RetrieveAndGenerate</h3>
+<ul><li><strong>Retrieve</strong>: chỉ trả các chunk liên quan; ứng dụng hoặc agent tự dựng prompt, tự chọn model.</li>
+<li><strong>RetrieveAndGenerate</strong>: trả câu trả lời cuối cùng kèm citation; ít code nhất.</li>
+<li><strong>Metadata filter</strong> giới hạn kết quả theo tenant, phòng ban, ngày; là cơ chế cách ly dữ liệu giữa người dùng trong RAG dùng chung.</li>
+<li><strong>Reranking model</strong> sắp xếp lại kết quả để tăng độ liên quan trước khi đưa vào prompt.</li></ul>
+<h3>Quyết định thiết kế hay gặp</h3>
+<ul><li>RAG vs fine-tuning: dữ liệu thay đổi thường xuyên, cần trích dẫn nguồn, cần kiểm soát quyền theo tài liệu → RAG.</li>
+<li>Dữ liệu cập nhật hằng ngày → lên lịch sync (EventBridge Scheduler) hoặc kích hoạt ingestion khi S3 có object mới.</li>
+<li>Câu trả lời bịa thông tin → contextual grounding check của Guardrails (xem nhóm Bảo mật, quản trị &amp; chi phí AI).</li>
+<li>Vector store, nguồn dữ liệu và log đều chứa dữ liệu nhạy cảm → mã hóa bằng customer managed key, giới hạn quyền service role của knowledge base.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Agent &amp; tích hợp tool: Amazon Bedrock AgentCore">
+<summary><span class="t-title">Agent &amp; tích hợp tool: Amazon Bedrock AgentCore</span></summary>
+<div class="body">
+<h3>Thành phần AgentCore</h3>
+<p>AgentCore là tập dịch vụ module để chạy agent ở quy mô production, dùng được với bất kỳ framework (Strands Agents, LangGraph, CrewAI, LlamaIndex...) và bất kỳ model (trong hoặc ngoài Bedrock). Có thể dùng riêng lẻ từng dịch vụ.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Dịch vụ</th><th scope="col">Vai trò</th><th scope="col">Điểm cần nhớ</th></tr></thead><tbody><tr><td>Runtime</td><td>Host agent/tool serverless</td><td>Mỗi session chạy trong microVM riêng (cô lập CPU, memory, filesystem), hủy khi kết thúc; session tối đa 8 giờ trên microVM, 14 ngày trên Instances; payload 100 MB; HTTP, WebSocket, MCP, A2A; tính phí theo tài nguyên thực dùng.</td></tr>
+<tr><td>Gateway</td><td>Biến API, Lambda, dịch vụ sẵn có thành tool MCP; kết nối MCP server có sẵn</td><td>Điểm tập trung để agent khám phá và gọi tool.</td></tr>
+<tr><td>Memory</td><td>Bộ nhớ ngắn hạn (hội thoại) và dài hạn (qua nhiều session)</td><td>Có thể chia sẻ memory store giữa các agent.</td></tr>
+<tr><td>Identity</td><td>Danh tính cho agent; xác thực người dùng vào agent và agent ra tool</td><td>Tích hợp IdP (Cognito, Okta, Entra ID); gọi dịch vụ bên thứ ba bằng OAuth hoặc API key thay mặt người dùng hoặc tự chủ.</td></tr>
+<tr><td>Policy</td><td>Chặn/cho phép từng lời gọi tool tại Gateway</td><td>Chính sách Cedar, viết được bằng ngôn ngữ tự nhiên; thực thi bên ngoài code agent, có log quyết định.</td></tr>
+<tr><td>Code Interpreter, Browser</td><td>Sandbox chạy code; trình duyệt cloud cho agent thao tác web</td><td>Cô lập, không chạy code sinh ra trên hạ tầng của bạn.</td></tr>
+<tr><td>Observability, Evaluations</td><td>Trace từng bước suy luận, tool call; chấm chất lượng agent</td><td>Telemetry chuẩn OpenTelemetry, xem trong CloudWatch.</td></tr>
+<tr><td>Registry</td><td>Danh mục agent, MCP server, tool dùng chung trong tổ chức</td><td>Có quy trình publish, review, phê duyệt.</td></tr></tbody></table></div>
+<h3>Kiến trúc agent tham khảo</h3>
+<pre class="flow-diagram"><code class="language-text">Người dùng → IdP (Cognito / Entra ID) → JWT
+  → AgentCore Runtime (agent, session microVM riêng)
+       ├── Bedrock model (có Guardrails) ← prompt + ngữ cảnh
+       ├── AgentCore Memory
+       ├── Knowledge Base (RAG)
+       └── AgentCore Gateway ── Policy (Cedar) kiểm tra từng tool call
+              ├── Lambda / API nội bộ (qua VPC)
+              └── SaaS (OAuth token do AgentCore Identity quản lý)
+  Trace → AgentCore Observability / CloudWatch</code></pre>
+<h3>Chọn cách xây quy trình có AI</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Lựa chọn</th></tr></thead><tbody><tr><td>Các bước cố định, cần audit, phê duyệt của người, tích hợp nhiều service</td><td>Step Functions gọi Bedrock trực tiếp (service integration) + <code>.waitForTaskToken</code> cho bước duyệt</td></tr>
+<tr><td>Logic nhiều bước viết bằng code, chờ callback hoặc chờ lâu</td><td>Lambda durable functions (checkpoint/replay, chạy tới 1 năm, không tính phí compute khi chờ)</td></tr>
+<tr><td>Agent tự quyết định gọi tool nào, framework mã nguồn mở, session dài, cần cô lập</td><td>AgentCore Runtime + Gateway + Identity + Policy</td></tr>
+<tr><td>Agent cấu hình nhanh, ít code: action group (Lambda/OpenAPI) + knowledge base</td><td>Amazon Bedrock Agents (managed)</td></tr>
+<tr><td>Nhiều agent chuyên môn phối hợp</td><td>Mẫu supervisor/multi-agent; giao tiếp agent-agent qua A2A, agent-tool qua MCP</td></tr></tbody></table></div>
+<h3>Nguyên tắc an toàn cho agent</h3>
+<ul><li>Least privilege cho execution role của agent; tool ghi/xóa dữ liệu tách khỏi tool chỉ đọc.</li>
+<li>Không nhúng secret của SaaS trong code agent; để AgentCore Identity giữ token.</li>
+<li>Hành động rủi ro cao (chuyển tiền, xóa dữ liệu, thay đổi production) cần bước phê duyệt của người.</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Inference với SageMaker AI">
+<summary><span class="t-title">Inference với SageMaker AI</span></summary>
+<div class="body">
+<h3>Bốn kiểu inference</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Kiểu</th><th scope="col">Giới hạn chính</th><th scope="col">Scale / chi phí</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td>Real-time endpoint</td><td>Payload tới 25 MB; xử lý 60 giây (8 phút với streaming)</td><td>Instance chạy liên tục, auto scaling</td><td>Độ trễ thấp, tải đều, cần GPU.</td></tr>
+<tr><td>Serverless inference</td><td>Payload tới 4 MB; xử lý tới 60 giây</td><td>Trả theo sử dụng, không phí khi rảnh; có cold start</td><td>Tải gián đoạn, khó đoán.</td></tr>
+<tr><td>Asynchronous inference</td><td>Payload tới 1 GB; xử lý tới 1 giờ</td><td>Hàng đợi nội bộ, scale về 0 khi không có request</td><td>Input lớn, xử lý lâu, không cần trả ngay (ảnh y khoa, video).</td></tr>
+<tr><td>Batch transform</td><td>Dataset hàng GB, chạy tới nhiều ngày</td><td>Không có endpoint thường trực</td><td>Chấm điểm offline toàn bộ tập dữ liệu.</td></tr></tbody></table></div>
+<h3>Tối ưu endpoint</h3>
+<ul><li>Auto scaling qua Application Auto Scaling (target tracking theo số invocation mỗi instance hoặc metric tùy chỉnh); scheduled scaling cho đỉnh biết trước.</li>
+<li><strong>Multi-model endpoint</strong>: nhiều model dùng chung container và instance, nạp theo nhu cầu → tiết kiệm khi có rất nhiều model nhỏ ít dùng.</li>
+<li><strong>Inference components</strong>: đặt nhiều model trên một endpoint với phân bổ tài nguyên và scaling riêng từng model.</li>
+<li>Instance AWS Inferentia (Inf) hoặc Graviton cho price-performance; GPU cho model lớn.</li>
+<li>Triển khai an toàn: deployment guardrails (blue/green với canary/linear, tự rollback theo alarm) và shadow test so sánh model mới với production.</li></ul>
+<h3>Bảo mật và mạng</h3>
+<ul><li>Endpoint cấu hình VPC để container truy cập tài nguyên private; client gọi qua interface endpoint của <code>sagemaker-runtime</code>.</li>
+<li>IAM kiểm soát <code>sagemaker:InvokeEndpoint</code>; mã hóa volume và output bằng KMS.</li>
+<li>Đặt API Gateway/Lambda trước endpoint khi cần xác thực người dùng cuối, throttling, biến đổi request.</li></ul>
+<h3>Bedrock hay SageMaker AI cho model open-weight</h3>
+<p>Bedrock (model có sẵn trong catalog, Marketplace hoặc import model tùy chỉnh) cho trải nghiệm serverless, ít vận hành. SageMaker AI khi cần kiểm soát container, framework phục vụ, loại instance, hoặc model chưa có trên Bedrock.</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Chatbot trả lời từ tài liệu nội bộ trên S3 và SharePoint, có trích dẫn, ít vận hành nhất</td><td>Bedrock Knowledge Base (managed) + RetrieveAndGenerate</td><td>Bedrock lo ingestion, index, retrieval. Bẫy: fine-tune model trên tài liệu (đắt, dữ liệu cũ nhanh, không trích dẫn).</td></tr>
+<tr><td>Nhân viên chỉ được thấy câu trả lời từ tài liệu mình có quyền đọc</td><td>Managed knowledge base lọc theo ACL tài liệu, hoặc metadata filter theo nhóm/tenant khi truy vấn</td><td>Lọc ở bước retrieval. Bẫy: dặn trong prompt "đừng tiết lộ" (không phải kiểm soát truy cập).</td></tr>
+<tr><td>Hàng triệu tài liệu cần tóm tắt mỗi đêm, chi phí thấp nhất</td><td>Bedrock batch inference (S3 vào/ra)</td><td>Rẻ hơn on-demand với model hỗ trợ. Bẫy: gọi on-demand song song bằng Lambda, dễ bị throttle.</td></tr>
+<tr><td>Dữ liệu khách hàng EU không được xử lý ngoài EU nhưng cần throughput cao</td><td>Geographic (EU) cross-Region inference profile; SCP cho phép các Region EU đích</td><td>Giữ trong biên địa lý. Bẫy: global profile (xử lý ở bất kỳ Region).</td></tr>
+<tr><td>Agent cần gọi API nội bộ và Salesforce thay mặt người dùng, session dài, cô lập giữa người dùng</td><td>AgentCore Runtime + Gateway + Identity (OAuth outbound)</td><td>Session microVM riêng, token do Identity quản lý. Bẫy: lưu access token SaaS trong biến môi trường Lambda.</td></tr>
+<tr><td>Muốn chặn agent gọi tool chuyển tiền vượt hạn mức dù prompt bị thao túng</td><td>AgentCore Policy (Cedar) tại Gateway</td><td>Thực thi xác định, bên ngoài code agent. Bẫy: chỉ dựa vào system prompt.</td></tr>
+<tr><td>Model tự train, tải gián đoạn vài lần mỗi giờ, payload nhỏ, không muốn trả tiền lúc rảnh</td><td>SageMaker Serverless Inference</td><td>Trả theo dùng. Bẫy: real-time endpoint chạy 24/7.</td></tr>
+<tr><td>Phân tích video 500 MB, mất 20 phút mỗi file, cần scale về 0</td><td>SageMaker Asynchronous Inference (S3 input, SNS báo kết quả)</td><td>Payload tới 1 GB, xử lý tới 1 giờ. Bẫy: serverless/real-time giới hạn 60 giây và payload nhỏ.</td></tr>
+<tr><td>Trích xuất trường từ hàng triệu hóa đơn scan, không cần LLM</td><td>Amazon Textract (AI service chuyên dụng)</td><td>API dựng sẵn cho form/bảng. Bẫy: tự host model OCR trên SageMaker.</td></tr>
+<tr><td>Nhiều team trong 40 account dùng GenAI, cần chính sách an toàn và log thống nhất</td><td>Organizations Bedrock policy ép guardrail + SCP giới hạn model/Region + invocation log tập trung (hoặc AI gateway account)</td><td>Kiểm soát cấp tổ chức. Bẫy: tin từng team tự cấu hình.</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-ai-ml-integration" class="exam-tips"><h3 id="exam-tips-ai-ml-integration">Tóm tắt</h3><div class="body">
+<ul><li>Chọn lớp: AI service chuyên dụng (bài toán hẹp) → Bedrock (GenAI serverless) → SageMaker AI (model riêng, kiểm soát hạ tầng). Training/fine-tuning ngoài phạm vi.</li>
+<li>Bedrock: Converse API, batch inference, Provisioned Throughput; inference profile (cross-Region geographic vs global ~10% rẻ hơn; application profile để gắn tag chi phí); SCP phải cho phép Region đích.</li>
+<li>Đa account: mỗi account tự gọi + Organizations Bedrock policy/SCP, hoặc AI gateway account tập trung; truy cập private qua VPC endpoint.</li>
+<li>RAG: parsing → chunking → embedding → vector store (OpenSearch Serverless, S3 Vectors, Aurora pgvector, Neptune Analytics...); Retrieve vs RetrieveAndGenerate; metadata filter/ACL để cách ly dữ liệu.</li>
+<li>Agent: AgentCore Runtime (microVM mỗi session, 8 giờ), Gateway (tool MCP), Memory, Identity (OAuth inbound/outbound), Policy (Cedar), Observability; Step Functions hoặc durable functions cho quy trình xác định.</li>
+<li>SageMaker AI: real-time (25 MB, 60 giây), serverless (4 MB, scale 0), async (1 GB, 1 giờ, scale 0), batch transform; multi-model endpoint, inference components.</li></ul>
+</div></aside>

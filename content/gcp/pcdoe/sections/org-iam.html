@@ -1,0 +1,136 @@
+<details class="topic" data-track="Resource hierarchy: organization, folder, project">
+<summary><span class="t-title">Resource hierarchy: organization, folder, project</span></summary>
+<div class="body">
+<h3>Cấu trúc</h3>
+<pre class="flow-diagram"><code class="language-text">Organization (example.com — gắn với Cloud Identity / Google Workspace)
+├── Folder: Shared
+│   ├── prj-net-host        (Shared VPC host)
+│   ├── prj-logging         (log bucket tập trung, aggregated sink đích)
+│   ├── prj-monitoring      (scoping project cho metrics scope)
+│   └── prj-cicd            (Cloud Build, Artifact Registry, Cloud Deploy)
+├── Folder: Prod
+│   ├── Folder: team-payments → prj-payments-prod
+│   └── Folder: team-web      → prj-web-prod
+└── Folder: Non-prod
+    ├── prj-payments-dev / prj-payments-stg
+    └── prj-web-dev / prj-web-stg</code></pre>
+<ul><li><strong>Project</strong> là ranh giới cơ bản: billing, API enablement, quota, IAM, đa số resource. Mỗi resource thuộc đúng một project.</li>
+<li><strong>Folder</strong> nhóm project theo môi trường, business unit hoặc team; folder lồng nhau được (tối đa 10 cấp).</li>
+<li>IAM allow policy và Org Policy đặt ở node cha được <strong>kế thừa</strong> xuống node con. Allow policy là phép hợp (union): không thể "thu hồi" quyền kế thừa bằng cách đặt policy hẹp hơn ở dưới — muốn chặn thì dùng <strong>IAM deny policy</strong>.</li>
+<li>Chuyển project sang folder khác làm thay đổi tập policy kế thừa → kiểm tra trước khi move.</li></ul>
+<h3>Cách tổ chức thường gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Mô hình</th><th scope="col">Ưu điểm</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Theo môi trường (Prod / Non-prod)</td><td>Áp Org Policy và IAM khác nhau cho prod dễ dàng</td><td>Phổ biến nhất trong đề: prod tách project riêng</td></tr>
+<tr><td>Theo business unit / team</td><td>Phân quyền theo team, chargeback rõ</td><td>Thường kết hợp với lớp môi trường bên dưới</td></tr>
+<tr><td>Application-centric (App Hub, app-enabled folder)</td><td>Gom resource theo ứng dụng; metrics scope của app-enabled folder do Google quản lý</td><td>Phù hợp khi muốn quan sát theo ứng dụng thay vì theo project</td></tr></tbody></table></div>
+<p>Nguyên tắc: <strong>một project cho mỗi ứng dụng mỗi môi trường</strong> (ví dụ <code>web-dev</code>, <code>web-stg</code>, <code>web-prod</code>) giúp cô lập quota, IAM, billing và blast radius. Các project dùng chung (mạng, logging, CI/CD) nằm trong folder riêng.</p>
+<h3>Bootstrap organization</h3>
+<ol><li>Tạo Cloud Identity / Workspace, xác minh domain → tạo Organization resource.</li>
+<li>Gán Organization Admin cho nhóm nhỏ (group, không gán user lẻ); tạo nhóm billing admin, network admin, security admin.</li>
+<li>Dựng folder, project dùng chung, Shared VPC, logging/monitoring tập trung, Org Policy baseline — tốt nhất bằng Terraform blueprint (ví dụ foundation blueprint) thay vì click console.</li>
+<li>Tạo pipeline IaC với service account riêng để mọi thay đổi sau đó đi qua code review.</li></ol>
+</div>
+</details>
+<details class="topic" data-track="IAM: role, allow policy, deny policy, điều kiện">
+<summary><span class="t-title">IAM: role, allow policy, deny policy, điều kiện</span></summary>
+<div class="body">
+<h3>Loại role</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Ví dụ</th><th scope="col">Khuyến nghị</th></tr></thead><tbody><tr><td>Basic</td><td><code>roles/owner</code>, <code>roles/editor</code>, <code>roles/viewer</code></td><td>Tránh trong production — quá rộng</td></tr>
+<tr><td>Predefined</td><td><code>roles/logging.viewer</code>, <code>roles/run.developer</code>, <code>roles/clouddeploy.releaser</code></td><td>Lựa chọn mặc định theo least privilege</td></tr>
+<tr><td>Custom</td><td>Tập permission tự chọn ở org hoặc project</td><td>Khi predefined vẫn dư quyền; phải tự bảo trì</td></tr></tbody></table></div>
+<h3>Allow policy &amp; IAM Conditions</h3>
+<ul><li>Binding = principal (user, group, service account, principal của workload identity pool) + role + (tùy chọn) condition.</li>
+<li>Gán role cho <strong>Google group</strong> thay vì user lẻ; quản lý thành viên ở Cloud Identity.</li>
+<li>IAM Conditions (CEL): giới hạn theo thời gian (quyền tạm thời), theo tên resource, theo <strong>tag</strong>.</li></ul>
+<pre><code class="language-bash"># Quyền tạm thời cho on-call, hết hạn tự động
+gcloud projects add-iam-policy-binding prj-web-prod \
+  --member="group:oncall-web@example.com" \
+  --role="roles/run.admin" \
+  --condition='expression=request.time &lt; timestamp("2026-12-01T00:00:00Z"),title=oncall-temp'</code></pre>
+<h3>Deny policy</h3>
+<ul><li>Gắn vào organization, folder hoặc project; áp cho resource đó và mọi con cháu.</li>
+<li>IAM kiểm tra <strong>deny trước allow</strong>: deny thắng mọi role grant.</li>
+<li>Có <code>exceptionPrincipals</code> (ví dụ nhóm break-glass) và <code>exceptionPermissions</code>; denial condition chỉ dùng hàm về resource tag.</li>
+<li>Dùng khi: "không ai ngoài nhóm X được xóa project / sửa IAM trong folder Prod, kể cả Owner".</li></ul>
+<h3>Công cụ phân tích</h3>
+<ul><li><strong>Policy Analyzer</strong>: ai có quyền gì trên resource nào.</li>
+<li><strong>Policy Troubleshooter</strong>: vì sao principal bị từ chối/được phép.</li>
+<li><strong>IAM recommender</strong> (role recommendations): đề xuất gỡ quyền dư dựa trên mức sử dụng thực tế.</li>
+<li>Cloud Audit Logs Admin Activity ghi mọi thay đổi IAM (<code>SetIamPolicy</code>).</li></ul>
+</div>
+</details>
+<details class="topic" data-track="Organization Policy Service">
+<summary><span class="t-title">Organization Policy Service</span></summary>
+<div class="body">
+<h3>IAM khác Org Policy</h3>
+<p>IAM trả lời <strong>ai</strong> được làm gì; Org Policy trả lời <strong>cấu hình nào</strong> được phép, áp cho mọi người kể cả Owner. Đề hay hỏi "ngăn toàn tổ chức tạo X" → Org Policy, không phải IAM.</p>
+<h3>Loại constraint</h3>
+<ul><li><strong>Managed constraint</strong> (do Google quản lý, thay thế dần legacy): boolean hoặc có tham số; hỗ trợ Policy Simulator.</li>
+<li><strong>Legacy list constraint</strong>: allow/deny danh sách giá trị, prefix <code>in:</code>, <code>under:</code>, <code>is:</code>; được merge theo hierarchy.</li>
+<li><strong>Legacy boolean constraint</strong>: enforced / not enforced.</li>
+<li><strong>Custom constraint</strong>: tự viết điều kiện CEL trên field của resource (ví dụ bắt GKE cluster bật Workload Identity).</li></ul>
+<h3>Constraint hay gặp</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Constraint</th><th scope="col">Tác dụng</th></tr></thead><tbody><tr><td><code>gcp.resourceLocations</code></td><td>Giới hạn vị trí tạo resource mới (data residency), ví dụ chỉ <code>in:eu-locations</code></td></tr>
+<tr><td><code>iam.disableServiceAccountKeyCreation</code> (và bản managed)</td><td>Cấm tạo service account key</td></tr>
+<tr><td><code>iam.automaticIamGrantsForDefaultServiceAccounts</code></td><td>Không tự gán Editor cho default service account khi tạo</td></tr>
+<tr><td><code>iam.allowedPolicyMemberDomains</code></td><td>Domain restricted sharing: chỉ principal thuộc customer ID cho phép</td></tr>
+<tr><td><code>compute.vmExternalIpAccess</code></td><td>Chỉ VM trong danh sách được có external IP</td></tr>
+<tr><td><code>compute.requireOsLogin</code>, <code>storage.uniformBucketLevelAccess</code></td><td>Baseline bảo mật</td></tr>
+<tr><td><code>cloudbuild.allowedWorkerPools</code>, <code>cloudbuild.allowedIntegrations</code></td><td>Bắt build chạy trên private pool / chỉ nhận trigger từ host cho phép</td></tr></tbody></table></div>
+<h3>Hành vi cần nhớ</h3>
+<ul><li>Kế thừa xuống con; con có thể override (nếu được phép). Managed constraint không merge: con dùng policy của cha hoặc thay bằng policy riêng.</li>
+<li><strong>Dry-run mode</strong>: đánh giá và ghi audit log vi phạm nhưng không chặn → dùng trước khi enforce.</li>
+<li><strong>Không hồi tố</strong>: resource vi phạm đã tồn tại vẫn chạy, phải sửa thủ công.</li>
+<li>Có thể áp có điều kiện theo tag (ví dụ chỉ enforce với resource tag <code>env=prod</code>).</li></ul>
+<pre><code class="language-yaml"># policy.yaml — chỉ cho tạo resource ở EU
+name: folders/123456789/policies/gcp.resourceLocations
+spec:
+  rules:
+  - values:
+      allowedValues:
+      - in:eu-locations</code></pre>
+<pre><code class="language-bash">gcloud org-policies set-policy policy.yaml</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Service account &amp; data residency">
+<summary><span class="t-title">Service account &amp; data residency</span></summary>
+<div class="body">
+<h3>Best practice service account</h3>
+<ul><li><strong>Một service account cho mỗi workload/mục đích</strong> (ví dụ <code>sa-build</code>, <code>sa-deploy-prod</code>, <code>sa-run-web</code>); không dùng chung.</li>
+<li>Không dùng default service account (Compute Engine default có thể mang Editor) — enforce <code>iam.automaticIamGrantsForDefaultServiceAccounts</code>.</li>
+<li><strong>Tránh service account key</strong>. Thay thế:
+<ul><li>Workload trên Google Cloud: <em>attached service account</em> (VM, Cloud Run, Cloud Build).</li>
+<li>GKE: Workload Identity Federation for GKE.</li>
+<li>Bên ngoài (GitHub Actions, AWS, on-prem): Workload Identity Federation.</li>
+<li>Người dùng/admin: <em>impersonation</em> lấy token ngắn hạn.</li></ul></li>
+<li>Quyền nhạy cảm: <code>roles/iam.serviceAccountUser</code> (actAs — gắn SA vào resource) và <code>roles/iam.serviceAccountTokenCreator</code> (tạo token). Gán ở cấp service account, không ở project/folder.</li>
+<li>SA không còn dùng: disable trước, xóa sau một thời gian chờ (xóa rồi tạo lại cùng tên không khôi phục binding cũ). Dùng Activity Analyzer / insight để tìm SA và key không dùng.</li></ul>
+<h3>Data residency</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Nhu cầu</th><th scope="col">Công cụ</th></tr></thead><tbody><tr><td>Chỉ cho tạo resource ở EU</td><td>Org Policy <code>gcp.resourceLocations</code></td></tr>
+<tr><td>Kiểm soát tuân thủ theo chế độ quy định (data boundary, nhân sự hỗ trợ)</td><td>Assured Workloads (tạo folder có control package)</td></tr>
+<tr><td>Log phải lưu trong region</td><td>Log bucket ở region chỉ định; cấu hình default storage location cho Logging ở cấp org/folder</td></tr>
+<tr><td>Chặn exfiltration dữ liệu khỏi perimeter</td><td>VPC Service Controls (service perimeter)</td></tr>
+<tr><td>Kiểm soát khóa mã hóa</td><td>CMEK với Cloud KMS (key ở region phù hợp)</td></tr>
+<tr><td>Secret theo vùng</td><td>Secret Manager regional secret hoặc replication user-managed</td></tr></tbody></table></div>
+<p><strong>So với AWS</strong>: Organization ≈ AWS Organizations root; Folder ≈ OU; Project gần với account (ranh giới billing/IAM). Org Policy ≈ SCP + một phần AWS Config; deny policy cũng gần với SCP về tác dụng "deny thắng".</p>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống / từ khóa trong đề</th><th scope="col">Lựa chọn đúng</th><th scope="col">Vì sao (và bẫy thường gặp)</th></tr></thead><tbody><tr><td>Bắt buộc mọi resource mới chỉ nằm ở EU cho toàn bộ folder Prod</td><td>Org Policy <code>gcp.resourceLocations</code> tại folder</td><td>IAM không giới hạn location. Policy không hồi tố, resource cũ phải tự di chuyển</td></tr>
+<tr><td>Ngăn developer tạo service account key trên toàn tổ chức</td><td>Org Policy disable service account key creation ở org</td><td>Thu hồi role Key Admin từng project dễ sót; Owner vẫn tạo được nếu chỉ dựa vào IAM</td></tr>
+<tr><td>Kể cả Project Owner cũng không được xóa project prod, trừ nhóm break-glass</td><td>IAM deny policy ở folder Prod với exceptionPrincipals là nhóm break-glass</td><td>Allow policy không trừ quyền được. Lien project cũng chống xóa nhưng không phân biệt người</td></tr>
+<tr><td>Muốn thử một constraint mới mà không làm hỏng workload</td><td>Bật dry-run cho Org Policy, xem audit log vi phạm</td><td>Enforce ngay có thể chặn deploy hợp lệ</td></tr>
+<tr><td>Cloud Run cần đọc Cloud Storage; dev định tạo JSON key đặt vào env var</td><td>Gắn user-managed service account cho service, cấp role trên bucket</td><td>Key tĩnh khó xoay vòng, dễ lộ. Default compute SA thường dư quyền</td></tr>
+<tr><td>Cấp quyền admin tạm thời 8 giờ cho on-call</td><td>IAM Condition theo <code>request.time</code> (hoặc quy trình privileged access có thời hạn)</td><td>Gán vĩnh viễn rồi "nhớ gỡ" vi phạm least privilege</td></tr>
+<tr><td>Cần biết vì sao một user bị PERMISSION_DENIED trên bucket</td><td>Policy Troubleshooter</td><td>Policy Analyzer trả lời "ai có quyền", không giải thích một lần từ chối cụ thể</td></tr>
+<tr><td>Giảm quyền dư thừa của nhiều service account đã chạy lâu</td><td>IAM role recommender, thay role basic bằng predefined</td><td>Xóa SA không dùng ngay lập tức có thể làm gãy workload ẩn — disable trước</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-org-iam" class="exam-tips"><h3 id="exam-tips-org-iam">Tóm tắt</h3><div class="body">
+<ul><li>Organization → Folder → Project → resource; IAM và Org Policy kế thừa xuống. Mỗi app mỗi môi trường một project.</li>
+<li>IAM = ai làm gì; Org Policy = cấu hình nào được phép. Deny policy được kiểm tra trước allow.</li>
+<li>Constraint quen thuộc: <code>gcp.resourceLocations</code>, disable SA key creation, automatic grants cho default SA, domain restricted sharing.</li>
+<li>Tránh SA key: attached SA, Workload Identity Federation (GKE/ngoài cloud), impersonation.</li>
+<li>Data residency: resourceLocations + Assured Workloads + regional log bucket + CMEK + VPC Service Controls.</li></ul>
+</div></aside>

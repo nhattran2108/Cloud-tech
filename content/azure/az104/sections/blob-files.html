@@ -1,0 +1,166 @@
+<details class="topic" data-track="Blob container và loại blob">
+<summary><span class="t-title">Blob container và loại blob</span></summary>
+<div class="body">
+<pre class="flow-diagram"><code class="language-text">Storage account (stcontoso01)
+└── Container (reports)            ← tên 3-63 ký tự, chữ thường, số, dấu gạch
+    ├── 2026/q4.pdf                ← "thư mục" ảo bằng dấu / (thật sự nếu bật hierarchical namespace)
+    └── logs/app.log
+URL: https://stcontoso01.blob.core.windows.net/reports/2026/q4.pdf</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại blob</th><th scope="col">Đặc điểm</th><th scope="col">Dùng cho</th></tr></thead><tbody><tr><td><strong>Block blob</strong></td><td>Ghép từ block; hỗ trợ access tier</td><td>File, ảnh, video, backup — phổ biến nhất</td></tr>
+<tr><td><strong>Append blob</strong></td><td>Chỉ ghi nối thêm</td><td>Log</td></tr>
+<tr><td><strong>Page blob</strong></td><td>Trang 512 byte, random read/write</td><td>VHD/unmanaged disk</td></tr></tbody></table></div>
+<h3>Anonymous access level của container</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Level</th><th scope="col">Cho phép ẩn danh</th></tr></thead><tbody><tr><td>Private (mặc định)</td><td>Không</td></tr>
+<tr><td>Blob</td><td>Đọc blob nếu biết URL, không liệt kê container</td></tr>
+<tr><td>Container</td><td>Đọc và liệt kê blob</td></tr></tbody></table></div>
+<ul><li>Chỉ đặt được Blob/Container khi account bật <em>Allow Blob anonymous access</em> (mặc định <strong>tắt</strong> trên account mới). Tắt ở account sẽ ghi đè mọi container.</li>
+<li>Static website: container đặc biệt <code>$web</code>, endpoint <code>&lt;account&gt;.z##.web.core.windows.net</code>.</li></ul>
+<pre><code class="language-bash">az storage container create --account-name stcontoso01 -n reports --auth-mode login
+az storage blob upload --account-name stcontoso01 -c reports -n 2026/q4.pdf -f ./q4.pdf --tier Cool --auth-mode login
+az storage blob list --account-name stcontoso01 -c reports --prefix 2026/ --auth-mode login -o table
+az storage container set-permission --account-name stcontoso01 -n public-assets --public-access blob</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Access tier và lifecycle management">
+<summary><span class="t-title">Access tier và lifecycle management</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Online?</th><th scope="col">Giữ tối thiểu (phí xóa sớm)</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Hot</strong></td><td>Có</td><td>—</td><td>Truy cập thường xuyên; phí lưu cao nhất, phí truy cập thấp nhất</td></tr>
+<tr><td><strong>Cool</strong></td><td>Có</td><td>30 ngày</td><td>Ít truy cập, vẫn cần ngay</td></tr>
+<tr><td><strong>Cold</strong></td><td>Có</td><td>90 ngày</td><td>Hiếm truy cập, vẫn cần đọc nhanh</td></tr>
+<tr><td><strong>Archive</strong></td><td><strong>Offline</strong></td><td>180 ngày</td><td>Lưu trữ dài hạn; phải <strong>rehydrate</strong> trước khi đọc (tới 15 giờ)</td></tr>
+<tr><td>Smart tier</td><td>Có</td><td>—</td><td>Tự chuyển giữa hot/cool/cold theo mẫu truy cập</td></tr></tbody></table></div>
+<ul><li>Tier đặt trên <strong>block blob</strong>; account có <em>default access tier</em> Hot/Cool/Cold (không được là Archive). Blob không đặt tier rõ ràng thì "inferred" từ account.</li>
+<li>Archive chỉ trên account LRS/GRS/RA-GRS. Metadata blob archive vẫn đọc được; nội dung thì không.</li>
+<li><strong>Rehydrate</strong>: <em>Set Blob Tier</em> sang Hot/Cool/Cold, hoặc <em>Copy Blob</em> sang blob mới (tránh phí xóa sớm của nguồn); priority <strong>Standard</strong> (tới 15 giờ) hoặc <strong>High</strong> (nhanh hơn, có thể dưới 1 giờ cho blob nhỏ, đắt hơn). Lifecycle policy <strong>không</strong> rehydrate được.</li>
+<li>Premium block blob account không dùng tier hot/cool/archive.</li></ul>
+<h3>Lifecycle management policy</h3>
+<pre><code class="language-json">{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "logs-tiering",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": { "blobTypes": [ "blockBlob" ], "prefixMatch": [ "logs/" ] },
+        "actions": {
+          "baseBlob": {
+            "tierToCool":    { "daysAfterModificationGreaterThan": 30 },
+            "tierToCold":    { "daysAfterModificationGreaterThan": 90 },
+            "tierToArchive": { "daysAfterModificationGreaterThan": 180 },
+            "delete":        { "daysAfterModificationGreaterThan": 2555 }
+          },
+          "snapshot": { "delete": { "daysAfterCreationGreaterThan": 90 } },
+          "version":  { "delete": { "daysAfterCreationGreaterThan": 90 } }
+        }
+      }
+    }
+  ]
+}</code></pre>
+<ul><li>Điều kiện: <code>daysAfterModificationGreaterThan</code>, <code>daysAfterCreationGreaterThan</code>, <code>daysAfterLastAccessTimeGreaterThan</code> (cần bật <strong>last access time tracking</strong>), <code>daysAfterLastTierChangeGreaterThan</code>. <code>enableAutoTierToHotFromCool</code> đưa blob về Hot khi được truy cập lại (với điều kiện last access).</li>
+<li>Filter: <code>blobTypes</code> (bắt buộc), <code>prefixMatch</code> (bắt đầu bằng tên container), <code>blobIndexMatch</code> (blob index tag).</li>
+<li>Policy chạy khoảng mỗi ngày một lần; thay đổi policy có thể mất tới 24 giờ để có hiệu lực, lần chạy đầu có thể lâu hơn.</li>
+<li>Áp cho GPv2, premium block blob (chỉ action delete), Blob Storage legacy.</li></ul>
+<pre><code class="language-bash">az storage account blob-service-properties update -n stcontoso01 -g rg-data --enable-last-access-tracking true
+az storage account management-policy create --account-name stcontoso01 -g rg-data --policy @policy.json
+az storage blob set-tier --account-name stcontoso01 -c reports -n old.zip --tier Hot --rehydrate-priority High --auth-mode login</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Bảo vệ dữ liệu blob: soft delete, versioning, snapshot">
+<summary><span class="t-title">Bảo vệ dữ liệu blob: soft delete, versioning, snapshot</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tính năng</th><th scope="col">Bảo vệ khỏi</th><th scope="col">Cấu hình</th></tr></thead><tbody><tr><td><strong>Blob soft delete</strong></td><td>Xóa blob/snapshot (và ghi đè, với snapshot soft-deleted)</td><td>Retention 1–365 ngày; khôi phục bằng <em>Undelete</em></td></tr>
+<tr><td><strong>Container soft delete</strong></td><td>Xóa nguyên container</td><td>Retention 1–365 ngày; khôi phục container cùng tên nếu chưa có container trùng tên</td></tr>
+<tr><td><strong>Blob versioning</strong></td><td>Ghi đè và xóa — mỗi lần ghi tạo version trước đó tự động</td><td>Bật ở account; version cũ khôi phục bằng copy/promote; chi phí theo dữ liệu version</td></tr>
+<tr><td>Blob snapshot</td><td>Ghi đè (thủ công, tại thời điểm chụp)</td><td>Read-only, tạo bằng tay/API</td></tr>
+<tr><td><strong>Point-in-time restore</strong></td><td>Khôi phục block blob của container/prefix về thời điểm trước</td><td>Cần versioning + change feed + soft delete; retention PITR &lt; soft delete</td></tr>
+<tr><td>Immutable storage (WORM)</td><td>Sửa/xóa trong thời gian quy định (tuân thủ)</td><td>Time-based retention policy (locked/unlocked) hoặc legal hold, ở container hoặc version</td></tr>
+<tr><td>Change feed</td><td>(Audit) log có thứ tự mọi thay đổi blob</td><td>Cần cho object replication, PITR</td></tr>
+<tr><td>Lock CanNotDelete trên account</td><td>Xóa nhầm cả storage account</td><td>Resource lock (soft delete không bảo vệ việc xóa account)</td></tr></tbody></table></div>
+<ul><li>Khi bật versioning, xóa blob tạo <em>previous version</em> thay vì xóa hẳn; kết hợp soft delete để bảo vệ cả version bị xóa.</li>
+<li>Data protection được khuyến nghị: container soft delete + blob soft delete + versioning.</li>
+<li>Account có hierarchical namespace: hỗ trợ soft delete; versioning/PITR có giới hạn — kiểm tra feature support.</li></ul>
+<pre><code class="language-bash">az storage account blob-service-properties update -n stcontoso01 -g rg-data \
+  --enable-delete-retention true --delete-retention-days 14 \
+  --enable-container-delete-retention true --container-delete-retention-days 14 \
+  --enable-versioning true --enable-change-feed true \
+  --enable-restore-policy true --restore-days 7
+az storage blob undelete --account-name stcontoso01 -c reports -n q4.pdf --auth-mode login
+az storage blob list --account-name stcontoso01 -c reports --include dv --auth-mode login   # deleted + versions</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Azure Files: file share, tier và mount">
+<summary><span class="t-title">Azure Files: file share, tier và mount</span></summary>
+<div class="body">
+<ul><li>File share managed, giao thức <strong>SMB</strong> (Windows, Linux, macOS) hoặc <strong>NFS 4.1</strong> (Linux; cần account FileStorage, không dùng identity-based auth, chỉ truy cập qua mạng riêng/private endpoint hoặc service endpoint).</li>
+<li>Nhiều client mount đồng thời; thay thế file server; lưu FSLogix profile; dữ liệu cấu hình ứng dụng; volume cho container.</li></ul>
+<h3>Billing model và media tier</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Billing model</th><th scope="col">Media</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td><strong>Provisioned v2</strong> (khuyến nghị cho triển khai mới)</td><td>SSD và HDD</td><td>Tự chọn riêng storage, IOPS, throughput; account kind FileStorage</td></tr>
+<tr><td>Provisioned v1</td><td>SSD (premium)</td><td>Provision dung lượng; IOPS/throughput suy ra theo dung lượng</td></tr>
+<tr><td>Pay-as-you-go</td><td>HDD (standard, account GPv2)</td><td>Trả theo dung lượng dùng + transaction; access tier <strong>Transaction optimized</strong>, <strong>Hot</strong>, <strong>Cool</strong></td></tr></tbody></table></div>
+<ul><li>Redundancy: SSD chỉ LRS/ZRS; HDD hỗ trợ cả GRS/GZRS (SMB).</li>
+<li>Pay-as-you-go: đổi access tier của share được (có phí transaction khi đổi). Ngoài ra có tài nguyên mới <code>Microsoft.FileShares</code> (file share top-level không cần storage account, dùng provisioned v2, hiện cho NFS).</li>
+<li>Quota (kích thước) share có thể tăng/giảm; large file shares (tới 100 TiB) bật trên account standard.</li></ul>
+<pre><code class="language-bash">az storage share-rm create -g rg-data --storage-account stcontoso01 -n finance \
+  --quota 1024 --access-tier TransactionOptimized --enabled-protocols SMB
+az storage share-rm update -g rg-data --storage-account stcontoso01 -n finance --access-tier Cool
+
+# Mount trên Windows (portal "Connect" sinh script) — cần cổng TCP 445 mở ra ngoài
+Test-NetConnection -ComputerName stcontoso01.file.core.windows.net -Port 445
+net use Z: \\stcontoso01.file.core.windows.net\finance
+
+# Mount trên Linux (SMB 3.1.1)
+sudo mount -t cifs //stcontoso01.file.core.windows.net/finance /mnt/finance \
+  -o vers=3.1.1,credentials=/etc/smbcredentials/stcontoso01.cred,serverino,dir_mode=0777,file_mode=0777</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>Azure Files SMB</td><td>FSx for Windows File Server</td><td>NetApp Volumes / Filestore (NFS)</td></tr>
+<tr><td>Azure Files NFS</td><td>EFS</td><td>Filestore</td></tr>
+<tr><td>Hot/Cool/Cold/Archive blob</td><td>S3 Standard / IA / Glacier Instant / Glacier Deep Archive</td><td>Standard / Nearline / Coldline / Archive</td></tr>
+<tr><td>Lifecycle management</td><td>S3 Lifecycle</td><td>Object Lifecycle Management</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Azure Files: snapshot và soft delete">
+<summary><span class="t-title">Azure Files: snapshot và soft delete</span></summary>
+<div class="body">
+<h3>Share snapshot</h3>
+<ul><li>Bản sao <strong>read-only, incremental</strong> của toàn share tại một thời điểm (SMB và NFS). Tối đa <strong>200 snapshot mỗi share</strong>; giữ tới 10 năm.</li>
+<li>Khôi phục từng file/thư mục: portal (<em>Snapshots &gt; Restore</em>), Windows <strong>Previous Versions</strong>, Linux mount với tùy chọn <code>snapshot=@GMT-...</code>, NFS qua thư mục ẩn <code>.snapshots</code>.</li>
+<li>Snapshot <strong>bị xóa cùng share</strong> — không bảo vệ khỏi xóa share/account. Xóa snapshot cần gỡ lock trên account.</li>
+<li><strong>Azure Backup</strong> cho Azure Files (SMB) tạo và quản lý snapshot theo lịch/retention (snapshot backup) hoặc vaulted backup sang Recovery Services vault.</li></ul>
+<h3>Soft delete cho file share</h3>
+<ul><li>Bật ở cấp <strong>storage account</strong>, áp cho mọi share; retention <strong>1–365 ngày</strong> (mặc định bật 7 ngày cho account mới qua portal).</li>
+<li>Bảo vệ khi <strong>xóa cả share</strong> (khôi phục bằng <em>Undelete</em>/show deleted shares); không phải soft delete từng file — file xóa nhầm khôi phục từ snapshot.</li>
+<li>Share soft-deleted vẫn tính phí dung lượng trong thời gian retention.</li></ul>
+<pre><code class="language-bash">az storage share snapshot --name finance --account-name stcontoso01
+az storage share list --account-name stcontoso01 --include-snapshots -o table
+az storage account file-service-properties update -n stcontoso01 -g rg-data \
+  --enable-delete-retention true --delete-retention-days 14
+az storage share-rm list -g rg-data --storage-account stcontoso01 --include-deleted
+az storage share-rm restore -g rg-data --storage-account stcontoso01 -n finance --deleted-version &lt;version&gt;</code></pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Sự cố</th><th scope="col">Công cụ khôi phục</th></tr></thead><tbody><tr><td>Sửa hỏng/xóa vài file</td><td>Share snapshot (hoặc Azure Backup restore item-level)</td></tr>
+<tr><td>Xóa nhầm cả share</td><td>Soft delete file share</td></tr>
+<tr><td>Xóa nhầm storage account</td><td>Resource lock phòng ngừa (khôi phục account đã xóa chỉ trong điều kiện hạn chế)</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Log truy cập 30 ngày đầu, sau đó hiếm khi đọc, phải giữ 7 năm với chi phí thấp nhất</td><td>Lifecycle: Cool sau 30 ngày, Archive sau 180 ngày (hoặc sớm hơn), delete sau 7 năm</td><td>Chuyển tay tốn công; Archive ngay từ đầu không đọc được khi cần</td></tr>
+<tr><td>Chuyển blob sang Cool khi 60 ngày không ai đọc</td><td>Bật last access time tracking + <code>daysAfterLastAccessTimeGreaterThan</code></td><td>daysAfterModification không phản ánh việc đọc</td></tr>
+<tr><td>Cần đọc blob Archive trong vòng 1 giờ</td><td>Rehydrate priority High (Set Blob Tier/Copy Blob)</td><td>Lifecycle không rehydrate; Standard có thể tới 15 giờ</td></tr>
+<tr><td>Khôi phục blob bị ghi đè nhầm</td><td>Blob versioning (promote previous version)</td><td>Soft delete chỉ bảo vệ khi xóa (hoặc khi có snapshot)</td></tr>
+<tr><td>Khôi phục container bị xóa</td><td>Container soft delete</td><td>Blob soft delete không bảo vệ khi xóa nguyên container</td></tr>
+<tr><td>Đưa cả container về trạng thái 3 ngày trước</td><td>Point-in-time restore (versioning + change feed + soft delete)</td><td>Snapshot từng blob không thực tế</td></tr>
+<tr><td>Dữ liệu tài chính không được sửa/xóa trong 5 năm (quy định)</td><td>Immutable storage time-based retention (locked)</td><td>Lock chỉ control plane; soft delete vẫn cho xóa</td></tr>
+<tr><td>Người dùng xóa nhầm vài file trên Azure Files</td><td>Restore từ share snapshot / Previous Versions</td><td>Soft delete file share chỉ khôi phục cả share</td></tr>
+<tr><td>Đã có 200 snapshot, tạo mới lỗi</td><td>Xóa snapshot cũ (hoặc dùng Azure Backup quản lý retention)</td><td>Giới hạn 200 snapshot mỗi share</td></tr>
+<tr><td>Client on-prem không mount được Azure Files</td><td>Kiểm tra cổng 445 (ISP chặn) → dùng VPN/ExpressRoute hoặc Azure File Sync</td><td>Đổi tier không ảnh hưởng kết nối</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-blob-files" class="exam-tips"><h3 id="exam-tips-blob-files">Tóm tắt</h3><div class="body">
+<ul><li>Block/append/page blob; anonymous access level Private/Blob/Container, bị chặn nếu account tắt anonymous access.</li>
+<li>Hot → Cool (30 ngày) → Cold (90) → Archive (180, offline, rehydrate tới 15 giờ; High priority nhanh hơn); default tier không là Archive.</li>
+<li>Lifecycle: tier/delete theo modification, creation, last access (cần tracking); không rehydrate được.</li>
+<li>Soft delete blob và container 1–365 ngày; versioning cho ghi đè; PITR cần versioning + change feed + soft delete; WORM cho tuân thủ.</li>
+<li>Azure Files: SMB/NFS; provisioned v2 (khuyến nghị), provisioned v1, pay-as-you-go (transaction optimized/hot/cool).</li>
+<li>Share snapshot incremental, tối đa 200, mất khi xóa share; soft delete file share 1–365 ngày bảo vệ xóa cả share.</li></ul>
+</div></aside>

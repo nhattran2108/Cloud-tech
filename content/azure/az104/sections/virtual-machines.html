@@ -1,0 +1,179 @@
+<details class="topic" data-track="Tạo VM và chọn size">
+<summary><span class="t-title">Tạo VM và chọn size</span></summary>
+<div class="body">
+<h3>Thành phần của một VM</h3>
+<div class="flow flow-h"><div class="node">VM (size, image)</div><div class="arrow">→</div><div class="node">OS disk + data disk (managed)</div><div class="arrow">→</div><div class="node">NIC → subnet/VNet, NSG, (public IP)</div></div>
+<ul><li>Thiết lập khi tạo: subscription/RG, region, <strong>availability options</strong> (zone, availability set, VMSS), <strong>security type</strong> (Standard, <strong>Trusted launch</strong> — mặc định cho Gen2, Confidential), image, size, auth (SSH key hoặc password), inbound port, OS disk type, networking, boot diagnostics, auto-shutdown, extension, custom data/cloud-init, login bằng Microsoft Entra ID.</li>
+<li>Một số lựa chọn <strong>không đổi được sau khi tạo</strong>: availability set, region, zone (phải dùng tính năng move/tạo lại), security type Trusted launch (nâng cấp có điều kiện).</li></ul>
+<h3>Size family</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Family</th><th scope="col">Tối ưu cho</th><th scope="col">Ví dụ</th></tr></thead><tbody><tr><td>B</td><td>Burstable, CPU thấp lúc thường, tích credit</td><td>Dev/test, web nhỏ</td></tr>
+<tr><td>D</td><td>General purpose (tỷ lệ CPU/RAM cân bằng)</td><td>App server, DB nhỏ</td></tr>
+<tr><td>E</td><td>Memory optimized</td><td>SQL, cache</td></tr>
+<tr><td>F</td><td>Compute optimized</td><td>Batch, game server</td></tr>
+<tr><td>L</td><td>Storage optimized (NVMe local)</td><td>Big data, NoSQL</td></tr>
+<tr><td>M</td><td>Rất nhiều RAM</td><td>SAP HANA</td></tr>
+<tr><td>N (NC, ND, NV)</td><td>GPU</td><td>AI, render, VDI</td></tr>
+<tr><td>H</td><td>HPC</td><td>Mô phỏng</td></tr></tbody></table></div>
+<p>Đọc tên size: <code>Standard_D4as_v5</code> = family D, 4 vCPU, <code>a</code> AMD, <code>s</code> hỗ trợ Premium SSD, <code>d</code> có local temp disk, version 5.</p>
+<pre><code class="language-bash">az vm create -g rg-web -n vm-web01 --image Ubuntu2404 --size Standard_D2s_v5 \
+  --admin-username azureuser --generate-ssh-keys --zone 1 \
+  --vnet-name vnet-hub --subnet snet-web --public-ip-address "" --nsg "" \
+  --security-type TrustedLaunch --enable-secure-boot true --enable-vtpm true \
+  --os-disk-delete-option Delete --assign-identity
+az vm list-sizes -l southeastasia -o table
+az vm list-skus -l southeastasia --size Standard_D --zone -o table   # size theo zone, hạn chế</code></pre>
+<h3>Thay đổi size</h3>
+<ul><li>Resize gây <strong>restart</strong>. Nếu size mới không có trên cluster phần cứng hiện tại → phải <strong>deallocate</strong> trước rồi mới chọn được size đó.</li>
+<li>Với availability set: nếu size mới không có trên cluster của set → deallocate <strong>mọi VM</strong> trong set.</li>
+<li>Stop trong OS ≠ deallocate: <em>Stopped</em> vẫn tính phí compute; <em>Stopped (deallocated)</em> không tính phí compute (vẫn tính disk, public IP Standard).</li></ul>
+<pre><code class="language-bash">az vm list-vm-resize-options -g rg-web -n vm-web01 -o table
+az vm resize -g rg-web -n vm-web01 --size Standard_D4s_v5
+az vm deallocate -g rg-web -n vm-web01</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Managed disk">
+<summary><span class="t-title">Managed disk</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Loại</th><th scope="col">Dùng làm OS disk</th><th scope="col">Đặc điểm</th><th scope="col">Dùng khi</th></tr></thead><tbody><tr><td><strong>Ultra Disk</strong></td><td>Không</td><td>Latency thấp nhất, chỉnh IOPS/throughput độc lập khi đang chạy; không host caching</td><td>SAP HANA, DB top-tier, IO cực nặng</td></tr>
+<tr><td><strong>Premium SSD v2</strong></td><td>Không</td><td>Chỉnh dung lượng, IOPS, throughput độc lập; giá/hiệu năng tốt; không host caching</td><td>DB, big data cần IO cao</td></tr>
+<tr><td><strong>Premium SSD</strong></td><td>Có</td><td>Hiệu năng theo size disk (P10, P30...); performance tier, bursting; cần VM size có <code>s</code></td><td>Production</td></tr>
+<tr><td><strong>Standard SSD</strong></td><td>Có</td><td>Ổn định hơn HDD, rẻ</td><td>Web server, dev/test</td></tr>
+<tr><td><strong>Standard HDD</strong></td><td>Có</td><td>Rẻ nhất</td><td>Backup, dữ liệu ít truy cập</td></tr></tbody></table></div>
+<ul><li>Disk redundancy: LRS hoặc <strong>ZRS</strong> (Premium SSD, Standard SSD) — ZRS disk gắn được cho VM ở zone khác khi zone lỗi.</li>
+<li><strong>Temp disk</strong> (D: trên Windows, /dev/sdb hoặc /mnt trên Linux): không bền — mất khi deallocate/redeploy/host maintenance. Không để dữ liệu quan trọng.</li>
+<li><strong>Host caching</strong>: None, ReadOnly (khuyến nghị cho data disk DB đọc nhiều), ReadWrite (OS disk mặc định).</li>
+<li>Mở rộng disk: tăng size được (data disk nhiều trường hợp không cần downtime; OS disk thường cần deallocate), sau đó mở rộng partition trong OS. <strong>Không thu nhỏ</strong> disk được.</li>
+<li>Đổi loại disk (vd. Standard HDD → Premium SSD): thường cần VM deallocated; sang Premium SSD v2/Ultra qua snapshot.</li>
+<li><strong>Shared disk</strong>: một disk gắn nhiều VM (maxShares) cho cluster (WSFC, Pacemaker).</li>
+<li>Số data disk tối đa phụ thuộc VM size.</li></ul>
+<h3>Snapshot, image, Compute Gallery</h3>
+<ul><li><strong>Snapshot</strong> (full hoặc <strong>incremental</strong> — rẻ hơn) của một disk; tạo disk mới từ snapshot, copy snapshot sang region khác.</li>
+<li><strong>Managed image</strong> / <strong>Azure Compute Gallery</strong> (version hóa, replicate nhiều region, chia sẻ) cho VM/VMSS từ image chuẩn hóa; generalize bằng Sysprep (Windows) / waagent -deprovision (Linux) hoặc image specialized.</li></ul>
+<pre><code class="language-bash">az disk create -g rg-web -n disk-data01 --size-gb 256 --sku Premium_LRS --zone 1
+az vm disk attach -g rg-web --vm-name vm-web01 --name disk-data01 --caching ReadOnly --lun 0
+az vm disk attach -g rg-web --vm-name vm-web01 --name disk-logs --new --size-gb 128 --sku StandardSSD_LRS
+az disk update -g rg-web -n disk-data01 --size-gb 512
+az vm disk detach -g rg-web --vm-name vm-web01 --name disk-logs
+az snapshot create -g rg-web -n snap-data01 --source disk-data01 --incremental true</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Encryption at host và các lựa chọn mã hóa disk">
+<summary><span class="t-title">Encryption at host và các lựa chọn mã hóa disk</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tùy chọn</th><th scope="col">Mã hóa gì</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td><strong>Server-side encryption (SSE)</strong></td><td>OS/data disk at rest trên storage; không gồm temp disk, cache</td><td>Luôn bật; PMK mặc định hoặc CMK qua <strong>disk encryption set</strong> (Key Vault/Managed HSM, cùng region)</td></tr>
+<tr><td><strong>Encryption at host</strong></td><td>Thêm <strong>temp disk, cache OS/data disk</strong> và dữ liệu đi từ host tới storage (end-to-end)</td><td>Thực hiện trên host, không tốn CPU VM; dùng PMK hoặc CMK của disk; khuyến nghị thay ADE</td></tr>
+<tr><td>Azure Disk Encryption (ADE)</td><td>BitLocker/DM-Crypt bên trong guest</td><td>Dùng CPU VM; <strong>sẽ retire 15/09/2028</strong> — migrate sang encryption at host</td></tr>
+<tr><td>Confidential disk encryption</td><td>OS disk gắn với vTPM của Confidential VM</td><td>Chỉ Confidential VM size</td></tr>
+<tr><td>Double encryption at rest</td><td>Thêm lớp mã hóa hạ tầng với PMK</td><td>Không hỗ trợ Ultra/Premium SSD v2</td></tr></tbody></table></div>
+<h3>Quy tắc encryption at host</h3>
+<ul><li>VM size phải hỗ trợ (kiểm tra capability <code>EncryptionAtHostSupported</code>); ở một số subscription cần register feature <code>Microsoft.Compute/EncryptionAtHost</code> trước.</li>
+<li>Bật cho VM đang tồn tại: VM phải <strong>deallocate</strong> rồi update, sau đó start.</li>
+<li><strong>Không</strong> bật được trên VM/VMSS đang hoặc đã từng dùng ADE; và ngược lại không bật ADE trên disk có encryption at host.</li>
+<li>VMSS đang chạy: bật được nhưng chỉ VM tạo sau đó được mã hóa.</li>
+<li>Temp disk được mã hóa bằng PMK; cache theo loại key của disk (CMK nếu disk dùng CMK). VM thế hệ v5 trở lên tự mã hóa temp disk at rest.</li>
+<li>CMK: key bị disable/xóa/hết hạn → VM dùng disk đó tự shutdown và không boot cho tới khi key dùng lại được.</li></ul>
+<pre><code class="language-bash">az feature register --namespace Microsoft.Compute --name EncryptionAtHost   # nếu subscription yêu cầu
+az feature show --namespace Microsoft.Compute --name EncryptionAtHost --query properties.state
+az vm create -g rg-web -n vm-secure01 --image Win2022Datacenter --size Standard_D4s_v5 \
+  --admin-username azadmin --admin-password "$ADMIN_PASSWORD" --encryption-at-host true
+
+# VM có sẵn
+az vm deallocate -g rg-web -n vm-web01
+az vm update -g rg-web -n vm-web01 --set securityProfile.encryptionAtHost=true
+az vm start -g rg-web -n vm-web01
+
+# CMK qua disk encryption set
+az disk-encryption-set create -g rg-sec -n des-contoso --key-url &lt;key-url&gt; --source-vault kv-contoso</code></pre>
+</div>
+</details>
+<details class="topic" data-track="Di chuyển VM: resource group, subscription, region">
+<summary><span class="t-title">Di chuyển VM: resource group, subscription, region</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Đích</th><th scope="col">Công cụ</th><th scope="col">Lưu ý</th></tr></thead><tbody><tr><td>Resource group khác</td><td>Portal <em>Move &gt; Move to another resource group</em>, <code>az resource move</code>, <code>Move-AzResource</code></td><td>Region giữ nguyên, resource ID đổi; move cùng disk, NIC, public IP... VM không cần stop</td></tr>
+<tr><td>Subscription khác (cùng tenant)</td><td>Move to another subscription</td><td>Subscription đích phải register provider, đủ quota; VM có disk CMK không move được sang subscription khác; một số resource mạng có hạn chế</td></tr>
+<tr><td><strong>Region khác</strong></td><td><strong>Azure Resource Mover</strong> (hoặc Azure Site Recovery, hoặc snapshot/image + tạo lại)</td><td>Resource Mover: chọn resource → <em>validate dependencies</em> → prepare → initiate move → commit → xóa nguồn; tạo resource mới ở region đích (IP, ID đổi)</td></tr>
+<tr><td>Availability zone</td><td>Tính năng move VM sang zone (portal, dựa trên Resource Mover/ASR) hoặc snapshot → tạo VM zonal mới</td><td>Không chỉ "sửa thuộc tính zone" được</td></tr>
+<tr><td>Availability set</td><td>Không đổi trực tiếp</td><td>Tạo lại VM trong set mới (giữ OS disk, xóa VM rồi tạo VM từ disk)</td></tr></tbody></table></div>
+<pre><code class="language-bash">az resource move --destination-group rg-web-prod \
+  --ids $(az vm show -g rg-web -n vm-web01 --query id -o tsv) \
+        $(az vm show -g rg-web -n vm-web01 --query "storageProfile.osDisk.managedDisk.id" -o tsv) \
+        $(az vm show -g rg-web -n vm-web01 --query "networkProfile.networkInterfaces[0].id" -o tsv)
+# Portal chạy bước Validate (validateMoveResources) trước khi move; lỗi thường gặp: thiếu resource phụ thuộc, provider chưa register</code></pre>
+<div class="flow flow-h"><div class="node">Add resources (Resource Mover)</div><div class="arrow">→</div><div class="node">Validate dependencies</div><div class="arrow">→</div><div class="node">Prepare</div><div class="arrow">→</div><div class="node">Initiate move</div><div class="arrow">→</div><div class="node">Commit / Discard</div><div class="arrow">→</div><div class="node">Delete source</div></div>
+</div>
+</details>
+<details class="topic" data-track="Availability zone và availability set">
+<summary><span class="t-title">Availability zone và availability set</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Lựa chọn</th><th scope="col">Bảo vệ khỏi</th><th scope="col">SLA VM (tham khảo)</th><th scope="col">Ghi chú</th></tr></thead><tbody><tr><td>Single VM</td><td>—</td><td>99.9% nếu mọi disk Premium SSD/Premium SSD v2/Ultra</td><td>Standard SSD/HDD có SLA thấp hơn</td></tr>
+<tr><td><strong>Availability set</strong></td><td>Lỗi rack (fault domain) và bảo trì (update domain) trong một datacenter</td><td>99.95% (≥ 2 VM)</td><td>Tối đa <strong>3 fault domain</strong>, <strong>20 update domain</strong> (mặc định 5); phải chọn khi tạo VM; miễn phí</td></tr>
+<tr><td><strong>Availability zones</strong></td><td>Mất cả một datacenter/zone</td><td>99.99% (≥ 2 VM ở ≥ 2 zone)</td><td>Region có zone; latency giữa zone thấp; dùng Standard LB/public IP zone-redundant</td></tr>
+<tr><td>VMSS Flexible trải zone</td><td>Zone + tự scale</td><td>Theo zone</td><td>Khuyến nghị cho workload mới</td></tr></tbody></table></div>
+<ul><li>VM trong cùng availability set: không đảm bảo cùng zone; availability set và zone <strong>không dùng chung</strong> cho một VM.</li>
+<li><strong>Fault domain</strong> = rack chung nguồn điện/switch; <strong>update domain</strong> = nhóm khởi động lại cùng lúc khi Azure bảo trì (lần lượt từng UD).</li>
+<li>Proximity placement group: đặt VM gần nhau giảm latency (có thể kết hợp availability set).</li>
+<li>Đặt mỗi tầng ứng dụng (web, app, db) vào availability set/zone riêng.</li></ul>
+<pre class="flow-diagram"><code class="language-text">Availability set (FD=3, UD=5), 6 VM:
+FD0: VM1(UD0) VM4(UD3)
+FD1: VM2(UD1) VM5(UD4)
+FD2: VM3(UD2) VM6(UD0)
+→ Mất 1 rack: còn 4/6 VM; bảo trì 1 UD tại một thời điểm.</code></pre>
+<pre><code class="language-bash">az vm availability-set create -g rg-web -n avset-web --platform-fault-domain-count 2 --platform-update-domain-count 5
+az vm create -g rg-web -n vm-web02 --availability-set avset-web --image Ubuntu2404 --size Standard_D2s_v5 --generate-ssh-keys
+az vm create -g rg-web -n vm-web03 --zone 2 --image Ubuntu2404 --size Standard_D2s_v5 --generate-ssh-keys</code></pre>
+<p>Lưu ý: số fault domain tối đa phụ thuộc region (2 hoặc 3).</p>
+</div>
+</details>
+<details class="topic" data-track="Virtual Machine Scale Sets">
+<summary><span class="t-title">Virtual Machine Scale Sets</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Orchestration mode</th><th scope="col">Đặc điểm</th></tr></thead><tbody><tr><td><strong>Flexible</strong> (mặc định, khuyến nghị)</td><td>VM là resource VM chuẩn; trộn size/Spot/on-demand; trải fault domain/zone; thêm VM có sẵn tương thích; không có default outbound access (cần NAT gateway/LB/public IP)</td></tr>
+<tr><td>Uniform</td><td>Instance giống hệt từ một model; quản lý qua API VMSS; dùng cho workload stateless quy mô lớn kiểu cũ</td></tr></tbody></table></div>
+<h3>Autoscale</h3>
+<ul><li>Profile: <strong>minimum</strong>, <strong>maximum</strong>, <strong>default</strong> instance count; rule theo metric (CPU, memory qua guest metric, queue length, Application Insights) hoặc theo <strong>schedule</strong> (giờ/ngày cố định).</li>
+<li>Rule scale-out ví dụ: CPU trung bình &gt; 70% trong 10 phút → +1 (hoặc +%) instance, <strong>cool down</strong> 5 phút. Luôn kèm rule scale-in (CPU &lt; 30% → -1).</li>
+<li><strong>Predictive autoscale</strong> (CPU, dựa trên lịch sử) chạy forecast-only hoặc kích hoạt.</li>
+<li><strong>Scale-in policy</strong>: Default (cân bằng zone/FD rồi xóa ID lớn), NewestVM, OldestVM; <strong>instance protection</strong> chống bị scale-in.</li>
+<li><strong>Upgrade policy</strong> (thay đổi model): Manual, Automatic, <strong>Rolling</strong> (theo batch, kèm health probe/Application Health extension). Automatic OS image upgrade, automatic instance repair.</li>
+<li>Spot priority mix: kết hợp Spot và on-demand theo tỷ lệ.</li></ul>
+<pre><code class="language-bash">az vmss create -g rg-web -n vmss-web --orchestration-mode Flexible --image Ubuntu2404 \
+  --vm-sku Standard_D2s_v5 --instance-count 2 --zones 1 2 3 --platform-fault-domain-count 1 \
+  --vnet-name vnet-hub --subnet snet-web --lb lb-web --upgrade-policy-mode Rolling --generate-ssh-keys
+az monitor autoscale create -g rg-web --resource vmss-web --resource-type Microsoft.Compute/virtualMachineScaleSets \
+  --name as-vmss-web --min-count 2 --max-count 10 --count 2
+az monitor autoscale rule create -g rg-web --autoscale-name as-vmss-web \
+  --condition "Percentage CPU &gt; 70 avg 10m" --scale out 1 --cooldown 5
+az monitor autoscale rule create -g rg-web --autoscale-name as-vmss-web \
+  --condition "Percentage CPU &lt; 30 avg 10m" --scale in 1
+az vmss scale -g rg-web -n vmss-web --new-capacity 4      # scale thủ công</code></pre>
+<h3>So với AWS/GCP</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Azure</th><th scope="col">AWS</th><th scope="col">Google Cloud</th></tr></thead><tbody><tr><td>VMSS</td><td>Auto Scaling group</td><td>Managed instance group</td></tr>
+<tr><td>Availability set (FD/UD)</td><td>Placement group (spread)</td><td>Spread placement policy</td></tr>
+<tr><td>Deallocate</td><td>Stop instance</td><td>Stop instance</td></tr>
+<tr><td>Azure Compute Gallery</td><td>AMI (copy giữa region)</td><td>Custom image / image family</td></tr></tbody></table></div>
+</div>
+</details>
+<details class="topic" data-track="Tình huống thi">
+<summary><span class="t-title">Tình huống thi</span></summary>
+<div class="body">
+<div class="table-wrap"><table><thead><tr><th scope="col">Tình huống</th><th scope="col">Đáp án</th><th scope="col">Vì sao các lựa chọn khác sai</th></tr></thead><tbody><tr><td>Ứng dụng 2 VM phải chịu được mất một datacenter, SLA 99.99%</td><td>Đặt VM ở 2 availability zone + Standard Load Balancer</td><td>Availability set chỉ trong một datacenter (99.95%)</td></tr>
+<tr><td>VM đã tạo cần đưa vào availability set</td><td>Tạo lại VM trong availability set (từ OS disk hiện có)</td><td>Không gán availability set cho VM đang tồn tại</td></tr>
+<tr><td>Resize sang size không có trong danh sách khả dụng</td><td>Deallocate VM (hoặc mọi VM trong availability set) rồi resize</td><td>Restart thường không đổi cluster phần cứng</td></tr>
+<tr><td>Mã hóa cả temp disk và cache, không dùng CPU VM</td><td>Encryption at host</td><td>SSE không gồm temp disk/cache; ADE dùng CPU và sắp retire</td></tr>
+<tr><td>Bật encryption at host báo lỗi trên VM từng dùng ADE</td><td>Không hỗ trợ — cần VM/disk mới chưa từng ADE (theo hướng dẫn migrate)</td><td>Chỉ deallocate không đủ</td></tr>
+<tr><td>Di chuyển VM sang region khác kèm phụ thuộc</td><td>Azure Resource Mover</td><td>Move RG/subscription không đổi region</td></tr>
+<tr><td>Data disk cần IOPS rất cao, chỉnh hiệu năng không cần đổi size disk</td><td>Premium SSD v2 hoặc Ultra Disk (data disk)</td><td>Không dùng được làm OS disk; Premium SSD gắn hiệu năng với size</td></tr>
+<tr><td>Dữ liệu ở ổ D: mất sau khi VM deallocate</td><td>Đó là temp disk — dùng data disk managed</td><td>Không phải lỗi backup</td></tr>
+<tr><td>Web tier tự thêm VM khi CPU &gt; 75%, tối thiểu 2, tối đa 8</td><td>VMSS + autoscale rule (min 2, max 8, scale-out/in)</td><td>Availability set không tự scale</td></tr>
+<tr><td>Cập nhật image cho VMSS mà không gián đoạn toàn bộ</td><td>Upgrade policy Rolling + health probe</td><td>Automatic có thể cập nhật đồng loạt; Manual cần tự làm từng instance</td></tr>
+<tr><td>Giảm chi phí VM dev buổi tối</td><td>Auto-shutdown/deallocate (Stopped deallocated)</td><td>Shutdown trong OS vẫn tính phí compute</td></tr></tbody></table></div>
+</div>
+</details>
+<aside aria-labelledby="exam-tips-virtual-machines" class="exam-tips"><h3 id="exam-tips-virtual-machines">Tóm tắt</h3><div class="body">
+<ul><li>Size family B/D/E/F/L/M/N/H; resize gây restart, size ngoài cluster cần deallocate.</li>
+<li>Disk: Ultra, Premium SSD v2 (không làm OS disk), Premium SSD, Standard SSD, Standard HDD; tăng size được, không thu nhỏ; temp disk không bền.</li>
+<li>Encryption at host: temp disk + cache + end-to-end; cần deallocate để bật; xung đột ADE; ADE retire 15/09/2028.</li>
+<li>Move RG/subscription: đổi resource ID, không đổi region; region khác dùng Azure Resource Mover.</li>
+<li>Availability set: 3 FD, 20 UD, 99.95%, chỉ khi tạo; zone: 99.99%.</li>
+<li>VMSS Flexible (mặc định); autoscale min/max/default, cooldown, scale-in policy, upgrade policy Rolling.</li></ul>
+</div></aside>
